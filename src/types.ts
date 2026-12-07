@@ -57,6 +57,7 @@ export interface ReminderItem {
   triggered?: boolean;
   snoozedUntil?: number;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface AlarmItem {
@@ -70,6 +71,7 @@ export interface AlarmItem {
   lastTriggeredKey?: string;
   snoozedUntil?: number;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface LinkItem {
@@ -80,6 +82,7 @@ export interface LinkItem {
   tags: string[];
   favicon: string;
   savedAt: number;
+  updatedAt?: number;
 }
 
 export interface RssArticle {
@@ -103,6 +106,7 @@ export interface RssFeed {
   category: 'Technology' | 'Science' | 'Medicine' | 'General';
   lastFetched: number;
   articles: RssArticle[];
+  updatedAt?: number;
 }
 
 export interface SandboxCheckpoint {
@@ -144,10 +148,26 @@ export interface AuthSession {
   mode: 'guest' | 'google' | 'microsoft';
   displayName: string;
   email: string;
+  uid?: string;
+  photoURL?: string;
   passwordDigest?: string;
   syncedAt?: number;
   googleClientId?: string;
   microsoftClientId?: string;
+}
+
+export interface PreSyncRestorePoint {
+  id: string;
+  createdAt: number;
+  reason: 'pre_google_sync' | 'pre_cloud_merge' | 'manual';
+  accountEmail?: string;
+  counts: {
+    notes: number;
+    reminders: number;
+    alarms: number;
+    links: number;
+  };
+  snapshot: DatabaseSnapshot;
 }
 
 export interface AppSettings {
@@ -178,6 +198,7 @@ export interface Collaborator {
   status: 'online' | 'invited' | 'offline';
   joinedAt: number;
   color: string;
+  updatedAt?: number;
 }
 
 export interface CalendarCellEntry {

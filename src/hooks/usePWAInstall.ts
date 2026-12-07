@@ -55,10 +55,17 @@ export function usePWAInstall() {
     };
   }, []);
 
+  const livePrompt =
+    deferredPrompt ||
+    (typeof window !== 'undefined'
+      ? (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
+          .__vicoDeferredInstallPrompt || null
+      : null);
+
   const install = async (): Promise<'accepted' | 'dismissed' | 'manual'> => {
-    if (!deferredPrompt) return 'manual';
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+    if (!livePrompt) return 'manual';
+    await livePrompt.prompt();
+    const { outcome } = await livePrompt.userChoice;
     if (outcome === 'accepted') {
       (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
         .__vicoDeferredInstallPrompt = null;
@@ -69,7 +76,7 @@ export function usePWAInstall() {
   };
 
   return {
-    isInstallable: Boolean(deferredPrompt),
+    isInstallable: Boolean(livePrompt),
     isInstalled,
     isIOS,
     install,

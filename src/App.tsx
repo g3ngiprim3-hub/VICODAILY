@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { Eye } from 'lucide-react';
+import type { User } from 'firebase/auth';
 import type {
   ActiveAlarmPopupData,
   AlarmItem,
@@ -10,12 +11,14 @@ import type {
   DatabaseSnapshot,
   LinkItem,
   NoteItem,
+  PreSyncRestorePoint,
   ReminderItem,
   RoleType,
   RssFeed,
   SandboxApp,
   SandboxCheckpoint,
   ShareTargetDraft,
+  StoreName,
   VoiceLog,
 } from './types';
 import { I18N } from './data/i18n';
@@ -30,12 +33,16 @@ import {
 import { pickNextSublemaIndex } from './data/sublemas';
 import {
   dbBulkPut,
+  dbCreateRestorePoint,
   dbDelete,
+  dbDeleteRestorePoint,
   dbExportSnapshot,
   dbGet,
   dbGetAll,
+  dbGetRestorePoints,
   dbImportSnapshot,
   dbPut,
+  dbRestoreFromPoint,
   dbWipeAllAndCaches,
 } from './utils/db';
 import { installAirGapInterceptors, setAirGapEnabled, subscribeAirGap } from './utils/airgap';
@@ -43,6 +50,23 @@ import { playHapticClick } from './utils/audio';
 import { formatLocalDateKey, formatLocalDateTimeInput, generateId, isRoleAllowed } from './utils/core';
 import { parseVoiceCommand, speakConfirmation, type ParsedVoiceCommand } from './utils/nlp';
 import { installRealOfflinePack } from './utils/packs';
+import {
+  deleteCloudWorkspaceItem,
+  ensureUserProfile,
+  pullCloudWorkspace,
+  signOutFirebase,
+  subscribeCloudWorkspace,
+  subscribeFirebaseAuth,
+  testConnection,
+  upsertCloudWorkspaceItem,
+  type RemoteWorkspaceChange,
+} from './utils/firebase';
+import {
+  getRecordTimestamp,
+  mergeLocalAndCloudSnapshots,
+  pickSyncableSettings,
+  toSafeFirestoreDocId,
+} from './utils/sync';
 
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { TopNavBar } from './components/TopNavBar';
@@ -72,7 +96,54 @@ const VALID_SECTIONS: AppSection[] = [
   'settings',
 ];
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+}
+
+class VicoErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('VICO DAILY UI boundary caught error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl p-6 vico-glass-strong text-center space-y-3">
+            <h2 className="font-display font-bold text-lg">VICO DAILY</h2>
+            <p className="text-sm opacity-75">
+              Something interrupted the view. Your local IndexedDB data remains safe.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-4 py-2 rounded-xl bg-sky-500 text-white text-sm font-semibold hover:bg-sky-600 transition"
+            >
+              Reload App
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export function App() {
+  return (
+    <VicoErrorBoundary>
+      <AppWorkspace />
+    </VicoErrorBoundary>
+  );
+}
+
+function AppWorkspace() {
   const [ready, setReady] = useState(false);
   const [entered, setEntered] = useState(false);
   const [section, setSection] = useState<AppSection>('dashboard');
@@ -88,6 +159,10 @@ export function App() {
   const [sandboxLibrary, setSandboxLibrary] = useState<SandboxApp[]>([]);
   const [voiceLogs, setVoiceLogs] = useState<VoiceLog[]>([]);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+  const [restorePoints, setRestorePoints] = useState<PreSyncRestorePoint[]>([]);
+
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
 
   const [newsBatchFlag, setNewsBatchFlag] = useState(false);
   const [readerArticle, setReaderArticle] = useState<ReadableArticle | null>(null);
@@ -99,10 +174,87 @@ export function App() {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const firebaseUserRef = useRef<User | null>(firebaseUser);
+  firebaseUserRef.current = firebaseUser;
+  const knownCloudDocIdsRef = useRef<Set<string>>(new Set());
+  const cloudSyncInProgressRef = useRef(false);
+  const initialCloudSyncedUidRef = useRef<string | null>(null);
+  const pendingSyncTimersRef = useRef<Map<string, number>>(new Map());
+  const connectionTestedRef = useRef(false);
+
   const notify = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const cancelAllPendingCloudTimers = useCallback(() => {
+    pendingSyncTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    pendingSyncTimersRef.current.clear();
+  }, []);
+
+  const scheduleCloudUpsert = useCallback(
+    (store: StoreName, item: Record<string, unknown> & { id: string }, delayMs = 250) => {
+      const user = firebaseUserRef.current;
+      const cur = settingsRef.current;
+      if (!user || cur.airGap || cur.auth.mode !== 'google') return;
+
+      const docKey = toSafeFirestoreDocId(store, item.id);
+      const existingTimer = pendingSyncTimersRef.current.get(docKey);
+      if (existingTimer) window.clearTimeout(existingTimer);
+
+      const timer = window.setTimeout(() => {
+        pendingSyncTimersRef.current.delete(docKey);
+        const latestUser = firebaseUserRef.current;
+        const latestSettings = settingsRef.current;
+        if (!latestUser || latestUser.uid !== user.uid || latestSettings.airGap || latestSettings.auth.mode !== 'google') {
+          return;
+        }
+        upsertCloudWorkspaceItem(latestUser.uid, store, item, knownCloudDocIdsRef.current).catch((err) => {
+          console.warn('VICO cloud upsert deferred:', err);
+        });
+      }, delayMs);
+
+      pendingSyncTimersRef.current.set(docKey, timer);
+    },
+    []
+  );
+
+  const scheduleCloudDelete = useCallback((store: StoreName, itemId: string) => {
+    const user = firebaseUserRef.current;
+    const cur = settingsRef.current;
+    if (!user || cur.airGap || cur.auth.mode !== 'google') return;
+
+    const docKey = toSafeFirestoreDocId(store, itemId);
+    const existingTimer = pendingSyncTimersRef.current.get(docKey);
+    if (existingTimer) {
+      window.clearTimeout(existingTimer);
+      pendingSyncTimersRef.current.delete(docKey);
+    }
+
+    deleteCloudWorkspaceItem(user.uid, store, itemId, knownCloudDocIdsRef.current).catch((err) => {
+      console.warn('VICO cloud delete deferred:', err);
+    });
+  }, []);
+
+  const applySnapshotCollections = useCallback((snap: DatabaseSnapshot, preservedSettings?: AppSettings) => {
+    setNotes(snap.stores.notes || []);
+    setReminders(snap.stores.reminders || []);
+    setAlarms(snap.stores.alarms || []);
+    setLinks(snap.stores.links || []);
+    setFeeds(snap.stores.rss_feeds || []);
+    setCheckpoints(snap.stores.sandbox_checkpoints || []);
+    setSandboxLibrary(snap.stores.sandbox_library || []);
+    setVoiceLogs([...(snap.stores.voice_logs || [])].sort((x, y) => y.timestamp - x.timestamp));
+    setCollaborators(snap.stores.collaborators || []);
+
+    const nextSettings = preservedSettings || snap.stores.settings?.[0];
+    if (nextSettings) {
+      setSettings(nextSettings);
+      setAirGapEnabled(nextSettings.airGap);
+    }
   }, []);
 
   const hydrateAll = useCallback(async () => {
@@ -137,7 +289,7 @@ export function App() {
       await dbPut('settings', storedSettings);
     }
 
-    const [n, r, a, l, f, cp, lib, vl, col] = await Promise.all([
+    const [n, r, a, l, f, cp, lib, vl, col, rp] = await Promise.all([
       dbGetAll<NoteItem>('notes'),
       dbGetAll<ReminderItem>('reminders'),
       dbGetAll<AlarmItem>('alarms'),
@@ -147,6 +299,7 @@ export function App() {
       dbGetAll<SandboxApp>('sandbox_library'),
       dbGetAll<VoiceLog>('voice_logs'),
       dbGetAll<Collaborator>('collaborators'),
+      dbGetRestorePoints(),
     ]);
 
     setSettings(storedSettings);
@@ -161,6 +314,12 @@ export function App() {
     setSandboxLibrary(lib);
     setVoiceLogs(vl.sort((x, y) => y.timestamp - x.timestamp));
     setCollaborators(col);
+    setRestorePoints(rp);
+
+    if (!storedSettings.airGap && !connectionTestedRef.current) {
+      connectionTestedRef.current = true;
+      void testConnection();
+    }
 
     // Handle URL query flags: ?autostart=1, ?section=..., ?room=..., Web Share Target (?share_target=1)
     const params = new URLSearchParams(window.location.search);
@@ -197,7 +356,283 @@ export function App() {
 
   useEffect(() => {
     hydrateAll().catch(() => setReady(true));
-  }, [hydrateAll]);
+    return () => cancelAllPendingCloudTimers();
+  }, [cancelAllPendingCloudTimers, hydrateAll]);
+
+  // Subscribe to Firebase Auth state
+  useEffect(() => {
+    return subscribeFirebaseAuth((user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+    });
+  }, []);
+
+  const applyRemoteWorkspaceChanges = useCallback(async (changes: RemoteWorkspaceChange[]) => {
+    for (const ch of changes) {
+      const { type, docId, record } = ch;
+      if (type === 'upsert') {
+        knownCloudDocIdsRef.current.add(docId);
+      } else {
+        knownCloudDocIdsRef.current.delete(docId);
+      }
+
+      if (record.store === 'settings') {
+        if (type === 'upsert' && record.itemId === 'app_settings') {
+          const p = record.payload as Partial<AppSettings>;
+          setSettings((prev) => {
+            const next: AppSettings = {
+              ...prev,
+              lang: p.lang ?? prev.lang,
+              theme: p.theme ?? prev.theme,
+              hapticsEnabled: p.hapticsEnabled ?? prev.hapticsEnabled,
+              activeHapticId: p.activeHapticId ?? prev.activeHapticId,
+              showAllFloatingNotes: p.showAllFloatingNotes ?? prev.showAllFloatingNotes,
+              floatingDiamond: p.floatingDiamond ?? prev.floatingDiamond,
+            };
+            dbPut('settings', next).catch(() => undefined);
+            return next;
+          });
+        }
+        continue;
+      }
+
+      if (type === 'remove') {
+        dbDelete(record.store, record.itemId).catch(() => undefined);
+        switch (record.store) {
+          case 'notes':
+            setNotes((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+          case 'reminders':
+            setReminders((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+          case 'alarms':
+            setAlarms((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+          case 'links':
+            setLinks((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+          case 'rss_feeds':
+            setFeeds((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+          case 'sandbox_checkpoints':
+            setCheckpoints((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+          case 'sandbox_library':
+            setSandboxLibrary((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+          case 'voice_logs':
+            setVoiceLogs((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+          case 'collaborators':
+            setCollaborators((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+        }
+        continue;
+      }
+
+      const incoming = {
+        ...(record.payload || {}),
+        id: record.itemId,
+      } as Record<string, unknown> & { id: string };
+
+      const upsertByNewerTs = <T extends { id: string }>(
+        list: T[],
+        candidate: T
+      ): { nextList: T[]; changed: boolean; mergedItem?: T } => {
+        const idx = list.findIndex((x) => x.id === candidate.id);
+        if (idx < 0) {
+          return { nextList: [candidate, ...list], changed: true, mergedItem: candidate };
+        }
+        const existing = list[idx] as unknown as Record<string, unknown>;
+        const localTs = getRecordTimestamp(existing);
+        const remoteTs = record.clientUpdatedAt || getRecordTimestamp(candidate as unknown as Record<string, unknown>);
+        if (remoteTs <= localTs) {
+          return { nextList: list, changed: false };
+        }
+        const merged = { ...existing, ...candidate, id: candidate.id } as T;
+        return {
+          nextList: list.map((x) => (x.id === candidate.id ? merged : x)),
+          changed: true,
+          mergedItem: merged,
+        };
+      };
+
+      switch (record.store) {
+        case 'notes':
+          setNotes((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as NoteItem);
+            if (res.changed && res.mergedItem) dbPut('notes', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
+        case 'reminders':
+          setReminders((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as ReminderItem);
+            if (res.changed && res.mergedItem) dbPut('reminders', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
+        case 'alarms':
+          setAlarms((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as AlarmItem);
+            if (res.changed && res.mergedItem) dbPut('alarms', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
+        case 'links':
+          setLinks((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as LinkItem);
+            if (res.changed && res.mergedItem) dbPut('links', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
+        case 'rss_feeds':
+          setFeeds((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as RssFeed);
+            if (res.changed && res.mergedItem) dbPut('rss_feeds', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
+        case 'sandbox_checkpoints':
+          setCheckpoints((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as SandboxCheckpoint);
+            if (res.changed && res.mergedItem) dbPut('sandbox_checkpoints', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
+        case 'sandbox_library':
+          setSandboxLibrary((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as SandboxApp);
+            if (res.changed && res.mergedItem) dbPut('sandbox_library', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
+        case 'voice_logs':
+          setVoiceLogs((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as VoiceLog);
+            if (res.changed && res.mergedItem) dbPut('voice_logs', res.mergedItem).catch(() => undefined);
+            return res.nextList.sort((x, y) => y.timestamp - x.timestamp);
+          });
+          break;
+        case 'collaborators':
+          setCollaborators((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as Collaborator);
+            if (res.changed && res.mergedItem) dbPut('collaborators', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
+      }
+    }
+  }, []);
+
+  // Automatic Google Cloud Sync (creates Pre-Sync Restore Point first) + Live Multi-Device Subscription
+  useEffect(() => {
+    if (!ready || !authReady || !firebaseUser || settings.auth.mode !== 'google' || settings.airGap) {
+      return;
+    }
+
+    let cancelled = false;
+    let unsubscribeLive: (() => void) | null = null;
+
+    const runSyncAndListen = async () => {
+      if (initialCloudSyncedUidRef.current !== firebaseUser.uid && !cloudSyncInProgressRef.current) {
+        cloudSyncInProgressRef.current = true;
+        try {
+          await dbCreateRestorePoint('pre_google_sync', firebaseUser.email || settingsRef.current.auth.email);
+          const freshPoints = await dbGetRestorePoints();
+          if (!cancelled) setRestorePoints(freshPoints);
+
+          await ensureUserProfile(firebaseUser);
+          const { records, existingDocIds } = await pullCloudWorkspace(firebaseUser.uid);
+          if (cancelled) return;
+          knownCloudDocIdsRef.current = existingDocIds;
+
+          const localSnap = await dbExportSnapshot();
+          const { mergedSnapshot, itemsToPush } = mergeLocalAndCloudSnapshots(
+            localSnap,
+            records,
+            settingsRef.current.auth.syncedAt || 0
+          );
+
+          const baseSettings = mergedSnapshot.stores.settings[0] || settingsRef.current;
+          const syncedNow = Date.now();
+          const finalSettings: AppSettings = {
+            ...baseSettings,
+            airGap: settingsRef.current.airGap,
+            auth: {
+              ...baseSettings.auth,
+              mode: 'google',
+              uid: firebaseUser.uid,
+              email: firebaseUser.email || baseSettings.auth.email,
+              displayName: firebaseUser.displayName || baseSettings.auth.displayName,
+              photoURL: firebaseUser.photoURL || baseSettings.auth.photoURL,
+              syncedAt: syncedNow,
+            },
+          };
+          mergedSnapshot.stores.settings = [finalSettings];
+
+          await dbImportSnapshot(mergedSnapshot, 'replace');
+          if (cancelled) return;
+          applySnapshotCollections(mergedSnapshot, finalSettings);
+
+          for (const entry of itemsToPush) {
+            if (cancelled || settingsRef.current.airGap) break;
+            await upsertCloudWorkspaceItem(
+              firebaseUser.uid,
+              entry.store,
+              entry.item,
+              knownCloudDocIdsRef.current
+            );
+          }
+
+          if (!cancelled) {
+            initialCloudSyncedUidRef.current = firebaseUser.uid;
+            const l = finalSettings.lang;
+            notify(
+              l === 'zh'
+                ? 'Google 云端已同步，同步前恢复点已保存。'
+                : l === 'es'
+                ? 'Sincronización con Google completada · Punto de restauración guardado.'
+                : 'Google cloud sync complete · Pre-sync restore point saved.'
+            );
+          }
+        } catch (err) {
+          console.warn('Google Cloud initial sync failed cleanly (local mode stays active):', err);
+        } finally {
+          cloudSyncInProgressRef.current = false;
+        }
+      }
+
+      if (cancelled || settingsRef.current.airGap) return;
+
+      unsubscribeLive = subscribeCloudWorkspace(
+        firebaseUser.uid,
+        (changes, hasPendingWrites) => {
+          if (hasPendingWrites || cancelled) return;
+          void applyRemoteWorkspaceChanges(changes);
+        },
+        (err) => {
+          console.warn('Cloud realtime listener paused:', err);
+        }
+      );
+    };
+
+    void runSyncAndListen();
+
+    return () => {
+      cancelled = true;
+      unsubscribeLive?.();
+    };
+  }, [
+    ready,
+    authReady,
+    firebaseUser,
+    settings.auth.mode,
+    settings.airGap,
+    applySnapshotCollections,
+    applyRemoteWorkspaceChanges,
+    notify,
+  ]);
 
   // Sync theme + dark class + html lang attribute cleanly (no split-brain contrast)
   useEffect(() => {
@@ -319,40 +754,68 @@ export function App() {
     playHapticClick(settings.hapticsEnabled, settings.activeHapticId, settings.customHaptics);
   }, [settings.hapticsEnabled, settings.activeHapticId, settings.customHaptics]);
 
-  const updateSettings = useCallback((patch: Partial<AppSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...patch };
-      if (patch.theme && !patch.bannerPreset && prev.bannerPreset !== 'custom') {
-        next.bannerPreset =
-          patch.theme === 'crystal'
-            ? 'crystal'
-            : patch.theme === 'oled'
-            ? 'oled'
-            : 'console';
-      }
-      if (patch.airGap !== undefined) {
-        setAirGapEnabled(patch.airGap);
-      }
-      dbPut('settings', next).catch(() => undefined);
-      return next;
-    });
-  }, []);
+  const updateSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      setSettings((prev) => {
+        const next = { ...prev, ...patch };
+        if (patch.theme && !patch.bannerPreset && prev.bannerPreset !== 'custom') {
+          next.bannerPreset =
+            patch.theme === 'crystal'
+              ? 'crystal'
+              : patch.theme === 'oled'
+              ? 'oled'
+              : 'console';
+        }
+        if (patch.airGap !== undefined) {
+          setAirGapEnabled(patch.airGap);
+          if (patch.airGap) {
+            cancelAllPendingCloudTimers();
+          }
+        }
+        dbPut('settings', next).catch(() => undefined);
+        const hasSyncableChange =
+          patch.lang !== undefined ||
+          patch.theme !== undefined ||
+          patch.hapticsEnabled !== undefined ||
+          patch.activeHapticId !== undefined ||
+          patch.showAllFloatingNotes !== undefined ||
+          patch.floatingDiamond !== undefined;
+        if (hasSyncableChange && !next.airGap && next.auth.mode === 'google') {
+          scheduleCloudUpsert(
+            'settings',
+            { ...pickSyncableSettings(next), updatedAt: Date.now() } as Record<string, unknown> & { id: string },
+            1200
+          );
+        }
+        return next;
+      });
+    },
+    [cancelAllPendingCloudTimers, scheduleCloudUpsert]
+  );
 
   // Notes CRUD
-  const saveNote = useCallback((note: NoteItem) => {
-    setNotes((prev) => {
-      const exists = prev.some((n) => n.id === note.id);
-      return exists ? prev.map((n) => (n.id === note.id ? note : n)) : [note, ...prev];
-    });
-    dbPut('notes', note).catch(() => undefined);
-    broadcastSync();
-  }, []);
+  const saveNote = useCallback(
+    (note: NoteItem) => {
+      setNotes((prev) => {
+        const exists = prev.some((n) => n.id === note.id);
+        return exists ? prev.map((n) => (n.id === note.id ? note : n)) : [note, ...prev];
+      });
+      dbPut('notes', note).catch(() => undefined);
+      broadcastSync();
+      scheduleCloudUpsert('notes', note as unknown as Record<string, unknown> & { id: string }, 1200);
+    },
+    [scheduleCloudUpsert]
+  );
 
-  const deleteNote = useCallback((id: string) => {
-    setNotes((prev) => prev.filter((n) => n.id !== id));
-    dbDelete('notes', id).catch(() => undefined);
-    broadcastSync();
-  }, []);
+  const deleteNote = useCallback(
+    (id: string) => {
+      setNotes((prev) => prev.filter((n) => n.id !== id));
+      dbDelete('notes', id).catch(() => undefined);
+      broadcastSync();
+      scheduleCloudDelete('notes', id);
+    },
+    [scheduleCloudDelete]
+  );
 
   const toggleFloatNote = useCallback(
     (id: string) => {
@@ -373,8 +836,10 @@ export function App() {
             floatY: n.floatY ?? defaultY,
             floatW: n.floatW ?? defaultW,
             floatH: n.floatH ?? 265,
+            updatedAt: Date.now(),
           };
           dbPut('notes', next).catch(() => undefined);
+          scheduleCloudUpsert('notes', next as unknown as Record<string, unknown> & { id: string }, 800);
           return next;
         })
       );
@@ -383,7 +848,7 @@ export function App() {
       }
       broadcastSync();
     },
-    [settings.showAllFloatingNotes, updateSettings]
+    [scheduleCloudUpsert, settings.showAllFloatingNotes, updateSettings]
   );
 
   const createFloatingNote = useCallback(() => {
@@ -415,37 +880,55 @@ export function App() {
   }, [notes, saveNote, settings.lang]);
 
   // Alarms & Reminders CRUD
-  const saveAlarm = useCallback((alarm: AlarmItem) => {
-    setAlarms((prev) =>
-      prev.some((a) => a.id === alarm.id)
-        ? prev.map((a) => (a.id === alarm.id ? alarm : a))
-        : [alarm, ...prev]
-    );
-    dbPut('alarms', alarm).catch(() => undefined);
-    broadcastSync();
-  }, []);
+  const saveAlarm = useCallback(
+    (alarm: AlarmItem) => {
+      const normalized: AlarmItem = { ...alarm, updatedAt: Date.now() };
+      setAlarms((prev) =>
+        prev.some((a) => a.id === normalized.id)
+          ? prev.map((a) => (a.id === normalized.id ? normalized : a))
+          : [normalized, ...prev]
+      );
+      dbPut('alarms', normalized).catch(() => undefined);
+      broadcastSync();
+      scheduleCloudUpsert('alarms', normalized as unknown as Record<string, unknown> & { id: string });
+    },
+    [scheduleCloudUpsert]
+  );
 
-  const deleteAlarm = useCallback((id: string) => {
-    setAlarms((prev) => prev.filter((a) => a.id !== id));
-    dbDelete('alarms', id).catch(() => undefined);
-    broadcastSync();
-  }, []);
+  const deleteAlarm = useCallback(
+    (id: string) => {
+      setAlarms((prev) => prev.filter((a) => a.id !== id));
+      dbDelete('alarms', id).catch(() => undefined);
+      broadcastSync();
+      scheduleCloudDelete('alarms', id);
+    },
+    [scheduleCloudDelete]
+  );
 
-  const saveReminder = useCallback((rem: ReminderItem) => {
-    setReminders((prev) =>
-      prev.some((r) => r.id === rem.id)
-        ? prev.map((r) => (r.id === rem.id ? rem : r))
-        : [rem, ...prev]
-    );
-    dbPut('reminders', rem).catch(() => undefined);
-    broadcastSync();
-  }, []);
+  const saveReminder = useCallback(
+    (rem: ReminderItem) => {
+      const normalized: ReminderItem = { ...rem, updatedAt: Date.now() };
+      setReminders((prev) =>
+        prev.some((r) => r.id === normalized.id)
+          ? prev.map((r) => (r.id === normalized.id ? normalized : r))
+          : [normalized, ...prev]
+      );
+      dbPut('reminders', normalized).catch(() => undefined);
+      broadcastSync();
+      scheduleCloudUpsert('reminders', normalized as unknown as Record<string, unknown> & { id: string });
+    },
+    [scheduleCloudUpsert]
+  );
 
-  const deleteReminder = useCallback((id: string) => {
-    setReminders((prev) => prev.filter((r) => r.id !== id));
-    dbDelete('reminders', id).catch(() => undefined);
-    broadcastSync();
-  }, []);
+  const deleteReminder = useCallback(
+    (id: string) => {
+      setReminders((prev) => prev.filter((r) => r.id !== id));
+      dbDelete('reminders', id).catch(() => undefined);
+      broadcastSync();
+      scheduleCloudDelete('reminders', id);
+    },
+    [scheduleCloudDelete]
+  );
 
   // Execute Offline NLP Voice Command (ES / EN / ZH)
   const executeVoiceTranscript = useCallback(
@@ -508,75 +991,125 @@ export function App() {
       };
       setVoiceLogs((prev) => [log, ...prev]);
       dbPut('voice_logs', log).catch(() => undefined);
+      scheduleCloudUpsert('voice_logs', log as unknown as Record<string, unknown> & { id: string });
       setLastVoiceResult(parsed);
       speakConfirmation(parsed.spokenConfirmation, parsed.lang);
       notify(parsed.spokenConfirmation);
     },
-    [notify, saveAlarm, saveNote, saveReminder, settings.lang]
+    [notify, saveAlarm, saveNote, saveReminder, scheduleCloudUpsert, settings.lang]
   );
 
   // Links & RSS
-  const saveLink = useCallback((link: LinkItem) => {
-    setLinks((prev) =>
-      prev.some((l) => l.id === link.id) ? prev.map((l) => (l.id === link.id ? link : l)) : [link, ...prev]
-    );
-    dbPut('links', link).catch(() => undefined);
-  }, []);
+  const saveLink = useCallback(
+    (link: LinkItem) => {
+      const normalized: LinkItem = { ...link, updatedAt: Date.now() };
+      setLinks((prev) =>
+        prev.some((l) => l.id === normalized.id)
+          ? prev.map((l) => (l.id === normalized.id ? normalized : l))
+          : [normalized, ...prev]
+      );
+      dbPut('links', normalized).catch(() => undefined);
+      scheduleCloudUpsert('links', normalized as unknown as Record<string, unknown> & { id: string });
+    },
+    [scheduleCloudUpsert]
+  );
 
-  const deleteLink = useCallback((id: string) => {
-    setLinks((prev) => prev.filter((l) => l.id !== id));
-    dbDelete('links', id).catch(() => undefined);
-  }, []);
+  const deleteLink = useCallback(
+    (id: string) => {
+      setLinks((prev) => prev.filter((l) => l.id !== id));
+      dbDelete('links', id).catch(() => undefined);
+      scheduleCloudDelete('links', id);
+    },
+    [scheduleCloudDelete]
+  );
 
-  const saveFeed = useCallback((feed: RssFeed) => {
-    setFeeds((prev) =>
-      prev.some((f) => f.id === feed.id) ? prev.map((f) => (f.id === feed.id ? feed : f)) : [feed, ...prev]
-    );
-    dbPut('rss_feeds', feed).catch(() => undefined);
-  }, []);
+  const saveFeed = useCallback(
+    (feed: RssFeed) => {
+      const normalized: RssFeed = { ...feed, updatedAt: Date.now() };
+      setFeeds((prev) =>
+        prev.some((f) => f.id === normalized.id)
+          ? prev.map((f) => (f.id === normalized.id ? normalized : f))
+          : [normalized, ...prev]
+      );
+      dbPut('rss_feeds', normalized).catch(() => undefined);
+      scheduleCloudUpsert('rss_feeds', normalized as unknown as Record<string, unknown> & { id: string });
+    },
+    [scheduleCloudUpsert]
+  );
 
-  const deleteFeed = useCallback((id: string) => {
-    setFeeds((prev) => prev.filter((f) => f.id !== id));
-    dbDelete('rss_feeds', id).catch(() => undefined);
-  }, []);
+  const deleteFeed = useCallback(
+    (id: string) => {
+      setFeeds((prev) => prev.filter((f) => f.id !== id));
+      dbDelete('rss_feeds', id).catch(() => undefined);
+      scheduleCloudDelete('rss_feeds', id);
+    },
+    [scheduleCloudDelete]
+  );
 
   // Sandbox checkpoints & library
-  const saveCheckpoint = useCallback((cp: SandboxCheckpoint) => {
-    setCheckpoints((prev) =>
-      prev.some((x) => x.id === cp.id) ? prev.map((x) => (x.id === cp.id ? cp : x)) : [cp, ...prev]
-    );
-    dbPut('sandbox_checkpoints', cp).catch(() => undefined);
-  }, []);
+  const saveCheckpoint = useCallback(
+    (cp: SandboxCheckpoint) => {
+      setCheckpoints((prev) =>
+        prev.some((x) => x.id === cp.id) ? prev.map((x) => (x.id === cp.id ? cp : x)) : [cp, ...prev]
+      );
+      dbPut('sandbox_checkpoints', cp).catch(() => undefined);
+      scheduleCloudUpsert('sandbox_checkpoints', cp as unknown as Record<string, unknown> & { id: string });
+    },
+    [scheduleCloudUpsert]
+  );
 
-  const deleteCheckpoint = useCallback((id: string) => {
-    setCheckpoints((prev) => prev.filter((x) => x.id !== id));
-    dbDelete('sandbox_checkpoints', id).catch(() => undefined);
-  }, []);
+  const deleteCheckpoint = useCallback(
+    (id: string) => {
+      setCheckpoints((prev) => prev.filter((x) => x.id !== id));
+      dbDelete('sandbox_checkpoints', id).catch(() => undefined);
+      scheduleCloudDelete('sandbox_checkpoints', id);
+    },
+    [scheduleCloudDelete]
+  );
 
-  const saveSandboxApp = useCallback((app: SandboxApp) => {
-    setSandboxLibrary((prev) =>
-      prev.some((x) => x.id === app.id) ? prev.map((x) => (x.id === app.id ? app : x)) : [app, ...prev]
-    );
-    dbPut('sandbox_library', app).catch(() => undefined);
-  }, []);
+  const saveSandboxApp = useCallback(
+    (app: SandboxApp) => {
+      setSandboxLibrary((prev) =>
+        prev.some((x) => x.id === app.id) ? prev.map((x) => (x.id === app.id ? app : x)) : [app, ...prev]
+      );
+      dbPut('sandbox_library', app).catch(() => undefined);
+      scheduleCloudUpsert('sandbox_library', app as unknown as Record<string, unknown> & { id: string });
+    },
+    [scheduleCloudUpsert]
+  );
 
-  const deleteSandboxApp = useCallback((id: string) => {
-    setSandboxLibrary((prev) => prev.filter((x) => x.id !== id));
-    dbDelete('sandbox_library', id).catch(() => undefined);
-  }, []);
+  const deleteSandboxApp = useCallback(
+    (id: string) => {
+      setSandboxLibrary((prev) => prev.filter((x) => x.id !== id));
+      dbDelete('sandbox_library', id).catch(() => undefined);
+      scheduleCloudDelete('sandbox_library', id);
+    },
+    [scheduleCloudDelete]
+  );
 
   // Collaborators
-  const saveCollaborator = useCallback((col: Collaborator) => {
-    setCollaborators((prev) =>
-      prev.some((x) => x.id === col.id) ? prev.map((x) => (x.id === col.id ? col : x)) : [...prev, col]
-    );
-    dbPut('collaborators', col).catch(() => undefined);
-  }, []);
+  const saveCollaborator = useCallback(
+    (col: Collaborator) => {
+      const normalized: Collaborator = { ...col, updatedAt: Date.now() };
+      setCollaborators((prev) =>
+        prev.some((x) => x.id === normalized.id)
+          ? prev.map((x) => (x.id === normalized.id ? normalized : x))
+          : [...prev, normalized]
+      );
+      dbPut('collaborators', normalized).catch(() => undefined);
+      scheduleCloudUpsert('collaborators', normalized as unknown as Record<string, unknown> & { id: string });
+    },
+    [scheduleCloudUpsert]
+  );
 
-  const deleteCollaborator = useCallback((id: string) => {
-    setCollaborators((prev) => prev.filter((x) => x.id !== id));
-    dbDelete('collaborators', id).catch(() => undefined);
-  }, []);
+  const deleteCollaborator = useCallback(
+    (id: string) => {
+      setCollaborators((prev) => prev.filter((x) => x.id !== id));
+      dbDelete('collaborators', id).catch(() => undefined);
+      scheduleCloudDelete('collaborators', id);
+    },
+    [scheduleCloudDelete]
+  );
 
   // Real Offline Resource Packs installer (stores serialized JSON / binary assets in Cache Storage)
   const handleDownloadPack = useCallback(
@@ -615,6 +1148,55 @@ export function App() {
       );
     },
     [notify, saveNote, settings.downloadedPacks, settings.lang, settings.packSizes, t.settings.packCached, updateSettings]
+  );
+
+  // Pre-Sync Restore Points (Max 5 retained in IndexedDB)
+  const handleCreateRestorePoint = useCallback(async () => {
+    await dbCreateRestorePoint('manual', settingsRef.current.auth.email);
+    const rp = await dbGetRestorePoints();
+    setRestorePoints(rp);
+    notify(t.settings.restoreCreated);
+  }, [notify, t.settings.restoreCreated]);
+
+  const handleRestorePoint = useCallback(
+    async (pointId: string) => {
+      await dbRestoreFromPoint(pointId);
+      const snap = await dbExportSnapshot();
+      const restoredSettings = snap.stores.settings[0];
+      if (restoredSettings) {
+        const merged: AppSettings = {
+          ...restoredSettings,
+          auth: settingsRef.current.auth,
+          airGap: settingsRef.current.airGap,
+        };
+        await dbPut('settings', merged);
+        applySnapshotCollections(snap, merged);
+      } else {
+        applySnapshotCollections(snap);
+      }
+      const rp = await dbGetRestorePoints();
+      setRestorePoints(rp);
+      broadcastSync();
+      notify(t.settings.restoreSuccess);
+    },
+    [applySnapshotCollections, notify, t.settings.restoreSuccess]
+  );
+
+  const handleDeleteRestorePoint = useCallback(
+    async (pointId: string) => {
+      await dbDeleteRestorePoint(pointId);
+      const rp = await dbGetRestorePoints();
+      setRestorePoints(rp);
+      const langNow = settingsRef.current.lang;
+      notify(
+        langNow === 'zh'
+          ? '恢复点已删除。'
+          : langNow === 'es'
+          ? 'Punto de restauración eliminado.'
+          : 'Restore point removed.'
+      );
+    },
+    [notify]
   );
 
   // JSON Export / Import / Wipe
@@ -661,6 +1243,8 @@ export function App() {
   };
 
   const handleWipeAll = async () => {
+    cancelAllPendingCloudTimers();
+    initialCloudSyncedUidRef.current = null;
     await dbWipeAllAndCaches();
     sessionStorage.removeItem('vico_entered');
     await hydrateAll();
@@ -688,6 +1272,11 @@ export function App() {
   };
 
   const handleEnterApp = (auth: AuthSession) => {
+    cancelAllPendingCloudTimers();
+    initialCloudSyncedUidRef.current = null;
+    if (auth.mode !== 'google' && firebaseUserRef.current) {
+      void signOutFirebase().catch(() => undefined);
+    }
     updateSettings({ auth });
     sessionStorage.setItem('vico_entered', '1');
     setEntered(true);
@@ -743,6 +1332,7 @@ export function App() {
       <WelcomeScreen
         t={t}
         lang={settings.lang}
+        airGap={settings.airGap}
         sublemaIndex={sublemaIndex}
         onShuffleSublema={() => {
           const next = pickNextSublemaIndex(sublemaIndex);
@@ -751,6 +1341,7 @@ export function App() {
         }}
         onChangeLang={(lang) => updateSettings({ lang })}
         onEnter={handleEnterApp}
+        onDisableAirGapForAuth={() => updateSettings({ airGap: false })}
         onHaptic={haptic}
       />
     );
@@ -989,13 +1580,19 @@ export function App() {
           <SettingsView
             t={t}
             settings={settings}
+            restorePoints={restorePoints}
             canEditSettings={canEditSettings}
             onUpdateSettings={updateSettings}
             onDownloadPack={handleDownloadPack}
             onExportJson={handleExportJson}
             onImportJson={handleImportJson}
+            onCreateRestorePoint={handleCreateRestorePoint}
+            onRestorePoint={handleRestorePoint}
+            onDeleteRestorePoint={handleDeleteRestorePoint}
             onWipeAll={handleWipeAll}
             onReturnWelcome={() => {
+              cancelAllPendingCloudTimers();
+              initialCloudSyncedUidRef.current = null;
               sessionStorage.removeItem('vico_entered');
               const next = pickNextSublemaIndex(sublemaIndex);
               setSublemaIndex(next);

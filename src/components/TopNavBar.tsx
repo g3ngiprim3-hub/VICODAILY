@@ -52,13 +52,27 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   const [refreshSpin, setRefreshSpin] = useState(false);
   const [tickerPaused, setTickerPaused] = useState(false);
 
+  const [instantNotice, setInstantNotice] = useState('');
+
   const handleInstallClick = async () => {
     onHaptic();
+    setInstantNotice('');
     if (isInstallable) {
       const outcome = await install();
       if (outcome === 'manual') setShowInstallModal(true);
     } else {
       setShowInstallModal(true);
+    }
+  };
+
+  const handleInstantInstallInModal = async () => {
+    onHaptic();
+    const outcome = await install();
+    if (outcome === 'accepted') {
+      setShowInstallModal(false);
+      setInstantNotice('');
+    } else if (outcome === 'manual') {
+      setInstantNotice(t.installInstantUnavailable);
     }
   };
 
@@ -302,7 +316,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
         </div>
       </header>
 
-      {/* Install Guide Modal (iOS Safari + Desktop fallback) */}
+      {/* Install Modal with Instant Install CTA + Optional Browser Menu Steps */}
       {showInstallModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
@@ -332,28 +346,41 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
             <p className="text-sm leading-relaxed" style={{ color: 'var(--vico-text-muted)' }}>
               {t.installModalDesc}
             </p>
-            <ol className="space-y-2 text-sm border-t border-b py-3" style={{ borderColor: 'var(--vico-border)' }}>
-              <li>{t.installStep1}</li>
-              <li>{t.installStep2}</li>
-              <li>{t.installStep3}</li>
-            </ol>
-            <div className="flex justify-end gap-2">
-              {isInstallable && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await install();
-                    setShowInstallModal(false);
-                  }}
-                  className="px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer"
-                  style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
-                >
-                  {t.installApp}
-                </button>
-              )}
+
+            {/* Primary Instant Install button directly inside pop-up */}
+            <button
+              type="button"
+              data-testid="popup-instant-install-btn"
+              onClick={handleInstantInstallInModal}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer shadow-md"
+              style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+            >
+              <Download className="w-4 h-4" />
+              <span>{t.installInstantBtn}</span>
+            </button>
+
+            {instantNotice && (
+              <p className="text-xs font-medium text-amber-600 dark:text-amber-300 bg-amber-500/10 px-3 py-2 rounded-lg">
+                {instantNotice}
+              </p>
+            )}
+
+            <div className="border-t border-b py-3 space-y-2" style={{ borderColor: 'var(--vico-border)' }}>
+              <p className="text-[11px] font-bold uppercase tracking-wide opacity-70">
+                {t.installOptionalLabel}
+              </p>
+              <ol className="space-y-1.5 text-xs sm:text-sm" style={{ color: 'var(--vico-text-muted)' }}>
+                <li>{t.installStep1}</li>
+                <li>{t.installStep2}</li>
+                <li>{t.installStep3}</li>
+              </ol>
+            </div>
+
+            <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowInstallModal(false)}

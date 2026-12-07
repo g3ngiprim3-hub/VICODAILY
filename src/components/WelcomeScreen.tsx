@@ -15,14 +15,17 @@ import { BANNER_PRESETS } from '../data/seedData';
 import { getSublemaText, SUBLEMAS } from '../data/sublemas';
 import { VicoLogo } from './VicoLogo';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { signInWithGooglePopup } from '../utils/firebase';
 
 interface WelcomeScreenProps {
   t: Translations;
   lang: LangCode;
+  airGap: boolean;
   sublemaIndex: number;
   onShuffleSublema: () => void;
   onChangeLang: (lang: LangCode) => void;
   onEnter: (session: AuthSession) => void;
+  onDisableAirGapForAuth: () => void;
   onHaptic: () => void;
 }
 
@@ -44,22 +47,27 @@ function digestPassword(raw: string): string {
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   t,
   lang,
+  airGap,
   sublemaIndex,
   onShuffleSublema,
   onChangeLang,
   onEnter,
+  onDisableAirGapForAuth,
   onHaptic,
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [activeGreetIdx, setActiveGreetIdx] = useState(() =>
     Math.max(0, GREETINGS.findIndex((g) => g.lang === lang))
   );
-  const [oauthProvider, setOauthProvider] = useState<'google' | 'microsoft' | null>(null);
+  const [oauthProvider, setOauthProvider] = useState<'microsoft' | null>(null);
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleError, setGoogleError] = useState('');
   const [showIosGuide, setShowIosGuide] = useState(false);
+  const [instantNotice, setInstantNotice] = useState('');
 
   useEffect(() => {
     const idx = GREETINGS.findIndex((g) => g.lang === lang);
@@ -78,11 +86,57 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
   const handleInstall = async () => {
     onHaptic();
+    setInstantNotice('');
     if (isInstallable) {
       const outcome = await install();
       if (outcome === 'manual') setShowIosGuide(true);
     } else {
       setShowIosGuide(true);
+    }
+  };
+
+  const handleInstantInstallFromModal = async () => {
+    onHaptic();
+    const outcome = await install();
+    if (outcome === 'accepted') {
+      setShowIosGuide(false);
+      setInstantNotice('');
+    } else if (outcome === 'manual') {
+      setInstantNotice(t.installInstantUnavailable);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    onHaptic();
+    setGoogleError('');
+    if (airGap) {
+      onDisableAirGapForAuth();
+    }
+    setGoogleBusy(true);
+    try {
+      const session = await signInWithGooglePopup();
+      onEnter(session);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('popup-closed-by-user')) {
+        setGoogleError(
+          lang === 'zh'
+            ? '已取消 Google 登录窗口。'
+            : lang === 'es'
+            ? 'Ventana de Google cerrada antes de completar el acceso.'
+            : 'Google sign-in popup was closed before completing login.'
+        );
+      } else {
+        setGoogleError(
+          lang === 'zh'
+            ? '无法连接 Google 登录，请检查网络或允许弹出窗口（本地访客模式依然 100% 离线可用）。'
+            : lang === 'es'
+            ? 'No se pudo completar el acceso con Google. Verifica conexión o pop-ups (Invitado sigue 100% offline).'
+            : 'Could not complete Google sign-in. Check network or pop-ups (Guest mode works 100% offline).'
+        );
+      }
+    } finally {
+      setGoogleBusy(false);
     }
   };
 
@@ -285,18 +339,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             </button>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              {/* Google Gmail & Password Sync Login */}
+              {/* Real Firebase Google Sign-In & Cloud Sync */}
               <button
                 type="button"
+                disabled={googleBusy}
+                data-testid="welcome-google-btn"
                 onClick={() => {
-                  onHaptic();
-                  setOauthProvider('google');
-                  setEmailInput('');
-                  setPasswordInput('');
-                  setShowPassword(false);
-                  setLoginError('');
+                  void handleGoogleLogin();
                 }}
-                className="p-3.5 rounded-2xl border flex items-center gap-3 text-left cursor-pointer hover:opacity-90 transition-colors"
+                className="p-3.5 rounded-2xl border flex items-center gap-3 text-left cursor-pointer hover:opacity-90 transition-colors disabled:opacity-60"
                 style={{
                   background: 'var(--vico-surface-subtle)',
                   borderColor: 'var(--vico-border)',
@@ -309,8 +360,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C17.9 1.2 15.2 0 12 0 7.2 0 3.1 2.7 1.1 6.7L5 9.8c1-2.9 3.8-5 7-5z" />
                 </svg>
                 <div className="min-w-0">
-                  <p className="text-xs sm:text-sm font-bold truncate">{t.welcome.googleBtn}</p>
-                  <p className="text-[10px] opacity-65 truncate">Gmail · Cross-Device Sync</p>
+                  <p className="text-xs sm:text-sm font-bold truncate">
+                    {googleBusy ? t.welcome.googleConnecting : t.welcome.googleBtn}
+                  </p>
+                  <p className="text-[10px] opacity-65 truncate">{t.welcome.googleSub}</p>
                 </div>
               </button>
 
@@ -339,10 +392,14 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 </svg>
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold truncate">{t.welcome.msBtn}</p>
-                  <p className="text-[10px] opacity-65 truncate">Outlook / Live · Sync</p>
+                  <p className="text-[10px] opacity-65 truncate">{t.welcome.msSub}</p>
                 </div>
               </button>
             </div>
+
+            {googleError && (
+              <p className="text-xs font-medium text-rose-500 pt-1">{googleError}</p>
+            )}
           </section>
 
           <p className="text-xs flex items-center justify-center gap-1.5 opacity-75 text-balance max-w-md mx-auto">
@@ -367,7 +424,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </a>
       </footer>
 
-      {/* Standard Gmail / Microsoft Email & Password Sync Login Modal */}
+      {/* Microsoft Email & Password Sync Login Modal */}
       {oauthProvider && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
@@ -378,13 +435,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="font-display font-bold text-lg">
-                  {oauthProvider === 'google'
-                    ? lang === 'zh'
-                      ? '登录 Google 账号'
-                      : lang === 'es'
-                      ? 'Iniciar sesión con Google'
-                      : 'Sign in with Google'
-                    : lang === 'zh'
+                  {lang === 'zh'
                     ? '登录 Microsoft 账号'
                     : lang === 'es'
                     ? 'Iniciar sesión con Microsoft'
@@ -418,7 +469,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   setEmailInput(e.target.value);
                   setLoginError('');
                 }}
-                placeholder={oauthProvider === 'google' ? 'example@gmail.com' : 'example@outlook.com'}
+                placeholder="example@outlook.com"
                 aria-label="Email"
                 className="w-full px-3.5 py-2.5 rounded-xl text-sm border"
                 style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
@@ -473,7 +524,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </div>
       )}
 
-      {/* iOS / Manual PWA Install Guide Modal */}
+      {/* Install Modal with Instant Install CTA + Optional Browser Menu Steps */}
       {showIosGuide && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
@@ -487,20 +538,46 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
             <p className="text-sm" style={{ color: 'var(--vico-text-muted)' }}>
               {t.installModalDesc}
             </p>
-            <ol className="space-y-2 text-sm border-y py-3" style={{ borderColor: 'var(--vico-border)' }}>
-              <li>{t.installStep1}</li>
-              <li>{t.installStep2}</li>
-              <li>{t.installStep3}</li>
-            </ol>
+
+            {/* Primary Instant Install button inside pop-up */}
+            <button
+              type="button"
+              data-testid="welcome-popup-instant-install-btn"
+              onClick={handleInstantInstallFromModal}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer shadow-md"
+              style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+            >
+              <Download className="w-4 h-4" />
+              <span>{t.installInstantBtn}</span>
+            </button>
+
+            {instantNotice && (
+              <p className="text-xs font-medium text-amber-600 dark:text-amber-300 bg-amber-500/10 px-3 py-2 rounded-lg">
+                {instantNotice}
+              </p>
+            )}
+
+            <div className="border-y py-3 space-y-2" style={{ borderColor: 'var(--vico-border)' }}>
+              <p className="text-[11px] font-bold uppercase tracking-wide opacity-70">
+                {t.installOptionalLabel}
+              </p>
+              <ol className="space-y-1.5 text-xs sm:text-sm" style={{ color: 'var(--vico-text-muted)' }}>
+                <li>{t.installStep1}</li>
+                <li>{t.installStep2}</li>
+                <li>{t.installStep3}</li>
+              </ol>
+            </div>
+
             <div className="flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowIosGuide(false)}
-                className="px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer"
-                style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+                className="px-4 py-2 rounded-xl text-sm font-semibold border cursor-pointer"
+                style={{ borderColor: 'var(--vico-border)' }}
               >
                 {t.close}
               </button>

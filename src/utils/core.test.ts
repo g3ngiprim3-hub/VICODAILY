@@ -98,3 +98,172 @@ test('Audio engine provides 10 alarm tones and 5 haptic Base64 WAV URIs', () => 
   assert.ok(normalizeBase64Audio('UklGRiQAAABXQVZFZm10IBAAAAABAAEA') !== null);
   assert.equal(normalizeBase64Audio('not valid!!!'), null);
 });
+
+import {
+  mergeLocalAndCloudSnapshots,
+  sanitizeForFirestorePayload,
+  toSafeFirestoreDocId,
+  trimRestorePoints,
+} from './sync';
+import type { AppSettings, DatabaseSnapshot, PreSyncRestorePoint } from '../types';
+
+const TEST_SETTINGS: AppSettings = {
+  id: 'app_settings',
+  lang: 'en',
+  theme: 'crystal',
+  airGap: false,
+  hapticsEnabled: true,
+  activeHapticId: 'haptic_glass',
+  customHaptics: [],
+  bannerPreset: 'crystal',
+  showAllFloatingNotes: true,
+  floatingDiamond: false,
+  downloadedPacks: [],
+  lastSublemaIndex: 0,
+  auth: { mode: 'guest', displayName: 'Local Guest', email: 'offline@vico.local' },
+  activeRole: 'guest_admin',
+  collabSessionId: 'vico-test',
+};
+
+test('trimRestorePoints caps stored points at 5 most recent and returns pruned IDs', () => {
+  const emptySnap: DatabaseSnapshot = {
+    version: 2,
+    exportedAt: '2026-12-07T00:00:00.000Z',
+    stores: {
+      notes: [],
+      reminders: [],
+      alarms: [],
+      links: [],
+      rss_feeds: [],
+      sandbox_checkpoints: [],
+      sandbox_library: [],
+      voice_logs: [],
+      settings: [TEST_SETTINGS],
+      collaborators: [],
+    },
+  };
+  const points: PreSyncRestorePoint[] = Array.from({ length: 7 }, (_, i) => ({
+    id: `rp_${i + 1}`,
+    createdAt: 1000 + i * 100,
+    reason: 'pre_google_sync',
+    counts: { notes: i, reminders: 0, alarms: 0, links: 0 },
+    snapshot: emptySnap,
+  }));
+
+  const { keep, removeIds } = trimRestorePoints(points, 5);
+  assert.equal(keep.length, 5);
+  assert.deepEqual(
+    keep.map((p) => p.id),
+    ['rp_7', 'rp_6', 'rp_5', 'rp_4', 'rp_3']
+  );
+  assert.deepEqual(removeIds.sort(), ['rp_1', 'rp_2']);
+});
+
+test('toSafeFirestoreDocId & sanitizeForFirestorePayload enforce Firestore rules constraints', () => {
+  const docId = toSafeFirestoreDocId('notes', 'note with spaces/$weird#chars');
+  assert.ok(/^[a-zA-Z0-9_-]{1,128}$/.test(docId));
+  const longId = toSafeFirestoreDocId('notes', 'x'.repeat(200));
+  assert.ok(longId.length <= 128);
+  assert.ok(/^[a-zA-Z0-9_-]{1,128}$/.test(longId));
+
+  const { sanitized, trimmedBinary } = sanitizeForFirestorePayload({
+    id: 'n1',
+    title: 'Big attachment test',
+    optionalUndef: undefined,
+    attachments: [{ id: 'a1', name: 'img.png', mimeType: 'image/png', size: 900000, dataUrl: 'A'.repeat(850000) }],
+  });
+  assert.equal('optionalUndef' in sanitized, false);
+  assert.equal(trimmedBinary, true);
+});
+
+test('mergeLocalAndCloudSnapshots merges PC and Mobile updates without losing offline items or local Air-Gap', () => {
+  const localSnap: DatabaseSnapshot = {
+    version: 2,
+    exportedAt: '2026-12-07T00:00:00.000Z',
+    stores: {
+      notes: [
+        {
+          id: 'n_shared',
+          title: 'Older PC Title',
+          content: 'v1',
+          category: 'Work',
+          tags: [],
+          color: 'sky',
+          pinned: false,
+          attachments: [],
+          createdAt: 1000,
+          updatedAt: 1000,
+        },
+        {
+          id: 'n_local_only',
+          title: 'Local Offline Note',
+          content: 'created offline',
+          category: 'Ideas',
+          tags: [],
+          color: 'amber',
+          pinned: false,
+          attachments: [],
+          createdAt: 2000,
+          updatedAt: 2000,
+        },
+      ],
+      reminders: [],
+      alarms: [],
+      links: [],
+      rss_feeds: [],
+      sandbox_checkpoints: [],
+      sandbox_library: [],
+      voice_logs: [],
+      settings: [{ ...TEST_SETTINGS, airGap: true }],
+      collaborators: [],
+    },
+  };
+
+  const cloudRecords = [
+    {
+      ownerId: 'u1',
+      store: 'notes' as const,
+      itemId: 'n_shared',
+      clientUpdatedAt: 5000,
+      payload: {
+        id: 'n_shared',
+        title: 'Newer Mobile Title',
+        content: 'v2 from mobile',
+        category: 'Work',
+        tags: [],
+        color: 'emerald',
+        pinned: true,
+        attachments: [],
+        createdAt: 1000,
+        updatedAt: 5000,
+      },
+    },
+    {
+      ownerId: 'u1',
+      store: 'alarms' as const,
+      itemId: 'alm_mobile',
+      clientUpdatedAt: 4000,
+      payload: {
+        id: 'alm_mobile',
+        title: 'Mobile Standup',
+        description: '',
+        dateTime: '2026-12-08T09:00',
+        toneId: 'crystal_chime',
+        enabled: true,
+        repeat: 'daily',
+        createdAt: 4000,
+      },
+    },
+  ];
+
+  const { mergedSnapshot, itemsToPush } = mergeLocalAndCloudSnapshots(localSnap, cloudRecords);
+  assert.equal(mergedSnapshot.stores.notes.length, 2);
+  assert.equal(
+    mergedSnapshot.stores.notes.find((n) => n.id === 'n_shared')?.title,
+    'Newer Mobile Title'
+  );
+  assert.equal(mergedSnapshot.stores.alarms.length, 1);
+  assert.equal(mergedSnapshot.stores.alarms[0].id, 'alm_mobile');
+  assert.equal(mergedSnapshot.stores.settings[0].airGap, true);
+  assert.ok(itemsToPush.some((p) => p.store === 'notes' && p.item.id === 'n_local_only'));
+});

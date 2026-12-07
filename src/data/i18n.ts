@@ -10,6 +10,9 @@ export interface Translations {
   installIOS: string;
   installModalTitle: string;
   installModalDesc: string;
+  installInstantBtn: string;
+  installInstantUnavailable: string;
+  installOptionalLabel: string;
   installStep1: string;
   installStep2: string;
   installStep3: string;
@@ -54,6 +57,7 @@ export interface Translations {
     oauthConfigTitle: string;
     oauthConfigDesc: string;
     continueLocalSync: string;
+    googleConnecting: string;
     privacyFoot: string;
   };
   dashboard: {
@@ -289,6 +293,15 @@ export interface Translations {
     wipeConfirm1: string;
     wipeConfirm2: string;
     wipeFinalBtn: string;
+    restoreTitle: string;
+    restoreDesc: string;
+    restoreCreateBtn: string;
+    restoreEmpty: string;
+    restoreBtn: string;
+    restoreReasonPreSync: string;
+    restoreReasonManual: string;
+    restoreSuccess: string;
+    restoreCreated: string;
     accountTitle: string;
     switchAccount: string;
   };
@@ -305,6 +318,9 @@ export const I18N: Record<LangCode, Translations> = {
     installIOS: 'Instalar en iOS',
     installModalTitle: 'Instalar VICO DAILY en tu dispositivo',
     installModalDesc: 'Añade VICO DAILY a tu pantalla de inicio para abrirla a pantalla completa y usarla 100% offline.',
+    installInstantBtn: 'Instalar al instante',
+    installInstantUnavailable: 'Tu navegador no expone el prompt directo aquí. Puedes usar la opción de menú de abajo.',
+    installOptionalLabel: 'Opcional: Instalar desde el menú del navegador',
     installStep1: '1. En Safari (iPhone/iPad), pulsa el botón Compartir en la barra inferior.',
     installStep2: '2. Desplázate y elige "Añadir a pantalla de inicio".',
     installStep3: '3. En Chrome, Edge o Android, usa el menú del navegador → "Instalar aplicación".',
@@ -340,7 +356,7 @@ export const I18N: Record<LangCode, Translations> = {
     welcome: {
       subtitle: 'Suite Local-First · IndexedDB · Cero Telemetría',
       googleBtn: 'Continuar con Google',
-      googleSub: 'Gmail y contraseña para sincronizar en otro dispositivo',
+      googleSub: 'Sincronización automática en la nube (PC ↔ Móvil)',
       msBtn: 'Continuar con Microsoft',
       msSub: 'Correo Microsoft y contraseña para sincronizar tus datos',
       guestBtn: 'Entrar como Invitado (100% Privado)',
@@ -349,6 +365,7 @@ export const I18N: Record<LangCode, Translations> = {
       oauthConfigTitle: 'Sincronización opcional entre dispositivos',
       oauthConfigDesc: 'Inicia sesión con tu correo y contraseña para habilitar la sincronización entre dispositivos. En este dispositivo todo sigue funcionando 100% offline.',
       continueLocalSync: 'Iniciar sesión y entrar',
+      googleConnecting: 'Conectando con Google…',
       privacyFoot: 'Tus datos se guardan en este dispositivo. Activa "Aislar Internet" en cualquier momento para 0% tráfico externo.',
     },
     dashboard: {
@@ -584,6 +601,15 @@ export const I18N: Record<LangCode, Translations> = {
       wipeConfirm1: '¿Seguro que deseas borrar todos los datos locales y la caché del Service Worker?',
       wipeConfirm2: 'Segunda confirmación: esta acción es irreversible si no exportaste tu JSON.',
       wipeFinalBtn: 'Sí, borrar todo definitivamente',
+      restoreTitle: 'Puntos de Restauración Pre-Sincronización',
+      restoreDesc: 'Se guarda automáticamente una copia local antes de sincronizar con Google (hasta los 5 puntos más recientes).',
+      restoreCreateBtn: 'Crear punto ahora',
+      restoreEmpty: 'Todavía no hay puntos de restauración. Se crearán automáticamente antes de sincronizar con Google.',
+      restoreBtn: 'Restaurar',
+      restoreReasonPreSync: 'Antes de Sync Google',
+      restoreReasonManual: 'Punto manual',
+      restoreSuccess: 'Espacio de trabajo restaurado desde el punto seleccionado.',
+      restoreCreated: 'Punto de restauración guardado localmente.',
       accountTitle: 'Cuenta y Pantalla de Bienvenida',
       switchAccount: 'Volver a pantalla de acceso',
     },
@@ -598,6 +624,9 @@ export const I18N: Record<LangCode, Translations> = {
     installIOS: 'Install on iOS',
     installModalTitle: 'Install VICO DAILY on your device',
     installModalDesc: 'Add VICO DAILY to your home screen for full-screen standalone launch and 100% offline speed.',
+    installInstantBtn: 'Install Instantly',
+    installInstantUnavailable: 'Direct browser prompt is unavailable in this view. Use the optional menu steps below.',
+    installOptionalLabel: 'Optional: Install via browser menu',
     installStep1: '1. On iPhone/iPad Safari, tap the Share button in the toolbar.',
     installStep2: '2. Scroll down and select "Add to Home Screen".',
     installStep3: '3. On Chrome, Edge, or Android, open the browser menu → "Install app".',
@@ -633,7 +662,7 @@ export const I18N: Record<LangCode, Translations> = {
     welcome: {
       subtitle: 'Local-First Suite · IndexedDB · Zero Telemetry',
       googleBtn: 'Continue with Google',
-      googleSub: 'Sign in with Gmail & password for cross-device sync',
+      googleSub: 'Automatic cloud sync across PC & Mobile',
       msBtn: 'Continue with Microsoft',
       msSub: 'Sign in with Microsoft email & password to sync devices',
       guestBtn: 'Enter as Guest (100% Private)',
@@ -642,6 +671,7 @@ export const I18N: Record<LangCode, Translations> = {
       oauthConfigTitle: 'Optional cross-device sync',
       oauthConfigDesc: 'Sign in with your email and password to sync your workspace across devices. Everything on this device continues working 100% offline.',
       continueLocalSync: 'Sign in & enter',
+      googleConnecting: 'Connecting to Google…',
       privacyFoot: 'Your data lives on this device. Enable "Isolate Internet" anytime for 0% external traffic.',
     },
     dashboard: {
@@ -877,6 +907,15 @@ export const I18N: Record<LangCode, Translations> = {
       wipeConfirm1: 'Are you sure you want to delete all local data and Service Worker caches?',
       wipeConfirm2: 'Final confirmation: this cannot be undone unless you exported a JSON backup.',
       wipeFinalBtn: 'Yes, wipe everything permanently',
+      restoreTitle: 'Pre-Sync Restore Points',
+      restoreDesc: 'Automatically saves a local snapshot right before syncing with Google (up to the 5 most recent points).',
+      restoreCreateBtn: 'Create point now',
+      restoreEmpty: 'No restore points yet. One will be created automatically before syncing with Google.',
+      restoreBtn: 'Restore',
+      restoreReasonPreSync: 'Pre-Google Sync',
+      restoreReasonManual: 'Manual checkpoint',
+      restoreSuccess: 'Workspace restored from selected checkpoint.',
+      restoreCreated: 'Restore point saved locally.',
       accountTitle: 'Account & Welcome Screen',
       switchAccount: 'Return to sign-in screen',
     },
@@ -891,6 +930,9 @@ export const I18N: Record<LangCode, Translations> = {
     installIOS: 'iOS 安装',
     installModalTitle: '将 VICO DAILY 安装到设备',
     installModalDesc: '添加到主屏幕，享受全屏原生启动与 100% 离线高速体验。',
+    installInstantBtn: '立即一键安装',
+    installInstantUnavailable: '当前视图无法唤起浏览器直接安装弹窗，可使用下方可选菜单步骤。',
+    installOptionalLabel: '可选：通过浏览器菜单安装',
     installStep1: '1. 在 iPhone/iPad Safari 中点击底部“分享”按钮。',
     installStep2: '2. 向下滑动并选择“添加到主屏幕”。',
     installStep3: '3. 在 Chrome、Edge 或安卓浏览器菜单中选择“安装应用”。',
@@ -926,7 +968,7 @@ export const I18N: Record<LangCode, Translations> = {
     welcome: {
       subtitle: '本地优先套件 · IndexedDB · 零遥测',
       googleBtn: '使用 Google 继续',
-      googleSub: '使用 Gmail 和密码登录，支持跨设备同步数据',
+      googleSub: '支持电脑与手机之间自动云同步',
       msBtn: '使用 Microsoft 继续',
       msSub: '使用 Microsoft 邮箱和密码登录同步数据',
       guestBtn: '访客进入（100% 私密离线）',
@@ -935,6 +977,7 @@ export const I18N: Record<LangCode, Translations> = {
       oauthConfigTitle: '可选跨设备同步',
       oauthConfigDesc: '输入您的邮箱与密码登录以跨设备同步数据。本设备所有功能依然保持 100% 离线可用。',
       continueLocalSync: '登录并进入',
+      googleConnecting: '正在连接 Google…',
       privacyFoot: '你的数据完全保存在本设备中。随时开启“隔离网络”实现 0% 外部流量。',
     },
     dashboard: {
@@ -1170,6 +1213,15 @@ export const I18N: Record<LangCode, Translations> = {
       wipeConfirm1: '确定要清除所有本地数据与 Service Worker 缓存吗？',
       wipeConfirm2: '二次确认：若未导出 JSON 备份，此操作不可撤销。',
       wipeFinalBtn: '确认永久清空',
+      restoreTitle: '同步前恢复点 (最多 5 个)',
+      restoreDesc: '在连接 Google 云同步覆盖数据前自动创建本地快照，保留最近 5 个恢复点。',
+      restoreCreateBtn: '立即创建恢复点',
+      restoreEmpty: '暂无恢复点。登录 Google 进行云同步前将自动创建。',
+      restoreBtn: '恢复此版本',
+      restoreReasonPreSync: 'Google 同步前',
+      restoreReasonManual: '手动快照',
+      restoreSuccess: '已从所选恢复点还原本地数据。',
+      restoreCreated: '恢复点已保存至本地 IndexedDB。',
       accountTitle: '账号与欢迎页',
       switchAccount: '返回登录欢迎页',
     },

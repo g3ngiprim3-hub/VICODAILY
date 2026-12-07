@@ -6,15 +6,17 @@ import {
   ExternalLink,
   Globe,
   HardDriveDownload,
+  History,
   LogOut,
   Palette,
   Play,
+  RotateCcw,
   ShieldAlert,
   Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
-import type { AppSettings, CustomHapticSound, LangCode, ThemeId } from '../types';
+import type { AppSettings, CustomHapticSound, LangCode, PreSyncRestorePoint, ThemeId } from '../types';
 import type { Translations } from '../data/i18n';
 import { OFFLINE_PACKS } from '../data/seedData';
 import { BUILTIN_HAPTICS, normalizeBase64Audio, playHapticClick } from '../utils/audio';
@@ -24,11 +26,15 @@ import { exportRealPackFile } from '../utils/packs';
 interface SettingsViewProps {
   t: Translations;
   settings: AppSettings;
+  restorePoints: PreSyncRestorePoint[];
   canEditSettings: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onDownloadPack: (packId: string) => void | Promise<void>;
   onExportJson: () => void;
   onImportJson: (file: File, mode: 'merge' | 'replace') => void;
+  onCreateRestorePoint: () => void | Promise<void>;
+  onRestorePoint: (pointId: string) => void | Promise<void>;
+  onDeleteRestorePoint: (pointId: string) => void | Promise<void>;
   onWipeAll: () => void;
   onReturnWelcome: () => void;
   onNotify: (msg: string) => void;
@@ -38,11 +44,15 @@ interface SettingsViewProps {
 export const SettingsView: React.FC<SettingsViewProps> = ({
   t,
   settings,
+  restorePoints,
   canEditSettings,
   onUpdateSettings,
   onDownloadPack,
   onExportJson,
   onImportJson,
+  onCreateRestorePoint,
+  onRestorePoint,
+  onDeleteRestorePoint,
   onWipeAll,
   onReturnWelcome,
   onNotify,
@@ -53,6 +63,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [wipeStep, setWipeStep] = useState<0 | 1 | 2>(0);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [downloadingPackId, setDownloadingPackId] = useState<string | null>(null);
+  const [restoringPointId, setRestoringPointId] = useState<string | null>(null);
 
   const audioFileRef = useRef<HTMLInputElement | null>(null);
   const jsonFileRef = useRef<HTMLInputElement | null>(null);
@@ -660,6 +671,109 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               )}
             </div>
+          </div>
+        )}
+      </section>
+
+      {/* Pre-Sync Restore Points (Up to 5 recent snapshots) */}
+      <section className="vico-glass rounded-2xl p-5 sm:p-6 space-y-4" data-testid="restore-points-section">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div className="flex items-start gap-3">
+            <History className="w-5 h-5 text-sky-500 mt-0.5 shrink-0" />
+            <div>
+              <h2 className="font-display font-bold text-lg">{t.settings.restoreTitle}</h2>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
+                {t.settings.restoreDesc}
+              </p>
+            </div>
+          </div>
+          {canEditSettings && (
+            <button
+              type="button"
+              data-testid="create-restore-point-btn"
+              onClick={() => {
+                onHaptic();
+                void onCreateRestorePoint();
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+              style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>{t.settings.restoreCreateBtn}</span>
+            </button>
+          )}
+        </div>
+
+        {restorePoints.length === 0 ? (
+          <p className="text-xs py-4 text-center rounded-xl border border-dashed" style={{ color: 'var(--vico-text-muted)', borderColor: 'var(--vico-border)' }}>
+            {t.settings.restoreEmpty}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {restorePoints.slice(0, 5).map((rp) => {
+              const reasonLabel =
+                rp.reason === 'manual' ? t.settings.restoreReasonManual : t.settings.restoreReasonPreSync;
+              const isBusy = restoringPointId === rp.id;
+              return (
+                <div
+                  key={rp.id}
+                  data-testid={`restore-point-${rp.id}`}
+                  className="p-3.5 rounded-xl border flex items-center justify-between gap-3 flex-wrap"
+                  style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold">
+                        {new Date(rp.createdAt).toLocaleString()}
+                      </span>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-sky-500/15 text-sky-600 dark:text-sky-300">
+                        {reasonLabel}
+                      </span>
+                      {rp.accountEmail && (
+                        <span className="text-[11px] opacity-70 truncate">{rp.accountEmail}</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] font-mono-code opacity-75 tabular-nums">
+                      {rp.counts.notes} {t.nav.notes} · {rp.counts.alarms} {t.nav.alarms} · {rp.counts.reminders} {t.alarms.remindersTab} · {rp.counts.links} Links
+                    </p>
+                  </div>
+
+                  {canEditSettings && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={async () => {
+                          onHaptic();
+                          setRestoringPointId(rp.id);
+                          try {
+                            await onRestorePoint(rp.id);
+                          } finally {
+                            setRestoringPointId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-85 disabled:opacity-50"
+                        style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface)' }}
+                      >
+                        <RotateCcw className={`w-3.5 h-3.5 text-sky-500 ${isBusy ? 'animate-spin' : ''}`} />
+                        <span>{t.settings.restoreBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onHaptic();
+                          void onDeleteRestorePoint(rp.id);
+                        }}
+                        aria-label={t.delete}
+                        className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

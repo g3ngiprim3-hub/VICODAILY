@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Lock,
@@ -69,6 +69,45 @@ export const FloatingNotesLayer: React.FC<FloatingNotesLayerProps> = ({
     origH: number;
   } | null>(null);
 
+  const latestRef = useRef({
+    onUpdateNote,
+    onCreateFloatingNote,
+    onEnterAppWithNote,
+    onNotify,
+    canEdit,
+    t,
+    lang,
+    isDark,
+  });
+  latestRef.current = {
+    onUpdateNote,
+    onCreateFloatingNote,
+    onEnterAppWithNote,
+    onNotify,
+    canEdit,
+    t,
+    lang,
+    isDark,
+  };
+
+  const pipWindowsRef = useRef<Map<string, { win: Window; syncFromApp: (note: NoteItem) => void }>>(
+    new Map()
+  );
+
+  // Sync changes from main app / cloud sync into any open Desktop PiP windows seamlessly
+  useEffect(() => {
+    for (const [id, entry] of pipWindowsRef.current.entries()) {
+      if (entry.win.closed) {
+        pipWindowsRef.current.delete(id);
+        continue;
+      }
+      const fresh = notes.find((n) => n.id === id);
+      if (fresh) {
+        entry.syncFromApp(fresh);
+      }
+    }
+  }, [notes]);
+
   if (!visible) return null;
 
   const floatingNotes = notes.filter((n) => n.floating);
@@ -80,49 +119,104 @@ export const FloatingNotesLayer: React.FC<FloatingNotesLayerProps> = ({
 
   const launchDesktopPiP = async (note: NoteItem): Promise<boolean> => {
     onHaptic();
+    const existingEntry = pipWindowsRef.current.get(note.id);
+    if (existingEntry && !existingEntry.win.closed) {
+      existingEntry.win.focus();
+      setPipNote(null);
+      return true;
+    }
+
     if (window.documentPictureInPicture?.requestWindow) {
       try {
         const pipWin = await window.documentPictureInPicture.requestWindow({
-          width: 360,
-          height: 320,
+          width: 380,
+          height: 340,
         });
-        const pal = NOTE_COLORS[note.color] || NOTE_COLORS.sky;
-        pipWin.document.title = `VICO Note · ${note.title}`;
+        let liveNote = { ...note };
+        const pal = NOTE_COLORS[liveNote.color] || NOTE_COLORS.sky;
+        const darkNow = latestRef.current.isDark;
+        pipWin.document.title = `VICO Note · ${liveNote.title}`;
         pipWin.document.body.style.cssText =
-          `margin:0;height:100vh;display:flex;flex-direction:column;font-family:system-ui,-apple-system,sans-serif;background:${isDark ? '#0b1220' : '#f8fafc'};color:${isDark ? '#f8fafc' : '#0f172a'};border-top:4px solid ${pal.swatch};box-sizing:border-box;`;
+          `margin:0;height:100vh;display:flex;flex-direction:column;font-family:system-ui,-apple-system,sans-serif;background:${darkNow ? '#0b1220' : '#f8fafc'};color:${darkNow ? '#f8fafc' : '#0f172a'};border-top:4px solid ${pal.swatch};box-sizing:border-box;`;
 
         const bar = pipWin.document.createElement('div');
         bar.style.cssText =
-          'display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid rgba(148,163,184,0.25);gap:8px;';
+          'display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid rgba(148,163,184,0.25);gap:6px;flex-wrap:wrap;';
 
         const dots = pipWin.document.createElement('div');
         dots.style.cssText = 'display:flex;align-items:center;gap:6px;';
-        let liveNote = { ...note };
+        const dotButtons = new Map<NoteColorId, HTMLButtonElement>();
+
+        const renderDotStates = () => {
+          dotButtons.forEach((btn, cid) => {
+            btn.style.border = cid === liveNote.color ? '2px solid currentColor' : 'none';
+            btn.style.transform = cid === liveNote.color ? 'scale(1.18)' : 'scale(1)';
+          });
+        };
+
         (Object.keys(NOTE_COLORS) as NoteColorId[]).forEach((cid) => {
           const d = pipWin.document.createElement('button');
           d.type = 'button';
-          d.style.cssText = `width:14px;height:14px;border-radius:999px;border:${cid === liveNote.color ? '2px solid currentColor' : 'none'};background:${NOTE_COLORS[cid].swatch};cursor:pointer;padding:0;`;
+          d.setAttribute('aria-label', `Color ${NOTE_COLORS[cid].label}`);
+          d.style.cssText = `width:14px;height:14px;border-radius:999px;background:${NOTE_COLORS[cid].swatch};cursor:pointer;padding:0;transition:transform 120ms ease;`;
           d.onclick = () => {
-            if (liveNote.floatLocked || !canEdit) return;
+            if (liveNote.floatLocked || !latestRef.current.canEdit) return;
             liveNote = { ...liveNote, color: cid, updatedAt: Date.now() };
             pipWin.document.body.style.borderTop = `4px solid ${NOTE_COLORS[cid].swatch}`;
-            onUpdateNote(liveNote);
+            renderDotStates();
+            latestRef.current.onUpdateNote(liveNote);
           };
+          dotButtons.set(cid, d);
           dots.appendChild(d);
         });
+        renderDotStates();
 
         const actions = pipWin.document.createElement('div');
-        actions.style.cssText = 'display:flex;align-items:center;gap:6px;';
+        actions.style.cssText = 'display:flex;align-items:center;gap:4px;';
+
+        const addBtn = pipWin.document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.textContent = '+';
+        addBtn.title = latestRef.current.t.notes.newNote;
+        addBtn.style.cssText =
+          'padding:3px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:transparent;color:inherit;font-size:13px;font-weight:700;cursor:pointer;';
+        addBtn.onclick = () => {
+          if (!latestRef.current.canEdit) return;
+          latestRef.current.onCreateFloatingNote();
+        };
+
+        const lockBtn = pipWin.document.createElement('button');
+        lockBtn.type = 'button';
+        lockBtn.style.cssText =
+          'padding:3px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:transparent;color:inherit;font-size:11px;font-weight:600;cursor:pointer;';
+
         const backBtn = pipWin.document.createElement('button');
-        backBtn.textContent = t.notes.enterApp;
+        backBtn.type = 'button';
+        backBtn.textContent = latestRef.current.t.notes.enterApp;
         backBtn.style.cssText =
-          'padding:4px 8px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);background:transparent;color:inherit;font-size:11px;font-weight:600;cursor:pointer;';
+          'padding:3px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:transparent;color:inherit;font-size:11px;font-weight:600;cursor:pointer;';
         backBtn.onclick = () => {
           window.focus();
-          onEnterAppWithNote(liveNote.id);
+          latestRef.current.onEnterAppWithNote(liveNote.id);
           pipWin.close();
         };
+
+        const unfloatBtn = pipWin.document.createElement('button');
+        unfloatBtn.type = 'button';
+        unfloatBtn.textContent = '✕';
+        unfloatBtn.title = latestRef.current.t.close;
+        unfloatBtn.style.cssText =
+          'padding:3px 7px;border-radius:7px;border:1px solid rgba(244,63,94,0.4);background:rgba(244,63,94,0.12);color:#f43f5e;font-size:11px;font-weight:700;cursor:pointer;';
+        unfloatBtn.onclick = () => {
+          liveNote = { ...liveNote, floating: false, floatExpanded: false, updatedAt: Date.now() };
+          latestRef.current.onUpdateNote(liveNote);
+          pipWin.close();
+        };
+
+        actions.appendChild(addBtn);
+        actions.appendChild(lockBtn);
         actions.appendChild(backBtn);
+        actions.appendChild(unfloatBtn);
         bar.appendChild(dots);
         bar.appendChild(actions);
 
@@ -131,29 +225,78 @@ export const FloatingNotesLayer: React.FC<FloatingNotesLayerProps> = ({
 
         const titleInput = pipWin.document.createElement('input');
         titleInput.value = liveNote.title;
-        titleInput.readOnly = Boolean(liveNote.floatLocked || !canEdit);
         titleInput.style.cssText =
           'background:transparent;border:none;border-bottom:1px solid rgba(148,163,184,0.25);padding:4px 0;font-weight:700;font-size:14px;color:inherit;outline:none;';
 
         const ta = pipWin.document.createElement('textarea');
         ta.value = liveNote.content;
-        ta.readOnly = Boolean(liveNote.floatLocked || !canEdit);
         ta.style.cssText =
           'flex:1;width:100%;background:rgba(148,163,184,0.08);color:inherit;border:1px solid rgba(56,189,248,0.3);border-radius:10px;padding:10px;box-sizing:border-box;resize:none;font-size:13px;line-height:1.45;outline:none;';
 
+        const footer = pipWin.document.createElement('div');
+        footer.style.cssText =
+          'font-size:10px;opacity:0.65;display:flex;align-items:center;justify-content:space-between;';
+        footer.textContent =
+          latestRef.current.lang === 'zh'
+            ? '桌面置顶悬浮 · 实时同步'
+            : latestRef.current.lang === 'es'
+            ? 'Flotante sobre ventanas · Sincronizada en vivo'
+            : 'Always on top · Live synced';
+
+        const applyLockUI = () => {
+          const isLocked = Boolean(liveNote.floatLocked || !latestRef.current.canEdit);
+          titleInput.readOnly = isLocked;
+          ta.readOnly = isLocked;
+          lockBtn.textContent = liveNote.floatLocked ? '🔒' : '🔓';
+          lockBtn.title = liveNote.floatLocked
+            ? latestRef.current.t.notes.unlockNote
+            : latestRef.current.t.notes.lockNote;
+        };
+        applyLockUI();
+
+        lockBtn.onclick = () => {
+          if (!latestRef.current.canEdit) return;
+          liveNote = { ...liveNote, floatLocked: !liveNote.floatLocked, updatedAt: Date.now() };
+          applyLockUI();
+          latestRef.current.onUpdateNote(liveNote);
+        };
+
         titleInput.addEventListener('input', () => {
           liveNote = { ...liveNote, title: titleInput.value, updatedAt: Date.now() };
-          onUpdateNote(liveNote);
+          pipWin.document.title = `VICO Note · ${liveNote.title}`;
+          latestRef.current.onUpdateNote(liveNote);
         });
         ta.addEventListener('input', () => {
           liveNote = { ...liveNote, content: ta.value, updatedAt: Date.now() };
-          onUpdateNote(liveNote);
+          latestRef.current.onUpdateNote(liveNote);
         });
 
         body.appendChild(titleInput);
         body.appendChild(ta);
+        body.appendChild(footer);
         pipWin.document.body.appendChild(bar);
         pipWin.document.body.appendChild(body);
+
+        pipWindowsRef.current.set(note.id, {
+          win: pipWin,
+          syncFromApp: (freshNote: NoteItem) => {
+            liveNote = { ...freshNote };
+            pipWin.document.body.style.borderTop = `4px solid ${(NOTE_COLORS[freshNote.color] || NOTE_COLORS.sky).swatch}`;
+            renderDotStates();
+            applyLockUI();
+            if (pipWin.document.activeElement !== titleInput && titleInput.value !== freshNote.title) {
+              titleInput.value = freshNote.title;
+            }
+            if (pipWin.document.activeElement !== ta && ta.value !== freshNote.content) {
+              ta.value = freshNote.content;
+            }
+          },
+        });
+
+        pipWin.addEventListener('pagehide', () => {
+          pipWindowsRef.current.delete(note.id);
+        });
+
         setPipNote(null);
         return true;
       } catch {

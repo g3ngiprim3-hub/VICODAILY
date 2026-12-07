@@ -32,13 +32,15 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
-function createSpeechRecognition(lang: LangCode): SpeechRecognitionLike | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as {
+function createSpeechRecognition(lang: LangCode, targetWin?: Window): SpeechRecognitionLike | null {
+  const hostWin = targetWin || (typeof window !== 'undefined' ? window : undefined);
+  if (!hostWin) return null;
+  const w = hostWin as unknown as {
     SpeechRecognition?: new () => SpeechRecognitionLike;
     webkitSpeechRecognition?: new () => SpeechRecognitionLike;
   };
-  const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+  const fallback = typeof window !== 'undefined' ? (window as unknown as typeof w) : undefined;
+  const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition || fallback?.SpeechRecognition || fallback?.webkitSpeechRecognition;
   if (!Ctor) return null;
   const rec = new Ctor();
   rec.lang = lang === 'zh' ? 'zh-CN' : lang === 'en' ? 'en-US' : 'es-ES';
@@ -107,36 +109,67 @@ async function startNoiseSuppressedMicStream(): Promise<() => void> {
   };
 }
 
+let activeVoicePiPWindow: Window | null = null;
+
 export async function launchDesktopVoicePiP(
   lang: LangCode,
   onExecuteTranscript: (transcript: string) => void,
   onFallbackToast: () => void
 ): Promise<boolean> {
+  if (activeVoicePiPWindow && !activeVoicePiPWindow.closed) {
+    activeVoicePiPWindow.focus();
+    return true;
+  }
   if (!window.documentPictureInPicture?.requestWindow) {
     onFallbackToast();
     return false;
   }
   try {
-    const pip = await window.documentPictureInPicture.requestWindow({ width: 290, height: 320 });
+    const pip = await window.documentPictureInPicture.requestWindow({ width: 310, height: 350 });
+    activeVoicePiPWindow = pip;
     pip.document.title = 'VICO Voice Diamond';
     pip.document.body.style.cssText =
-      'margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;box-sizing:border-box;background:radial-gradient(circle at 50% 25%,#0f2744,#090e1a);color:#f0f9ff;font-family:system-ui,-apple-system,sans-serif;';
+      'margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px 14px;box-sizing:border-box;background:radial-gradient(circle at 50% 25%,#0f2744,#090e1a);color:#f0f9ff;font-family:system-ui,-apple-system,sans-serif;';
+
+    const topBar = pip.document.createElement('div');
+    topBar.style.cssText = 'width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;';
 
     const title = pip.document.createElement('div');
-    title.textContent = lang === 'zh' ? 'VICO 语音钻石 (桌面悬浮)' : lang === 'es' ? 'Diamante Voz VICO' : 'VICO Voice Diamond';
-    title.style.cssText = 'font-weight:700;font-size:13px;letter-spacing:0.02em;opacity:0.9;';
+    title.textContent = lang === 'zh' ? 'VICO 语音钻石' : lang === 'es' ? 'Diamante Voz VICO' : 'VICO Voice Diamond';
+    title.style.cssText = 'font-weight:700;font-size:12px;letter-spacing:0.02em;opacity:0.95;';
+
+    const focusAppBtn = pip.document.createElement('button');
+    focusAppBtn.type = 'button';
+    focusAppBtn.textContent = lang === 'zh' ? '回到应用' : lang === 'es' ? 'Abrir App' : 'Open App';
+    focusAppBtn.style.cssText =
+      'padding:3px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:rgba(255,255,255,0.08);color:#e0f2fe;font-size:10px;font-weight:600;cursor:pointer;';
+    focusAppBtn.onclick = () => window.focus();
+
+    topBar.appendChild(title);
+    topBar.appendChild(focusAppBtn);
+
+    const centerWrap = pip.document.createElement('div');
+    centerWrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:10px;flex:1;justify-content:center;';
 
     const micBtn = pip.document.createElement('button');
     micBtn.type = 'button';
     micBtn.innerHTML = '◆';
-    micBtn.setAttribute('aria-label', 'Hold to speak');
+    micBtn.setAttribute('aria-label', 'Hold or tap to speak');
     micBtn.style.cssText =
-      'width:96px;height:96px;border-radius:999px;border:2px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#06b6d4,#4f46e5);color:#fff;font-size:38px;cursor:pointer;box-shadow:0 12px 32px rgba(6,182,212,0.45);transition:transform 160ms ease;';
+      'width:96px;height:96px;border-radius:999px;border:2px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#06b6d4,#4f46e5);color:#fff;font-size:38px;cursor:pointer;box-shadow:0 12px 32px rgba(6,182,212,0.45);transition:transform 160ms ease,border-color 160ms ease;touch-action:none;';
 
     const status = pip.document.createElement('div');
-    status.textContent =
-      lang === 'zh' ? '按住说话 · 自动降噪已开启' : lang === 'es' ? 'Mantén para hablar · Reducción de ruido' : 'Hold to talk · Noise suppression on';
-    status.style.cssText = 'font-size:11px;text-align:center;opacity:0.8;min-height:28px;';
+    const idleLabel =
+      lang === 'zh'
+        ? '按住或点击说话 · 自动降噪已开启'
+        : lang === 'es'
+        ? 'Mantén o toca para hablar · Filtro de ruido activo'
+        : 'Hold or tap to talk · Noise suppression on';
+    status.textContent = idleLabel;
+    status.style.cssText = 'font-size:11px;text-align:center;opacity:0.85;min-height:30px;line-height:1.35;';
+
+    centerWrap.appendChild(micBtn);
+    centerWrap.appendChild(status);
 
     const form = pip.document.createElement('form');
     form.style.cssText = 'display:flex;width:100%;gap:6px;';
@@ -156,21 +189,62 @@ export async function launchDesktopVoicePiP(
     let rec: SpeechRecognitionLike | null = null;
     let stopNoise: (() => void) | null = null;
     let liveText = '';
-    let isHolding = false;
+    let executedCurrent = false;
+    let isCapturing = false;
+    let pointerDownAt = 0;
 
-    micBtn.onpointerdown = async () => {
-      isHolding = true;
+    const cleanupAudioAndRec = () => {
+      try {
+        rec?.stop();
+      } catch {
+        // ignore
+      }
+      rec = null;
+      stopNoise?.();
+      stopNoise = null;
+    };
+
+    const commitTranscript = (text: string) => {
+      const clean = text.trim();
+      if (!clean || executedCurrent) return;
+      executedCurrent = true;
+      onExecuteTranscript(clean);
+      status.textContent = `✓ ${clean}`;
+      liveText = '';
+    };
+
+    const stopCapture = () => {
+      isCapturing = false;
+      micBtn.style.transform = 'scale(1)';
+      micBtn.style.borderColor = 'rgba(56,189,248,0.65)';
+      cleanupAudioAndRec();
+      if (liveText.trim()) {
+        commitTranscript(liveText);
+      } else {
+        status.textContent = idleLabel;
+      }
+    };
+
+    const beginCapture = async () => {
+      isCapturing = true;
+      liveText = '';
+      executedCurrent = false;
       micBtn.style.transform = 'scale(1.1)';
       micBtn.style.borderColor = '#fb7185';
-      liveText = '';
-      status.textContent = lang === 'zh' ? '正在清晰聆听…' : lang === 'es' ? 'Escuchando con filtro de ruido…' : 'Listening clearly…';
+      status.textContent =
+        lang === 'zh'
+          ? '正在清晰聆听（再点停止）…'
+          : lang === 'es'
+          ? 'Escuchando con filtro de ruido…'
+          : 'Listening clearly (tap/release to run)…';
+
       const cleanup = await startNoiseSuppressedMicStream();
-      if (!isHolding) {
+      if (!isCapturing) {
         cleanup();
         return;
       }
       stopNoise = cleanup;
-      rec = createSpeechRecognition(lang);
+      rec = createSpeechRecognition(lang, pip);
       if (rec) {
         rec.onresult = (ev) => {
           let joined = '';
@@ -179,6 +253,16 @@ export async function launchDesktopVoicePiP(
           }
           liveText = joined.trim();
           if (liveText) status.textContent = liveText;
+        };
+        rec.onend = () => {
+          if (liveText.trim() && !executedCurrent) {
+            commitTranscript(liveText);
+            isCapturing = false;
+            micBtn.style.transform = 'scale(1)';
+            micBtn.style.borderColor = 'rgba(56,189,248,0.65)';
+            stopNoise?.();
+            stopNoise = null;
+          }
         };
         rec.onerror = (ev) => {
           if (ev.error === 'network') {
@@ -212,27 +296,35 @@ export async function launchDesktopVoicePiP(
       }
     };
 
-    const finishCapture = () => {
-      isHolding = false;
-      micBtn.style.transform = 'scale(1)';
-      micBtn.style.borderColor = 'rgba(56,189,248,0.65)';
+    micBtn.onpointerdown = async (e) => {
       try {
-        rec?.stop();
+        micBtn.setPointerCapture(e.pointerId);
       } catch {
         // ignore
       }
-      rec = null;
-      stopNoise?.();
-      stopNoise = null;
-      if (liveText) {
-        onExecuteTranscript(liveText);
-        status.textContent = `✓ ${liveText}`;
-        liveText = '';
+      if (isCapturing) {
+        pointerDownAt = 0;
+        stopCapture();
+        return;
+      }
+      pointerDownAt = Date.now();
+      await beginCapture();
+    };
+
+    micBtn.onpointerup = () => {
+      if (!isCapturing || pointerDownAt === 0) return;
+      const elapsed = Date.now() - pointerDownAt;
+      // Hold-to-talk (>= 350ms) executes on release; quick tap stays active until next tap
+      if (elapsed >= 350 || liveText.trim().length > 0) {
+        stopCapture();
       }
     };
 
-    micBtn.onpointerup = finishCapture;
-    micBtn.onpointercancel = finishCapture;
+    micBtn.onpointercancel = () => {
+      if (isCapturing && liveText.trim()) {
+        stopCapture();
+      }
+    };
 
     form.onsubmit = (e) => {
       e.preventDefault();
@@ -243,12 +335,18 @@ export async function launchDesktopVoicePiP(
       inp.value = '';
     };
 
-    pip.document.body.appendChild(title);
-    pip.document.body.appendChild(micBtn);
-    pip.document.body.appendChild(status);
+    pip.addEventListener('pagehide', () => {
+      isCapturing = false;
+      cleanupAudioAndRec();
+      if (activeVoicePiPWindow === pip) activeVoicePiPWindow = null;
+    });
+
+    pip.document.body.appendChild(topBar);
+    pip.document.body.appendChild(centerWrap);
     pip.document.body.appendChild(form);
     return true;
   } catch {
+    activeVoicePiPWindow = null;
     onFallbackToast();
     return false;
   }

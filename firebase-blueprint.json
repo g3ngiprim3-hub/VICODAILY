@@ -1,0 +1,112 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private authenticated Google sync owner record for VICO DAILY cross-device synchronization.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 320,
+          "description": "Verified Google account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "User display name."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Optional Google avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "WorkspaceRecord": {
+      "title": "Workspace Record",
+      "description": "Individual synchronized local-first record across notes, reminders, alarms, links, rss_feeds, sandbox_checkpoints, sandbox_library, voice_logs, collaborators, or settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable Firebase UID of the owner."
+        },
+        "store": {
+          "type": "string",
+          "enum": [
+            "notes",
+            "reminders",
+            "alarms",
+            "links",
+            "rss_feeds",
+            "sandbox_checkpoints",
+            "sandbox_library",
+            "voice_logs",
+            "settings",
+            "collaborators"
+          ],
+          "description": "Immutable IndexedDB store name."
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Immutable client record ID."
+        },
+        "clientUpdatedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds of the latest edit on any device for deterministic conflict resolution."
+        },
+        "payload": {
+          "type": "object",
+          "description": "Typed native Firestore Map containing the store record fields."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["ownerId", "store", "itemId", "clientUpdatedAt", "payload", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated user profile document required as Master Gate for synced workspace records."
+    },
+    "/users/{userId}/workspace/{itemId}": {
+      "schema": { "$ref": "#/entities/WorkspaceRecord" },
+      "description": "Owner-isolated synced VICO DAILY records across PC and Mobile devices."
+    }
+  }
+}

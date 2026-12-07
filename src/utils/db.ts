@@ -2,11 +2,14 @@ import {
   STORE_NAMES,
   type AppSettings,
   type DatabaseSnapshot,
+  type PreSyncRestorePoint,
   type StoreName,
 } from '../types';
+import { trimRestorePoints } from './sync';
 
 const DB_NAME = 'vico_daily_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
+const RESTORE_STORE = 'restore_points';
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -20,6 +23,9 @@ function openDB(): Promise<IDBDatabase> {
         if (!db.objectStoreNames.contains(name)) {
           db.createObjectStore(name, { keyPath: 'id' });
         }
+      }
+      if (!db.objectStoreNames.contains(RESTORE_STORE)) {
+        db.createObjectStore(RESTORE_STORE, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -146,10 +152,92 @@ export async function dbImportSnapshot(
   }
 }
 
+export async function dbGetRestorePoints(): Promise<PreSyncRestorePoint[]> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(RESTORE_STORE, 'readonly');
+    const req = tx.objectStore(RESTORE_STORE).getAll();
+    req.onsuccess = () => {
+      const all = (req.result as PreSyncRestorePoint[]) || [];
+      resolve(all.sort((a, b) => b.createdAt - a.createdAt));
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function dbCreateRestorePoint(
+  reason: PreSyncRestorePoint['reason'],
+  accountEmail?: string
+): Promise<PreSyncRestorePoint> {
+  const snapshot = await dbExportSnapshot();
+  const point: PreSyncRestorePoint = {
+    id: `rp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    createdAt: Date.now(),
+    reason,
+    accountEmail,
+    counts: {
+      notes: snapshot.stores.notes.length,
+      reminders: snapshot.stores.reminders.length,
+      alarms: snapshot.stores.alarms.length,
+      links: snapshot.stores.links.length,
+    },
+    snapshot,
+  };
+
+  const existing = await dbGetRestorePoints();
+  const { removeIds } = trimRestorePoints([point, ...existing], 5);
+
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(RESTORE_STORE, 'readwrite');
+    const os = tx.objectStore(RESTORE_STORE);
+    os.put(point);
+    for (const rid of removeIds) {
+      os.delete(rid);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+
+  return point;
+}
+
+export async function dbRestoreFromPoint(pointId: string): Promise<PreSyncRestorePoint> {
+  const db = await openDB();
+  const point = await new Promise<PreSyncRestorePoint | undefined>((resolve, reject) => {
+    const tx = db.transaction(RESTORE_STORE, 'readonly');
+    const req = tx.objectStore(RESTORE_STORE).get(pointId);
+    req.onsuccess = () => resolve(req.result as PreSyncRestorePoint | undefined);
+    req.onerror = () => reject(req.error);
+  });
+  if (!point || !point.snapshot) {
+    throw new Error('RESTORE_POINT_NOT_FOUND');
+  }
+  await dbImportSnapshot(point.snapshot, 'replace');
+  return point;
+}
+
+export async function dbDeleteRestorePoint(pointId: string): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(RESTORE_STORE, 'readwrite');
+    tx.objectStore(RESTORE_STORE).delete(pointId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function dbWipeAllAndCaches(): Promise<void> {
   for (const name of STORE_NAMES) {
     await dbClearStore(name);
   }
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(RESTORE_STORE, 'readwrite');
+    tx.objectStore(RESTORE_STORE).clear();
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
   if (typeof caches !== 'undefined') {
     const keys = await caches.keys();
     await Promise.all(keys.map((k) => caches.delete(k)));
