@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { LinkItem, RssArticle, RssFeed, ShareTargetDraft } from '../types';
+import type { LangCode, LinkItem, RssArticle, RssFeed, ShareTargetDraft } from '../types';
 import type { Translations } from '../data/i18n';
 import {
   autoGenerateTag,
@@ -24,6 +24,7 @@ import type { ReadableArticle } from './NewsReaderModal';
 interface PocketShareModalProps {
   draft: ShareTargetDraft | null;
   t: Translations;
+  lang: LangCode;
   onSave: (link: LinkItem, returnToBrowser: boolean) => void;
   onClose: () => void;
   onHaptic: () => void;
@@ -33,6 +34,7 @@ interface PocketShareModalProps {
 export const PocketShareModal: React.FC<PocketShareModalProps> = ({
   draft,
   t,
+  lang,
   onSave,
   onClose,
   onHaptic,
@@ -54,7 +56,7 @@ export const PocketShareModal: React.FC<PocketShareModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!url.trim()) {
-      setError('URL requerida');
+      setError(lang === 'zh' ? '请输入网址 URL' : lang === 'en' ? 'URL is required' : 'URL requerida');
       return;
     }
     const tags = (tagsRaw || autoSuggested.join(', '))
@@ -211,6 +213,7 @@ export const PocketShareModal: React.FC<PocketShareModalProps> = ({
 
 interface LinksRssViewProps {
   t: Translations;
+  lang: LangCode;
   links: LinkItem[];
   feeds: RssFeed[];
   airGap: boolean;
@@ -227,6 +230,7 @@ interface LinksRssViewProps {
 
 export const LinksRssView: React.FC<LinksRssViewProps> = ({
   t,
+  lang,
   links,
   feeds,
   airGap,
@@ -273,7 +277,7 @@ export const LinksRssView: React.FC<LinksRssViewProps> = ({
   const handleSaveLink = (e: React.FormEvent) => {
     e.preventDefault();
     if (!url.trim()) {
-      setLinkErr('URL requerida');
+      setLinkErr(lang === 'zh' ? '请输入网址 URL' : lang === 'en' ? 'URL is required' : 'URL requerida');
       return;
     }
     const cleanUrl = url.trim().startsWith('http') ? url.trim() : `https://${url.trim()}`;
@@ -367,8 +371,18 @@ export const LinksRssView: React.FC<LinksRssViewProps> = ({
           feedTitle: name,
           title: `${name} — Offline Cached Digest Ready`,
           url: cleanUrl,
-          summary: `Fuente RSS registrada en IndexedDB (${cleanUrl}). Si el servidor permite CORS y no estás en Modo Aislado, los nuevos artículos se sincronizarán automáticamente.`,
-          content: `Esta fuente RSS (${name}) está guardada localmente en tu bóveda IndexedDB.\n\nDirección del feed: ${cleanUrl}\n\nVICO DAILY utiliza la estrategia Stale-While-Revalidate en el Service Worker para servir tus artículos incluso sin conexión a internet. Cuando el Modo Aislado ("Aislar Internet") está activado, todas las consultas salientes quedan bloqueadas para garantizar 0% tráfico externo.`,
+          summary:
+            lang === 'zh'
+              ? `RSS 订阅已保存至 IndexedDB (${cleanUrl})。关闭隔离模式且允许 CORS 时将自动更新文章。`
+              : lang === 'en'
+              ? `RSS feed registered in IndexedDB (${cleanUrl}). When CORS allows and Air-Gap is off, new articles sync automatically.`
+              : `Fuente RSS registrada en IndexedDB (${cleanUrl}). Si el servidor permite CORS y no estás en Modo Aislado, los nuevos artículos se sincronizarán automáticamente.`,
+          content:
+            lang === 'zh'
+              ? `该 RSS 订阅源 (${name}) 已离线保存于本地 IndexedDB 保险库。\n\n源地址: ${cleanUrl}\n\n开启“隔离网络”时所有外部请求都会被阻止，确保 0% 外部流量。`
+              : lang === 'en'
+              ? `This RSS feed (${name}) is saved locally in your IndexedDB vault.\n\nFeed URL: ${cleanUrl}\n\nVICO DAILY uses Service Worker Stale-While-Revalidate caching to serve articles offline. When "Isolate Internet" is enabled, outgoing requests are blocked for 0% external traffic.`
+              : `Esta fuente RSS (${name}) está guardada localmente en tu bóveda IndexedDB.\n\nDirección del feed: ${cleanUrl}\n\nVICO DAILY utiliza la estrategia Stale-While-Revalidate en el Service Worker para servir tus artículos incluso sin conexión a internet. Cuando el Modo Aislado ("Aislar Internet") está activado, todas las consultas salientes quedan bloqueadas para garantizar 0% tráfico externo.`,
           publishedAt: 'Cached now',
           category: feedCat,
           faviconColor: '#4f46e5',
@@ -380,7 +394,13 @@ export const LinksRssView: React.FC<LinksRssViewProps> = ({
     onSaveFeed(hydrated);
     setFeedTitle('');
     setFeedUrl('');
-    onNotify(`Feed RSS "${name}" guardado.`);
+    onNotify(
+      lang === 'zh'
+        ? `RSS 源 "${name}" 已保存。`
+        : lang === 'en'
+        ? `RSS feed "${name}" saved.`
+        : `Feed RSS "${name}" guardado.`
+    );
   };
 
   const handleRefreshAll = async () => {

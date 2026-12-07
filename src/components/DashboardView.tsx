@@ -88,7 +88,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       push({
         id: `n_${n.id}`,
         kind: n.pinned ? 'note' : 'event',
-        title: n.title || 'Nota',
+        title:
+          n.title ||
+          (settings.lang === 'zh' ? '笔记' : settings.lang === 'en' ? 'Note' : 'Nota'),
         description: n.content,
         dateKey: dk,
         colorClass: n.pinned
@@ -132,7 +134,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
 
     return map;
-  }, [notes, reminders, alarms, todayKey]);
+  }, [notes, reminders, alarms, todayKey, settings.lang]);
 
   const cells = useMemo(() => {
     if (viewMode === 'month') {

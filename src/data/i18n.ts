@@ -216,6 +216,11 @@ export interface Translations {
     emptyCheckpoints: string;
     emptyLibrary: string;
     templatesLabel: string;
+    openExternal: string;
+    loadEmbedded: string;
+    airGapBlocked: string;
+    pastedOk: string;
+    pasteShortcut: string;
   };
   collab: {
     title: string;
@@ -335,15 +340,15 @@ export const I18N: Record<LangCode, Translations> = {
     welcome: {
       subtitle: 'Suite Local-First · IndexedDB · Cero Telemetría',
       googleBtn: 'Continuar con Google',
-      googleSub: 'Sincroniza Notas, Recordatorios, Alarmas y Calendario (OAuth / Firebase hook)',
+      googleSub: 'Gmail y contraseña para sincronizar en otro dispositivo',
       msBtn: 'Continuar con Microsoft',
-      msSub: 'Microsoft Account listo para configurar MSAL Client ID',
+      msSub: 'Correo Microsoft y contraseña para sincronizar tus datos',
       guestBtn: 'Entrar como Invitado (100% Privado)',
-      guestSub: 'Almacenamiento local-first en IndexedDB sin cuenta externa',
+      guestSub: '100% offline en IndexedDB sin internet ni cuenta externa',
       shuffleMotto: 'Otro sublema',
-      oauthConfigTitle: 'Configurar sincronización opcional',
-      oauthConfigDesc: 'Puedes ingresar tu Client ID de producción o iniciar sesión en modo sandbox local-first con sincronización preparada en IndexedDB.',
-      continueLocalSync: 'Conectar y entrar',
+      oauthConfigTitle: 'Sincronización opcional entre dispositivos',
+      oauthConfigDesc: 'Inicia sesión con tu correo y contraseña para habilitar la sincronización entre dispositivos. En este dispositivo todo sigue funcionando 100% offline.',
+      continueLocalSync: 'Iniciar sesión y entrar',
       privacyFoot: 'Tus datos se guardan en este dispositivo. Activa "Aislar Internet" en cualquier momento para 0% tráfico externo.',
     },
     dashboard: {
@@ -506,6 +511,11 @@ export const I18N: Record<LangCode, Translations> = {
       emptyCheckpoints: 'Guarda checkpoints para volver a cualquier versión anterior de tu código.',
       emptyLibrary: 'Tu biblioteca local de apps está vacía. Guarda tu creación desde el editor.',
       templatesLabel: 'Plantilla rápida:',
+      openExternal: 'Abrir',
+      loadEmbedded: 'Cargar embebido',
+      airGapBlocked: 'Los chats AI externos están bloqueados mientras el Modo Aislado está activo. El Sandbox HTML/CSS/JS sigue funcionando 100% offline.',
+      pastedOk: 'Código pegado en el sandbox.',
+      pasteShortcut: 'Usa Ctrl+V / Cmd+V dentro del editor para pegar.',
     },
     collab: {
       title: 'Colaboración en Tiempo Real',
@@ -623,15 +633,15 @@ export const I18N: Record<LangCode, Translations> = {
     welcome: {
       subtitle: 'Local-First Suite · IndexedDB · Zero Telemetry',
       googleBtn: 'Continue with Google',
-      googleSub: 'Sync Notes, Reminders, Alarms, and Calendar (OAuth / Firebase hook)',
+      googleSub: 'Sign in with Gmail & password for cross-device sync',
       msBtn: 'Continue with Microsoft',
-      msSub: 'Microsoft Account ready for MSAL Client ID setup',
+      msSub: 'Sign in with Microsoft email & password to sync devices',
       guestBtn: 'Enter as Guest (100% Private)',
-      guestSub: 'Local-first IndexedDB storage with no external account',
+      guestSub: '100% offline IndexedDB vault with no internet required',
       shuffleMotto: 'Next motto',
-      oauthConfigTitle: 'Configure optional sync',
-      oauthConfigDesc: 'Enter your production Client ID or launch in local-first sandbox mode with IndexedDB sync ready.',
-      continueLocalSync: 'Connect & enter',
+      oauthConfigTitle: 'Optional cross-device sync',
+      oauthConfigDesc: 'Sign in with your email and password to sync your workspace across devices. Everything on this device continues working 100% offline.',
+      continueLocalSync: 'Sign in & enter',
       privacyFoot: 'Your data lives on this device. Enable "Isolate Internet" anytime for 0% external traffic.',
     },
     dashboard: {
@@ -794,6 +804,11 @@ export const I18N: Record<LangCode, Translations> = {
       emptyCheckpoints: 'Save checkpoints to restore any earlier version of your code.',
       emptyLibrary: 'Your local app library is empty. Save a build from the editor.',
       templatesLabel: 'Quick template:',
+      openExternal: 'Open',
+      loadEmbedded: 'Load embedded',
+      airGapBlocked: 'External AI chats are blocked while Air-Gap mode is active. The HTML/CSS/JS Sandbox continues working 100% offline.',
+      pastedOk: 'Code pasted into sandbox.',
+      pasteShortcut: 'Use Ctrl+V / Cmd+V inside the editor to paste.',
     },
     collab: {
       title: 'Real-Time Collaboration',
@@ -911,15 +926,15 @@ export const I18N: Record<LangCode, Translations> = {
     welcome: {
       subtitle: '本地优先套件 · IndexedDB · 零遥测',
       googleBtn: '使用 Google 继续',
-      googleSub: '同步笔记、提醒、闹钟与日历（OAuth / Firebase 接口就绪）',
+      googleSub: '使用 Gmail 和密码登录，支持跨设备同步数据',
       msBtn: '使用 Microsoft 继续',
-      msSub: 'Microsoft 账号（支持配置 MSAL Client ID）',
+      msSub: '使用 Microsoft 邮箱和密码登录同步数据',
       guestBtn: '访客进入（100% 私密离线）',
-      guestSub: '纯本地 IndexedDB 存储，无需任何外部账号',
+      guestSub: '100% 离线 IndexedDB 存储，无需联网或外部账号',
       shuffleMotto: '换一句箴言',
-      oauthConfigTitle: '配置可选云同步',
-      oauthConfigDesc: '可填写生产环境 Client ID，或直接以本地优先沙盒模式进入并启用 IndexedDB 存储。',
-      continueLocalSync: '连接并进入',
+      oauthConfigTitle: '可选跨设备同步',
+      oauthConfigDesc: '输入您的邮箱与密码登录以跨设备同步数据。本设备所有功能依然保持 100% 离线可用。',
+      continueLocalSync: '登录并进入',
       privacyFoot: '你的数据完全保存在本设备中。随时开启“隔离网络”实现 0% 外部流量。',
     },
     dashboard: {
@@ -1082,6 +1097,11 @@ export const I18N: Record<LangCode, Translations> = {
       emptyCheckpoints: '保存检查点即可随时回退到任意历史版本。',
       emptyLibrary: '本地应用库为空，可在编辑器中一键保存作品。',
       templatesLabel: '快速模板：',
+      openExternal: '打开',
+      loadEmbedded: '嵌入加载',
+      airGapBlocked: '隔离模式下已屏蔽外部 AI 聊天，右侧 HTML/CSS/JS 沙盒依然 100% 离线可用。',
+      pastedOk: '代码已粘贴至沙盒。',
+      pasteShortcut: '请在编辑器内使用 Ctrl+V / Cmd+V 粘贴。',
     },
     collab: {
       title: '实时协作与权限控制',

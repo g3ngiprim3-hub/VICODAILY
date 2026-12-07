@@ -1,6 +1,7 @@
-/* VICO DAILY Service Worker — Cache-First Assets, Stale-While-Revalidate Feeds, Air-Gap Privacy & Lock-Screen Notifications */
-const CACHE_ASSETS = 'vico-daily-assets-v1';
-const CACHE_FEEDS = 'vico-daily-feeds-v1';
+/* VICO DAILY Service Worker — Cache-First Assets (100% Offline App Shell), Stale-While-Revalidate Feeds, Air-Gap Privacy & Lock-Screen Notifications */
+const CACHE_ASSETS = 'vico-daily-assets-v2';
+const CACHE_FEEDS = 'vico-daily-feeds-v2';
+const CACHE_PACKS = 'vico-daily-packs-v1';
 
 const PRECACHE_URLS = [
   '/',
@@ -9,14 +10,82 @@ const PRECACHE_URLS = [
   '/icon.svg',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
+  '/pwa-maskable-512x512.png',
   '/apple-touch-icon.png',
 ];
 
-let airGapEnabled = false;
+const AIRGAP_FLAG_KEY = '/__vico_airgap_flag__';
+let airGapEnabled = null; // null = not yet loaded from Cache Storage after SW wake
+
+async function persistAirGapFlag(next) {
+  airGapEnabled = Boolean(next);
+  try {
+    const cache = await caches.open(CACHE_PACKS);
+    await cache.put(
+      AIRGAP_FLAG_KEY,
+      new Response(airGapEnabled ? '1' : '0', { headers: { 'Content-Type': 'text/plain' } })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function isAirGapActive() {
+  if (airGapEnabled !== null) return airGapEnabled;
+  try {
+    const cache = await caches.open(CACHE_PACKS);
+    const hit = await cache.match(AIRGAP_FLAG_KEY);
+    if (hit) {
+      const val = (await hit.text()).trim();
+      airGapEnabled = val === '1';
+      return airGapEnabled;
+    }
+  } catch {
+    // ignore
+  }
+  airGapEnabled = false;
+  return false;
+}
+
+async function safePrecacheUrls(cache, urls) {
+  await Promise.allSettled(
+    urls.map(async (rawUrl) => {
+      try {
+        const normalized = rawUrl.startsWith('./') ? rawUrl.slice(1) : rawUrl;
+        const res = await fetch(normalized, { cache: 'no-cache' });
+        if (res && res.ok) {
+          await cache.put(normalized, res);
+        }
+      } catch {
+        // Skip failing asset without aborting rest of precache
+      }
+    })
+  );
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_ASSETS).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => undefined))
+    caches.open(CACHE_ASSETS).then(async (cache) => {
+      await safePrecacheUrls(cache, PRECACHE_URLS);
+      // Discover and precache compiled Vite JS/CSS/asset bundles referenced by index.html
+      try {
+        const res = await fetch('/index.html', { cache: 'no-cache' });
+        if (res && res.ok) {
+          await cache.put('/index.html', res.clone());
+          const html = await res.text();
+          const assetUrls = new Set();
+          const matches = html.matchAll(/(?:src|href)=["'](\.?\/(?:assets|src\/assets)\/[^"']+)["']/gi);
+          for (const m of matches) {
+            if (m[1]) assetUrls.add(m[1].startsWith('./') ? m[1].slice(1) : m[1]);
+          }
+          if (assetUrls.size > 0) {
+            await safePrecacheUrls(cache, Array.from(assetUrls));
+          }
+        }
+      } catch {
+        // Offline during install update — keep existing cache intact
+      }
+    })
   );
   self.skipWaiting();
 });
@@ -26,7 +95,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((keys) =>
       Promise.all(
         keys
-          .filter((k) => k !== CACHE_ASSETS && k !== CACHE_FEEDS)
+          .filter((k) => k !== CACHE_ASSETS && k !== CACHE_FEEDS && k !== CACHE_PACKS)
           .map((k) => caches.delete(k))
       )
     )
@@ -38,9 +107,10 @@ self.addEventListener('message', (event) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
   if (data.type === 'SET_AIRGAP') {
-    airGapEnabled = Boolean(data.enabled);
+    event.waitUntil(persistAirGapFlag(data.enabled));
   }
   if (data.type === 'CLEAR_CACHES') {
+    airGapEnabled = false;
     event.waitUntil(
       caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
     );
@@ -54,73 +124,71 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   const isSameOrigin = url.origin === self.location.origin;
 
-  // Enforce Privacy Air-Gap inside Service Worker (serve already-cached local entries, 0% outbound traffic)
-  if (airGapEnabled && !isSameOrigin) {
+  // Enforce persisted Privacy Air-Gap inside Service Worker (0% outbound traffic even after SW wake)
+  if (!isSameOrigin) {
     event.respondWith(
-      caches.match(req).then((cached) => {
-        if (cached) return cached;
-        return new Response(JSON.stringify({ blocked: true, reason: 'VICO DAILY Air-Gap Mode Active' }), {
-          status: 451,
-          statusText: 'Blocked by Privacy Air-Gap',
-          headers: { 'Content-Type': 'application/json' },
-        });
-      })
-    );
-    return;
-  }
-
-  // Cache-First for external font files while online so offline/Air-Gap keeps crisp typography
-  const isFont =
-    url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
-  if (isFont) {
-    event.respondWith(
-      caches.open(CACHE_ASSETS).then(async (cache) => {
-        const cached = await cache.match(req);
-        if (cached) return cached;
-        try {
-          const res = await fetch(req);
-          if (res && (res.status === 200 || res.type === 'opaque')) {
-            cache.put(req, res.clone()).catch(() => undefined);
-          }
-          return res;
-        } catch {
-          return new Response('', { status: 504 });
+      (async () => {
+        if (await isAirGapActive()) {
+          const cached = await caches.match(req);
+          if (cached) return cached;
+          return new Response(
+            JSON.stringify({ blocked: true, reason: 'VICO DAILY Air-Gap Mode Active' }),
+            {
+              status: 451,
+              statusText: 'Blocked by Privacy Air-Gap',
+              headers: { 'Content-Type': 'application/json' },
+            }
+          );
         }
-      })
-    );
-    return;
-  }
 
-  // Feeds / RSS / News: Stale-While-Revalidate
-  const isFeed =
-    url.pathname.includes('rss') ||
-    url.pathname.includes('feed') ||
-    url.pathname.endsWith('.xml') ||
-    url.pathname.endsWith('.atom') ||
-    url.hostname.includes('rss');
-
-  if (isFeed) {
-    event.respondWith(
-      caches.open(CACHE_FEEDS).then(async (cache) => {
-        const cached = await cache.match(req);
-        const networkPromise = fetch(req)
-          .then((res) => {
+        const isFont =
+          url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
+        if (isFont) {
+          const cache = await caches.open(CACHE_ASSETS);
+          const cached = await cache.match(req);
+          if (cached) return cached;
+          try {
+            const res = await fetch(req);
             if (res && (res.status === 200 || res.type === 'opaque')) {
               cache.put(req, res.clone()).catch(() => undefined);
             }
             return res;
-          })
-          .catch(() => cached || new Response('', { status: 504 }));
-        return cached || networkPromise;
-      })
+          } catch {
+            return new Response('', { status: 504 });
+          }
+        }
+
+        const isFeed =
+          url.pathname.includes('rss') ||
+          url.pathname.includes('feed') ||
+          url.pathname.endsWith('.xml') ||
+          url.pathname.endsWith('.atom') ||
+          url.hostname.includes('rss');
+        if (isFeed) {
+          const cache = await caches.open(CACHE_FEEDS);
+          const cached = await cache.match(req);
+          const networkPromise = fetch(req)
+            .then((res) => {
+              if (res && (res.status === 200 || res.type === 'opaque')) {
+                cache.put(req, res.clone()).catch(() => undefined);
+              }
+              return res;
+            })
+            .catch(() => cached || new Response('', { status: 504 }));
+          return cached || networkPromise;
+        }
+
+        return fetch(req);
+      })()
     );
     return;
   }
 
-  // Static same-origin assets: Cache-First (skip Vite HMR/module dev URLs when uncached)
+  // Static same-origin assets (including JS/CSS/images/JSON): Cache-First for 100% offline startup
   if (isSameOrigin) {
     const isStaticAsset =
-      /\.(png|jpg|jpeg|svg|webp|ico|woff2?|css|webmanifest|json)$/i.test(url.pathname);
+      /\.(js|mjs|css|png|jpg|jpeg|svg|webp|ico|woff2?|webmanifest|json)$/i.test(url.pathname) ||
+      url.pathname.startsWith('/assets/');
     if (isStaticAsset) {
       event.respondWith(
         caches.open(CACHE_ASSETS).then(async (cache) => {
@@ -140,16 +208,24 @@ self.addEventListener('fetch', (event) => {
       return;
     }
 
-    // Navigation fallback for offline launch
+    // Navigation fallback for instant offline launch (even with query params like ?autostart=1)
     if (req.mode === 'navigate') {
       event.respondWith(
-        fetch(req)
-          .then((res) => {
-            const clone = res.clone();
-            caches.open(CACHE_ASSETS).then((c) => c.put('/index.html', clone)).catch(() => undefined);
-            return res;
-          })
-          .catch(() => caches.match('/index.html'))
+        caches.open(CACHE_ASSETS).then(async (cache) => {
+          try {
+            const netRes = await fetch(req);
+            if (netRes && netRes.status === 200) {
+              cache.put('/index.html', netRes.clone()).catch(() => undefined);
+            }
+            return netRes;
+          } catch {
+            return (
+              (await cache.match('/index.html')) ||
+              (await cache.match('/')) ||
+              Response.error()
+            );
+          }
+        })
       );
     }
   }

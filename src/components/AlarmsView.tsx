@@ -64,7 +64,13 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   const requestNotif = async () => {
     onHaptic();
     if (typeof Notification === 'undefined') {
-      onNotify('Notificaciones del sistema no disponibles en este navegador.');
+      onNotify(
+        lang === 'zh'
+          ? '当前浏览器不支持系统通知。'
+          : lang === 'en'
+          ? 'System notifications are unavailable in this browser.'
+          : 'Notificaciones del sistema no disponibles en este navegador.'
+      );
       return;
     }
     try {
@@ -136,11 +142,18 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
       item || {
         id: alarms[0]?.id || 'demo_alarm',
         kind: tab === 'alarms' ? 'alarm' : 'reminder',
-        title: title.trim() || alarms[0]?.title || 'Despertar Sereno VICO',
+        title:
+          title.trim() ||
+          alarms[0]?.title ||
+          (lang === 'zh' ? 'VICO 宁静唤醒' : lang === 'en' ? 'Serene VICO Wake-Up' : 'Despertar Sereno VICO'),
         description:
           description.trim() ||
           alarms[0]?.description ||
-          'Pop-up 3D holográfico con Wake-Lock y audio polifónico Base64.',
+          (lang === 'zh'
+            ? '3D 全息弹窗与 Wake-Lock 屏幕常亮及复音 Base64 铃声。'
+            : lang === 'en'
+            ? '3D holographic pop-up with Wake-Lock & polyphonic Base64 audio.'
+            : 'Pop-up 3D holográfico con Wake-Lock y audio polifónico Base64.'),
         dateTime,
         toneId,
       }

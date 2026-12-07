@@ -8,6 +8,7 @@ import {
   Share2,
   Type,
 } from 'lucide-react';
+import type { LangCode } from '../types';
 import type { Translations } from '../data/i18n';
 
 export interface ReadableArticle {
@@ -25,6 +26,7 @@ export interface ReadableArticle {
 interface NewsReaderModalProps {
   article: ReadableArticle | null;
   t: Translations;
+  lang: LangCode;
   onClose: () => void;
   onHaptic: () => void;
 }
@@ -32,6 +34,7 @@ interface NewsReaderModalProps {
 export const NewsReaderModal: React.FC<NewsReaderModalProps> = ({
   article,
   t,
+  lang,
   onClose,
   onHaptic,
 }) => {
@@ -193,7 +196,19 @@ export const NewsReaderModal: React.FC<NewsReaderModalProps> = ({
                   className="w-full text-left px-3 py-2 rounded-lg text-xs font-medium flex items-center justify-between hover:opacity-80 cursor-pointer"
                   style={{ background: 'var(--vico-surface-subtle)' }}
                 >
-                  <span>{copied ? 'Copiado / Copied' : 'Copiar enlace'}</span>
+                  <span>
+                    {copied
+                      ? lang === 'zh'
+                        ? '已复制'
+                        : lang === 'en'
+                        ? 'Copied'
+                        : 'Copiado'
+                      : lang === 'zh'
+                      ? '复制链接'
+                      : lang === 'en'
+                      ? 'Copy link'
+                      : 'Copiar enlace'}
+                  </span>
                   {copied && <Check className="w-3.5 h-3.5 text-emerald-500" />}
                 </button>
                 <a
@@ -300,7 +315,13 @@ export const NewsReaderModal: React.FC<NewsReaderModalProps> = ({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 font-semibold text-sky-600 hover:underline whitespace-nowrap"
             >
-              <span>Fuente original</span>
+              <span>
+                {lang === 'zh'
+                  ? '查看原文'
+                  : lang === 'en'
+                  ? 'Original source'
+                  : 'Fuente original'}
+              </span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
           </div>

@@ -3,6 +3,22 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App.tsx';
 
+// Capture beforeinstallprompt globally before React mounts so Chrome/Android install is never missed
+declare global {
+  interface Window {
+    __vicoDeferredInstallPrompt?: Event | null;
+  }
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  window.__vicoDeferredInstallPrompt = e;
+});
+
+window.addEventListener('appinstalled', () => {
+  window.__vicoDeferredInstallPrompt = null;
+});
+
 // Register VICO DAILY Service Worker (Cache-First assets + Stale-While-Revalidate feeds)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

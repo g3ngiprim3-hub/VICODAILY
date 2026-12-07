@@ -74,3 +74,18 @@ test('detectLanguage detects zh, en, and es cleanly', () => {
   assert.equal(detectLanguage('set an alarm tomorrow', 'es'), 'en');
   assert.equal(detectLanguage('pon una alarma mañana', 'en'), 'es');
 });
+
+test('parseVoiceCommand handles free-form spoken tasks without exact prefixes', () => {
+  const ref = new Date(2026, 11, 6, 9, 0, 0);
+
+  const freeAlarm = parseVoiceCommand('despiértame mañana a las 6:30 para el vuelo', 'es', ref);
+  assert.equal(freeAlarm.intent, 'alarm');
+  assert.equal(freeAlarm.dateTime, '2026-12-07T06:30');
+
+  const freeMeeting = parseVoiceCommand('team sync tomorrow at 11am with engineering', 'en', ref);
+  assert.equal(freeMeeting.intent, 'reminder');
+  assert.equal(freeMeeting.dateTime, '2026-12-07T11:00');
+
+  const freeNote = parseVoiceCommand('architectural ideas for quarterly security review', 'en', ref);
+  assert.equal(freeNote.intent, 'note');
+});

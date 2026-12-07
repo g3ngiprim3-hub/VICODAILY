@@ -24,7 +24,8 @@ interface SpeechRecognitionLike {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  maxAlternatives?: number;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string; confidence?: number }>> }) => void) | null;
   onerror: ((ev: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
@@ -41,9 +42,216 @@ function createSpeechRecognition(lang: LangCode): SpeechRecognitionLike | null {
   if (!Ctor) return null;
   const rec = new Ctor();
   rec.lang = lang === 'zh' ? 'zh-CN' : lang === 'en' ? 'en-US' : 'es-ES';
-  rec.continuous = false;
+  rec.continuous = true;
   rec.interimResults = true;
+  rec.maxAlternatives = 3;
   return rec;
+}
+
+/**
+ * Engages hardware noiseSuppression, echoCancellation, autoGainControl + WebAudio vocal bandpass
+ * while capturing so ambient background noise is suppressed during SpeechRecognition.
+ */
+async function startNoiseSuppressedMicStream(): Promise<() => void> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    return () => undefined;
+  }
+  let stream: MediaStream | null = null;
+  let ctx: AudioContext | null = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        noiseSuppression: true,
+        echoCancellation: true,
+        autoGainControl: true,
+        channelCount: 1,
+      },
+    });
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (AC) {
+      ctx = new AC();
+      const src = ctx.createMediaStreamSource(stream);
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 90; // cut low-frequency rumble & wind
+      const boost = ctx.createBiquadFilter();
+      boost.type = 'peaking';
+      boost.frequency.value = 1800;
+      boost.Q.value = 1.0;
+      boost.gain.value = 3.5; // enhance vocal consonants
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 4200; // attenuate hiss & distant chatter
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0; // avoid speaker feedback
+      src.connect(hp);
+      hp.connect(boost);
+      boost.connect(lp);
+      lp.connect(silentGain);
+      silentGain.connect(ctx.destination);
+    }
+  } catch {
+    // Graceful fallback if mic permission denied or headless browser
+  }
+  return () => {
+    try {
+      stream?.getTracks().forEach((tr) => tr.stop());
+    } catch {
+      // ignore
+    }
+    try {
+      void ctx?.close();
+    } catch {
+      // ignore
+    }
+  };
+}
+
+export async function launchDesktopVoicePiP(
+  lang: LangCode,
+  onExecuteTranscript: (transcript: string) => void,
+  onFallbackToast: () => void
+): Promise<boolean> {
+  if (!window.documentPictureInPicture?.requestWindow) {
+    onFallbackToast();
+    return false;
+  }
+  try {
+    const pip = await window.documentPictureInPicture.requestWindow({ width: 290, height: 320 });
+    pip.document.title = 'VICO Voice Diamond';
+    pip.document.body.style.cssText =
+      'margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;box-sizing:border-box;background:radial-gradient(circle at 50% 25%,#0f2744,#090e1a);color:#f0f9ff;font-family:system-ui,-apple-system,sans-serif;';
+
+    const title = pip.document.createElement('div');
+    title.textContent = lang === 'zh' ? 'VICO 语音钻石 (桌面悬浮)' : lang === 'es' ? 'Diamante Voz VICO' : 'VICO Voice Diamond';
+    title.style.cssText = 'font-weight:700;font-size:13px;letter-spacing:0.02em;opacity:0.9;';
+
+    const micBtn = pip.document.createElement('button');
+    micBtn.type = 'button';
+    micBtn.innerHTML = '◆';
+    micBtn.setAttribute('aria-label', 'Hold to speak');
+    micBtn.style.cssText =
+      'width:96px;height:96px;border-radius:999px;border:2px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#06b6d4,#4f46e5);color:#fff;font-size:38px;cursor:pointer;box-shadow:0 12px 32px rgba(6,182,212,0.45);transition:transform 160ms ease;';
+
+    const status = pip.document.createElement('div');
+    status.textContent =
+      lang === 'zh' ? '按住说话 · 自动降噪已开启' : lang === 'es' ? 'Mantén para hablar · Reducción de ruido' : 'Hold to talk · Noise suppression on';
+    status.style.cssText = 'font-size:11px;text-align:center;opacity:0.8;min-height:28px;';
+
+    const form = pip.document.createElement('form');
+    form.style.cssText = 'display:flex;width:100%;gap:6px;';
+    const inp = pip.document.createElement('input');
+    inp.type = 'text';
+    inp.placeholder = lang === 'zh' ? '输入指令或任务...' : lang === 'es' ? 'Escribe una tarea o alarma...' : 'Type task or alarm...';
+    inp.style.cssText =
+      'flex:1;padding:7px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.35);background:rgba(255,255,255,0.08);color:#fff;font-size:12px;outline:none;';
+    const goBtn = pip.document.createElement('button');
+    goBtn.type = 'submit';
+    goBtn.textContent = '→';
+    goBtn.style.cssText =
+      'padding:7px 12px;border-radius:10px;border:none;background:#0ea5e9;color:#fff;font-weight:700;cursor:pointer;';
+    form.appendChild(inp);
+    form.appendChild(goBtn);
+
+    let rec: SpeechRecognitionLike | null = null;
+    let stopNoise: (() => void) | null = null;
+    let liveText = '';
+    let isHolding = false;
+
+    micBtn.onpointerdown = async () => {
+      isHolding = true;
+      micBtn.style.transform = 'scale(1.1)';
+      micBtn.style.borderColor = '#fb7185';
+      liveText = '';
+      status.textContent = lang === 'zh' ? '正在清晰聆听…' : lang === 'es' ? 'Escuchando con filtro de ruido…' : 'Listening clearly…';
+      const cleanup = await startNoiseSuppressedMicStream();
+      if (!isHolding) {
+        cleanup();
+        return;
+      }
+      stopNoise = cleanup;
+      rec = createSpeechRecognition(lang);
+      if (rec) {
+        rec.onresult = (ev) => {
+          let joined = '';
+          for (let i = 0; i < ev.results.length; i++) {
+            joined += (ev.results[i][0]?.transcript || '') + ' ';
+          }
+          liveText = joined.trim();
+          if (liveText) status.textContent = liveText;
+        };
+        rec.onerror = (ev) => {
+          if (ev.error === 'network') {
+            status.textContent =
+              lang === 'zh'
+                ? '离线状态语音识别受限，请直接下方输入指令'
+                : lang === 'es'
+                ? 'Voz requiere red; escribe abajo en modo offline'
+                : 'Speech service offline; type command below';
+          } else if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture') {
+            status.textContent =
+              lang === 'zh'
+                ? '请允许麦克风权限或下方输入'
+                : lang === 'es'
+                ? 'Permite el micrófono o escribe abajo'
+                : 'Allow mic access or type below';
+          }
+        };
+        try {
+          rec.start();
+        } catch {
+          // ignore
+        }
+      } else {
+        status.textContent =
+          lang === 'zh'
+            ? '当前浏览器不支持语音识别，请直接下方输入'
+            : lang === 'es'
+            ? 'Dictado no disponible; usa la caja de texto inferior'
+            : 'Voice dictation unavailable; type command below';
+      }
+    };
+
+    const finishCapture = () => {
+      isHolding = false;
+      micBtn.style.transform = 'scale(1)';
+      micBtn.style.borderColor = 'rgba(56,189,248,0.65)';
+      try {
+        rec?.stop();
+      } catch {
+        // ignore
+      }
+      rec = null;
+      stopNoise?.();
+      stopNoise = null;
+      if (liveText) {
+        onExecuteTranscript(liveText);
+        status.textContent = `✓ ${liveText}`;
+        liveText = '';
+      }
+    };
+
+    micBtn.onpointerup = finishCapture;
+    micBtn.onpointercancel = finishCapture;
+
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const val = inp.value.trim();
+      if (!val) return;
+      onExecuteTranscript(val);
+      status.textContent = `✓ ${val}`;
+      inp.value = '';
+    };
+
+    pip.document.body.appendChild(title);
+    pip.document.body.appendChild(micBtn);
+    pip.document.body.appendChild(status);
+    pip.document.body.appendChild(form);
+    return true;
+  } catch {
+    onFallbackToast();
+    return false;
+  }
 }
 
 interface VoiceDiamondViewProps {
@@ -83,18 +291,51 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
   const [cmdSearch, setCmdSearch] = useState('');
 
   const recRef = useRef<SpeechRecognitionLike | null>(null);
+  const stopAudioFilterRef = useRef<(() => void) | null>(null);
   const dragOriginRef = useRef<{ x: number; y: number } | null>(null);
   const transcriptRef = useRef('');
+  const holdingRef = useRef(false);
 
-  const startHold = (e: React.PointerEvent) => {
+  const recExecutedRef = useRef(false);
+
+  const getSpeechErrorMsg = (errCode: string): string | null => {
+    if (errCode === 'network') {
+      return lang === 'zh'
+        ? '浏览器语音识别需要联网；请使用下方离线文本输入框（100% 本地解析）。'
+        : lang === 'es'
+        ? 'El dictado del navegador requiere red; usa la caja de texto inferior (100% offline).'
+        : 'Browser speech dictation needs network; use the offline text input below (100% local).';
+    }
+    if (errCode === 'not-allowed' || errCode === 'service-not-allowed' || errCode === 'audio-capture') {
+      return lang === 'zh'
+        ? '未获得麦克风权限或设备不可用，可使用下方文本指令。'
+        : lang === 'es'
+        ? 'Permiso de micrófono requerido o no disponible; puedes usar la caja de texto.'
+        : 'Microphone permission required or unavailable; you can use the text box below.';
+    }
+    return null;
+  };
+
+  const startHold = async (e: React.PointerEvent) => {
     if (!canEdit) return;
     onHaptic();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragOriginRef.current = { x: e.clientX, y: e.clientY };
+    holdingRef.current = true;
     setTilt({ rx: 4, ry: 0, rz: 0, scale: 1.07 });
     setIsListening(true);
     setLiveTranscript('');
     transcriptRef.current = '';
+    recExecutedRef.current = false;
+
+    // Engage hardware + WebAudio noise suppression cleanly
+    stopAudioFilterRef.current?.();
+    const cleanup = await startNoiseSuppressedMicStream();
+    if (!holdingRef.current) {
+      cleanup();
+      return;
+    }
+    stopAudioFilterRef.current = cleanup;
 
     const rec = createSpeechRecognition(lang);
     if (rec) {
@@ -102,13 +343,25 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
       rec.onresult = (ev) => {
         let joined = '';
         for (let i = 0; i < ev.results.length; i++) {
-          joined += ev.results[i][0]?.transcript || '';
+          joined += (ev.results[i][0]?.transcript || '') + ' ';
         }
         transcriptRef.current = joined.trim();
-        setLiveTranscript(joined.trim());
+        setLiveTranscript(transcriptRef.current);
       };
-      rec.onerror = () => {
-        // Ignore mic permission error cleanly; user can use text simulator
+      rec.onend = () => {
+        const finalText = transcriptRef.current.trim();
+        if (finalText && !recExecutedRef.current) {
+          recExecutedRef.current = true;
+          onExecuteTranscript(finalText);
+          setLiveTranscript('');
+        }
+      };
+      rec.onerror = (ev) => {
+        const msg = getSpeechErrorMsg(ev.error);
+        if (msg) {
+          setLiveTranscript(msg);
+          onNotify(msg);
+        }
       };
       try {
         rec.start();
@@ -122,7 +375,6 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
     if (!dragOriginRef.current) return;
     const dx = e.clientX - dragOriginRef.current.x;
     const dy = e.clientY - dragOriginRef.current.y;
-    // Slight responsive spring rotation left / right when nudging or sliding
     const ry = Math.max(-28, Math.min(28, dx * 0.35));
     const rz = Math.max(-18, Math.min(18, dx * 0.16));
     const rx = Math.max(-18, Math.min(18, -dy * 0.25));
@@ -130,6 +382,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
   };
 
   const endHold = () => {
+    holdingRef.current = false;
     dragOriginRef.current = null;
     setTilt({ rx: 0, ry: 0, rz: 0, scale: 1 });
     if (!isListening) return;
@@ -140,9 +393,12 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
       // ignore
     }
     recRef.current = null;
+    stopAudioFilterRef.current?.();
+    stopAudioFilterRef.current = null;
 
     const spoken = transcriptRef.current.trim();
-    if (spoken) {
+    if (spoken && !recExecutedRef.current) {
+      recExecutedRef.current = true;
       onExecuteTranscript(spoken);
       setLiveTranscript('');
     }
@@ -150,37 +406,16 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
 
   const openPiPDiamond = async () => {
     onHaptic();
-    if (window.documentPictureInPicture?.requestWindow) {
-      try {
-        const pip = await window.documentPictureInPicture.requestWindow({ width: 240, height: 240 });
-        pip.document.body.style.margin = '0';
-        pip.document.body.style.height = '100vh';
-        pip.document.body.style.display = 'grid';
-        pip.document.body.style.placeItems = 'center';
-        pip.document.body.style.background = '#090e1a';
-        pip.document.body.style.color = '#e0f2fe';
-        pip.document.body.style.fontFamily = 'system-ui, sans-serif';
-        const btn = pip.document.createElement('button');
-        btn.textContent = '◆ VICO Voice';
-        btn.style.cssText =
-          'padding:18px 24px;border-radius:20px;border:1px solid #38bdf8;background:linear-gradient(135deg,#06b6d4,#4f46e5);color:#fff;font-weight:700;cursor:pointer;font-size:15px;';
-        btn.onclick = () => {
-          const sample =
-            lang === 'zh'
-              ? '创建笔记 桌面悬浮语音记录'
-              : lang === 'en'
-                ? 'create a note desktop floating voice memo'
-                : 'crea una nota apunte rápido desde PiP';
-          onExecuteTranscript(sample);
-        };
-        pip.document.body.appendChild(btn);
-        return;
-      } catch {
-        // fall through
-      }
-    }
-    onNotify('Document PiP requiere Chrome/Edge de escritorio. Activando Diamante flotante sobre la app.');
-    if (!floatingDiamond) onToggleFloatingDiamond();
+    await launchDesktopVoicePiP(lang, onExecuteTranscript, () => {
+      onNotify(
+        lang === 'zh'
+          ? '桌面画中画需要 Chrome/Edge；已开启全局悬浮钻石。'
+          : lang === 'es'
+          ? 'Document PiP requiere Chrome/Edge de escritorio. Activando Diamante flotante sobre todo.'
+          : 'Desktop PiP requires desktop Chrome/Edge. Activating always-on-top Floating Diamond.'
+      );
+      if (!floatingDiamond) onToggleFloatingDiamond();
+    });
   };
 
   const filteredCommands = useMemo(() => {
@@ -574,6 +809,7 @@ interface FloatingDiamondWidgetProps {
   canEdit: boolean;
   onExecuteTranscript: (transcript: string) => void;
   onOpenVoiceSection: () => void;
+  onNotify: (msg: string) => void;
   onClose: () => void;
   onHaptic: () => void;
 }
@@ -584,35 +820,94 @@ export const FloatingDiamondWidget: React.FC<FloatingDiamondWidgetProps> = ({
   canEdit,
   onExecuteTranscript,
   onOpenVoiceSection,
+  onNotify,
   onClose,
   onHaptic,
 }) => {
   const [listening, setListening] = useState(false);
   const [rot, setRot] = useState(0);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
-  const startXRef = useRef<number | null>(null);
+  const stopAudioRef = useRef<(() => void) | null>(null);
+  const startPtrRef = useRef<{ clientX: number; clientY: number; origX: number; origY: number } | null>(null);
+  const movedRef = useRef(false);
   const spokenRef = useRef('');
+
+  const spokenExecutedRef = useRef(false);
+  const holdingRef = useRef(false);
 
   if (!visible) return null;
 
   return (
-    <div className="fixed left-4 bottom-24 z-50 flex items-center gap-1.5">
+    <div
+      data-testid="floating-diamond-widget"
+      style={
+        pos
+          ? { left: `${pos.x}px`, top: `${pos.y}px` }
+          : { left: '16px', bottom: '96px' }
+      }
+      className="fixed z-[75] flex items-center gap-1.5 select-none"
+    >
       <button
         type="button"
         disabled={!canEdit}
-        onPointerDown={(e) => {
+        onPointerDown={async (e) => {
           onHaptic();
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          startXRef.current = e.clientX;
+          const rect = (e.currentTarget.parentElement as HTMLElement).getBoundingClientRect();
+          startPtrRef.current = {
+            clientX: e.clientX,
+            clientY: e.clientY,
+            origX: rect.left,
+            origY: rect.top,
+          };
+          movedRef.current = false;
+          holdingRef.current = true;
           setListening(true);
           spokenRef.current = '';
+          spokenExecutedRef.current = false;
+
+          stopAudioRef.current?.();
+          const cleanup = await startNoiseSuppressedMicStream();
+          if (!holdingRef.current) {
+            cleanup();
+            return;
+          }
+          stopAudioRef.current = cleanup;
+
           const rec = createSpeechRecognition(lang);
           if (rec) {
             recRef.current = rec;
             rec.onresult = (ev) => {
               let out = '';
-              for (let i = 0; i < ev.results.length; i++) out += ev.results[i][0]?.transcript || '';
+              for (let i = 0; i < ev.results.length; i++) out += (ev.results[i][0]?.transcript || '') + ' ';
               spokenRef.current = out.trim();
+            };
+            rec.onend = () => {
+              const t = spokenRef.current.trim();
+              if (t && !spokenExecutedRef.current) {
+                spokenExecutedRef.current = true;
+                onExecuteTranscript(t);
+              }
+            };
+            rec.onerror = (ev) => {
+              if (ev.error === 'network') {
+                onNotify(
+                  lang === 'zh'
+                    ? '离线语音受限，可在语音工作室输入文本指令'
+                    : lang === 'es'
+                    ? 'Dictado requiere red; usa texto offline en Voz AI'
+                    : 'Speech dictation needs network; use offline text in Voice AI'
+                );
+              } else if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed' || ev.error === 'audio-capture') {
+                onNotify(
+                  lang === 'zh'
+                    ? '请开启麦克风权限'
+                    : lang === 'es'
+                    ? 'Permite el micrófono para dictar'
+                    : 'Allow microphone permission to dictate'
+                );
+              }
             };
             try {
               rec.start();
@@ -622,11 +917,21 @@ export const FloatingDiamondWidget: React.FC<FloatingDiamondWidgetProps> = ({
           }
         }}
         onPointerMove={(e) => {
-          if (startXRef.current === null) return;
-          setRot(Math.max(-24, Math.min(24, (e.clientX - startXRef.current) * 0.4)));
+          if (!startPtrRef.current) return;
+          const dx = e.clientX - startPtrRef.current.clientX;
+          const dy = e.clientY - startPtrRef.current.clientY;
+          if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+            movedRef.current = true;
+          }
+          setRot(Math.max(-24, Math.min(24, dx * 0.35)));
+          const nextX = Math.max(8, Math.min(window.innerWidth - 92, startPtrRef.current.origX + dx));
+          const nextY = Math.max(72, Math.min(window.innerHeight - 92, startPtrRef.current.origY + dy));
+          setPos({ x: nextX, y: nextY });
         }}
         onPointerUp={() => {
-          startXRef.current = null;
+          holdingRef.current = false;
+          const wasMoved = movedRef.current;
+          startPtrRef.current = null;
           setRot(0);
           setListening(false);
           try {
@@ -634,30 +939,58 @@ export const FloatingDiamondWidget: React.FC<FloatingDiamondWidgetProps> = ({
           } catch {
             // ignore
           }
-          if (spokenRef.current) {
+          recRef.current = null;
+          stopAudioRef.current?.();
+          stopAudioRef.current = null;
+
+          if (spokenRef.current && !spokenExecutedRef.current) {
+            spokenExecutedRef.current = true;
             onExecuteTranscript(spokenRef.current);
-          } else {
+          } else if (!wasMoved && !spokenRef.current) {
             onOpenVoiceSection();
           }
         }}
         aria-label="Floating Diamond Voice Walkie-Talkie"
         style={{
           transform: `rotate(${rot}deg) scale(${listening ? 1.12 : 1})`,
-          transition: startXRef.current === null ? 'transform 420ms cubic-bezier(0.22,1.45,0.36,1)' : 'none',
+          transition: startPtrRef.current === null ? 'transform 420ms cubic-bezier(0.22,1.45,0.36,1)' : 'none',
           touchAction: 'none',
         }}
-        className="w-14 h-14 rounded-full vico-glass-strong flex items-center justify-center shadow-2xl cursor-pointer"
+        className="w-14 h-14 rounded-full vico-glass-strong flex items-center justify-center shadow-2xl cursor-grab active:cursor-grabbing"
       >
         <DiamondCrystalSvg size={44} listening={listening} />
       </button>
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Close floating diamond"
-        className="w-6 h-6 rounded-full vico-glass-strong flex items-center justify-center text-xs cursor-pointer hover:opacity-80"
-      >
-        <X className="w-3 h-3" />
-      </button>
+
+      <div className="flex flex-col gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            onHaptic();
+            void launchDesktopVoicePiP(lang, onExecuteTranscript, () => {
+              onNotify(
+                lang === 'zh'
+                  ? '桌面画中画需要 Chrome/Edge'
+                  : lang === 'es'
+                  ? 'Document PiP disponible en Chrome/Edge de escritorio'
+                  : 'Desktop PiP is available on Chrome/Edge desktop'
+              );
+            });
+          }}
+          aria-label="Open Diamond in OS Desktop PiP"
+          title="Desktop PiP"
+          className="w-6 h-6 rounded-full vico-glass-strong flex items-center justify-center text-xs cursor-pointer hover:opacity-80"
+        >
+          <PictureInPicture2 className="w-3 h-3" />
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close floating diamond"
+          className="w-6 h-6 rounded-full vico-glass-strong flex items-center justify-center text-xs cursor-pointer hover:opacity-80"
+        >
+          <X className="w-3 h-3" />
+        </button>
+      </div>
     </div>
   );
 };

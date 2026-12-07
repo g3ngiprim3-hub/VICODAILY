@@ -19,13 +19,14 @@ import type { Translations } from '../data/i18n';
 import { OFFLINE_PACKS } from '../data/seedData';
 import { BUILTIN_HAPTICS, normalizeBase64Audio, playHapticClick } from '../utils/audio';
 import { generateId } from '../utils/core';
+import { exportRealPackFile } from '../utils/packs';
 
 interface SettingsViewProps {
   t: Translations;
   settings: AppSettings;
   canEditSettings: boolean;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onDownloadPack: (packId: string) => void;
+  onDownloadPack: (packId: string) => void | Promise<void>;
   onExportJson: () => void;
   onImportJson: (file: File, mode: 'merge' | 'replace') => void;
   onWipeAll: () => void;
@@ -51,6 +52,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [b64Data, setB64Data] = useState('');
   const [wipeStep, setWipeStep] = useState<0 | 1 | 2>(0);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [downloadingPackId, setDownloadingPackId] = useState<string | null>(null);
 
   const audioFileRef = useRef<HTMLInputElement | null>(null);
   const jsonFileRef = useRef<HTMLInputElement | null>(null);
@@ -97,7 +99,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         const nextList = [...settings.customHaptics, added];
         onUpdateSettings({ customHaptics: nextList, activeHapticId: added.id });
         playHapticClick(true, added.id, nextList);
-        onNotify(`Sonido "${added.name}" añadido.`);
+        onNotify(
+          settings.lang === 'zh'
+            ? `已添加音效 "${added.name}"。`
+            : settings.lang === 'en'
+            ? `Sound "${added.name}" added.`
+            : `Sonido "${added.name}" añadido.`
+        );
       }
     };
     reader.readAsDataURL(file);
@@ -109,7 +117,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!canEditSettings) return;
     const uri = normalizeBase64Audio(b64Data);
     if (!uri) {
-      onNotify('Base64 inválido. Usa formato data:audio/wav;base64,... o Base64 válido.');
+      onNotify(
+        settings.lang === 'zh'
+          ? 'Base64 无效，请使用 data:audio/wav;base64,... 或有效 Base64 字符串。'
+          : settings.lang === 'en'
+          ? 'Invalid Base64. Use data:audio/wav;base64,... or valid raw Base64.'
+          : 'Base64 inválido. Usa formato data:audio/wav;base64,... o Base64 válido.'
+      );
       return;
     }
     const added: CustomHapticSound = {
@@ -122,7 +136,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     onUpdateSettings({ customHaptics: nextList, activeHapticId: added.id });
     setB64Name('');
     setB64Data('');
-    onNotify(`Sonido Base64 "${added.name}" añadido.`);
+    onNotify(
+      settings.lang === 'zh'
+        ? `Base64 音效 "${added.name}" 已添加。`
+        : settings.lang === 'en'
+        ? `Base64 sound "${added.name}" added.`
+        : `Sonido Base64 "${added.name}" añadido.`
+    );
   };
 
   const handleJsonPick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -167,8 +187,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
           {(
             [
-              ['es', 'Español (ES)', 'Idioma predeterminado'],
-              ['en', 'English (EN)', 'Global workspace'],
+              ['en', 'English (EN)', 'Default · Global workspace'],
+              ['es', 'Español (ES)', 'Productividad en español'],
               ['zh', '简体中文 (ZH)', '三语离线支持'],
             ] as Array<[LangCode, string, string]>
           ).map(([code, title, sub]) => {
@@ -429,6 +449,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {OFFLINE_PACKS.map((pack) => {
             const installed = settings.downloadedPacks.includes(pack.id);
+            const verifiedBytes = settings.packSizes?.[pack.id];
+            const sizeLabel = verifiedBytes
+              ? `${(verifiedBytes / 1024).toFixed(1)} KB`
+              : pack.size;
+            const isBusy = downloadingPackId === pack.id;
             return (
               <div
                 key={pack.id}
@@ -439,7 +464,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-sm font-bold">{pack.title[settings.lang]}</p>
                     <span className="font-mono-code text-[11px] opacity-65 shrink-0 tabular-nums">
-                      {pack.size}
+                      {sizeLabel}
                     </span>
                   </div>
                   <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--vico-text-muted)' }}>
@@ -447,36 +472,75 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={installed || !canEditSettings}
-                  onClick={() => {
-                    onHaptic();
-                    onDownloadPack(pack.id);
-                  }}
-                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:cursor-default ${
-                    installed
-                      ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35'
-                      : ''
-                  }`}
-                  style={
-                    installed
-                      ? undefined
-                      : { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
-                  }
-                >
-                  {installed ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>{t.settings.packCached}</span>
-                    </>
-                  ) : (
-                    <>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={installed || !canEditSettings || isBusy}
+                    data-testid={`pack-download-${pack.id}`}
+                    onClick={async () => {
+                      onHaptic();
+                      setDownloadingPackId(pack.id);
+                      try {
+                        await onDownloadPack(pack.id);
+                      } finally {
+                        setDownloadingPackId(null);
+                      }
+                    }}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:cursor-default ${
+                      installed
+                        ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/35'
+                        : ''
+                    }`}
+                    style={
+                      installed
+                        ? undefined
+                        : { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+                    }
+                  >
+                    {installed ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{t.settings.packCached}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className={`w-3.5 h-3.5 ${isBusy ? 'animate-bounce' : ''}`} />
+                        <span>
+                          {isBusy
+                            ? settings.lang === 'zh'
+                              ? '正在缓存...'
+                              : settings.lang === 'es'
+                              ? 'Descargando...'
+                              : 'Downloading...'
+                            : t.settings.downloadPack}
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  {installed && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        onHaptic();
+                        const bytes = await exportRealPackFile(pack.id);
+                        onNotify(
+                          settings.lang === 'zh'
+                            ? `已导出真实安装包 (${(bytes / 1024).toFixed(1)} KB)`
+                            : settings.lang === 'en'
+                            ? `Pack exported (${(bytes / 1024).toFixed(1)} KB)`
+                            : `Archivo pack descargado (${(bytes / 1024).toFixed(1)} KB)`
+                        );
+                      }}
+                      title={settings.lang === 'zh' ? '导出离线文件' : settings.lang === 'en' ? 'Download .vico-pack.json' : 'Descargar .vico-pack.json'}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer hover:opacity-80"
+                      style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface)' }}
+                    >
                       <Download className="w-3.5 h-3.5" />
-                      <span>{t.settings.downloadPack}</span>
-                    </>
+                      <span>.json</span>
+                    </button>
                   )}
-                </button>
+                </div>
               </div>
             );
           })}
@@ -581,7 +645,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClick={() => setWipeStep(2)}
                   className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-rose-600 text-white cursor-pointer"
                 >
-                  Continuar (1/2)
+                  {settings.lang === 'zh' ? '继续 (1/2)' : settings.lang === 'en' ? 'Continue (1/2)' : 'Continuar (1/2)'}
                 </button>
               ) : (
                 <button

@@ -6,7 +6,14 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() => {
+    if (typeof window !== 'undefined') {
+      const early = (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
+        .__vicoDeferredInstallPrompt;
+      return early || null;
+    }
+    return null;
+  });
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
 
@@ -19,12 +26,22 @@ export function usePWAInstall() {
     const ua = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
 
+    const early = (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
+      .__vicoDeferredInstallPrompt;
+    if (early) {
+      setDeferredPrompt(early);
+    }
+
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
+      (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
+        .__vicoDeferredInstallPrompt = e as BeforeInstallPromptEvent;
       setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
 
     const onInstalled = () => {
+      (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
+        .__vicoDeferredInstallPrompt = null;
       setIsInstalled(true);
       setDeferredPrompt(null);
     };
@@ -43,6 +60,8 @@ export function usePWAInstall() {
     await deferredPrompt.prompt();
     const { outcome } = await deferredPrompt.userChoice;
     if (outcome === 'accepted') {
+      (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
+        .__vicoDeferredInstallPrompt = null;
       setIsInstalled(true);
       setDeferredPrompt(null);
     }

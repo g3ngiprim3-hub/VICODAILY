@@ -12,7 +12,7 @@ import {
   Trash2,
   UserPlus,
 } from 'lucide-react';
-import type { Collaborator, RoleType } from '../types';
+import type { Collaborator, LangCode, RoleType } from '../types';
 import type { Translations } from '../data/i18n';
 import { generateId } from '../utils/core';
 
@@ -25,6 +25,7 @@ interface BoardCard {
 
 interface CollaborationViewProps {
   t: Translations;
+  lang: LangCode;
   sessionId: string;
   activeRole: RoleType;
   collaborators: Collaborator[];
@@ -39,6 +40,7 @@ interface CollaborationViewProps {
 
 export const CollaborationView: React.FC<CollaborationViewProps> = ({
   t,
+  lang,
   sessionId,
   activeRole,
   collaborators,
@@ -64,7 +66,12 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
     {
       id: 'bc_1',
       author: 'Elena Morales (Editor)',
-      text: 'Revisar calendario de esta semana y fijar nota de auditoría.',
+      text:
+        lang === 'zh'
+          ? '审查本周日历并置顶审计笔记。'
+          : lang === 'en'
+          ? 'Review this week’s schedule and pin the audit note.'
+          : 'Revisar calendario de esta semana y fijar nota de auditoría.',
       time: '09:14',
     },
   ]);
@@ -102,7 +109,12 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
       ? `${window.location.origin}/?autostart=1&section=collab&room=${encodeURIComponent(sessionId)}`
       : `https://vico.daily/?room=${sessionId}`;
 
-  const inviteMsg = `Únete a mi sesión privada en vivo de VICO DAILY (${sessionId}): ${shareUrl}`;
+  const inviteMsg =
+    lang === 'zh'
+      ? `加入我的 VICO DAILY 私密协作会话 (${sessionId}): ${shareUrl}`
+      : lang === 'en'
+      ? `Join my private VICO DAILY live session (${sessionId}): ${shareUrl}`
+      : `Únete a mi sesión privada en vivo de VICO DAILY (${sessionId}): ${shareUrl}`;
 
   const handleCopy = async () => {
     onHaptic();
@@ -132,7 +144,13 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
     }
 
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      onNotify('Tu navegador no permite getDisplayMedia aquí. Usa la pizarra interactiva en vivo.');
+      onNotify(
+        lang === 'zh'
+          ? '当前浏览器不支持屏幕共享，请使用右侧实时白板。'
+          : lang === 'en'
+          ? 'Screen capture is unavailable here. Use the live shared board.'
+          : 'Tu navegador no permite getDisplayMedia aquí. Usa la pizarra interactiva en vivo.'
+      );
       return;
     }
 
@@ -153,7 +171,13 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
         }
       }, 60);
     } catch {
-      onNotify('Captura de pantalla cancelada o no disponible.');
+      onNotify(
+        lang === 'zh'
+          ? '屏幕共享已取消或不可用。'
+          : lang === 'en'
+          ? 'Screen share canceled or unavailable.'
+          : 'Captura de pantalla cancelada o no disponible.'
+      );
     }
   };
 
@@ -161,9 +185,10 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
     e.preventDefault();
     if (!boardText.trim() || !canEdit) return;
     onHaptic();
+    const selfName = lang === 'zh' ? '你' : lang === 'en' ? 'You' : 'Tú';
     const card: BoardCard = {
       id: generateId('bc'),
-      author: `Tú (${roleLabel(activeRole)})`,
+      author: `${selfName} (${roleLabel(activeRole)})`,
       text: boardText.trim(),
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
@@ -256,7 +281,7 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
 
         <div className="flex items-center gap-2.5 flex-wrap">
           <a
-            href={`mailto:?subject=${encodeURIComponent(`Invitación VICO DAILY — ${sessionId}`)}&body=${encodeURIComponent(inviteMsg)}`}
+            href={`mailto:?subject=${encodeURIComponent(`VICO DAILY Invite — ${sessionId}`)}&body=${encodeURIComponent(inviteMsg)}`}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold border hover:opacity-85"
             style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
           >

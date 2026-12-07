@@ -144,6 +144,7 @@ export interface AuthSession {
   mode: 'guest' | 'google' | 'microsoft';
   displayName: string;
   email: string;
+  passwordDigest?: string;
   syncedAt?: number;
   googleClientId?: string;
   microsoftClientId?: string;
@@ -162,6 +163,7 @@ export interface AppSettings {
   showAllFloatingNotes: boolean;
   floatingDiamond: boolean;
   downloadedPacks: string[];
+  packSizes?: Record<string, number>;
   lastSublemaIndex: number;
   auth: AuthSession;
   activeRole: RoleType;

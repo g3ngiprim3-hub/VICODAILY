@@ -3,6 +3,8 @@ import {
   BellRing,
   BookOpen,
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Gem,
   Link2,
@@ -52,8 +54,8 @@ export const SwitchDock: React.FC<SwitchDockProps> = ({
     if (!el) return;
 
     const updateScrollHints = () => {
-      setCanScrollLeft(el.scrollLeft > 8);
-      setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 8);
+      setCanScrollLeft(el.scrollLeft > 6);
+      setCanScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 6);
     };
 
     const handleMouseMove = (e: MouseEvent) => {
@@ -85,21 +87,36 @@ export const SwitchDock: React.FC<SwitchDockProps> = ({
     };
   }, []);
 
+  const scrollDock = (delta: number) => {
+    const el = dockRef.current;
+    if (!el) return;
+    onHaptic();
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
   return (
     <div className="fixed bottom-0 left-0 right-0 z-40 pointer-events-none flex justify-center px-2 sm:px-4 safe-bottom">
-      <div className="relative max-w-full flex items-center">
+      <div className="max-w-full flex items-center gap-1.5">
+        {canScrollLeft && (
+          <button
+            type="button"
+            onClick={() => scrollDock(-160)}
+            aria-label="Scroll navigation left"
+            data-testid="dock-scroll-left"
+            className="pointer-events-auto shrink-0 w-7 h-10 rounded-xl vico-glass-strong flex items-center justify-center shadow-lg cursor-pointer"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        )}
+
         <nav
           ref={dockRef}
           aria-label="Primary navigation"
-          className="switch2-dock pointer-events-auto rounded-2xl sm:rounded-[24px] px-1.5 sm:px-2.5 py-1.5 flex items-center gap-0.5 sm:gap-1 max-w-full overflow-x-auto no-scrollbar"
-          style={
-            canScrollLeft || canScrollRight
-              ? {
-                  maskImage: `linear-gradient(to right, ${canScrollLeft ? 'transparent 0%, black 22px' : 'black 0%'}, ${canScrollRight ? 'black calc(100% - 26px), transparent 100%' : 'black 100%'})`,
-                  WebkitMaskImage: `linear-gradient(to right, ${canScrollLeft ? 'transparent 0%, black 22px' : 'black 0%'}, ${canScrollRight ? 'black calc(100% - 26px), transparent 100%' : 'black 100%'})`,
-                }
-              : undefined
-          }
+          className="switch2-dock pointer-events-auto rounded-2xl sm:rounded-[24px] px-1.5 sm:px-2.5 py-1.5 flex items-center gap-0.5 sm:gap-1 min-w-0 max-w-full overflow-x-auto no-scrollbar"
+          style={{
+            touchAction: 'pan-x',
+            overscrollBehaviorX: 'contain',
+          }}
         >
           {ITEMS.map(({ id, icon: Icon }) => {
             const isActive = active === id;
@@ -115,7 +132,7 @@ export const SwitchDock: React.FC<SwitchDockProps> = ({
                 }}
                 aria-current={isActive ? 'page' : undefined}
                 aria-label={label}
-                className={`relative z-10 flex flex-col items-center justify-center rounded-xl sm:rounded-2xl px-2.5 sm:px-3.5 py-1.5 min-w-[52px] sm:min-w-[66px] transition-all duration-150 cursor-pointer shrink-0 select-none ${
+                className={`relative z-10 flex flex-col items-center justify-center rounded-xl sm:rounded-2xl px-2.5 sm:px-3.5 py-1.5 min-w-[54px] sm:min-w-[66px] transition-all duration-150 cursor-pointer shrink-0 select-none ${
                   isActive ? 'scale-[1.03]' : 'hover:scale-[1.02] opacity-80 hover:opacity-100'
                 }`}
                 style={
@@ -140,6 +157,18 @@ export const SwitchDock: React.FC<SwitchDockProps> = ({
             );
           })}
         </nav>
+
+        {canScrollRight && (
+          <button
+            type="button"
+            onClick={() => scrollDock(160)}
+            aria-label="Scroll navigation right"
+            data-testid="dock-scroll-right"
+            className="pointer-events-auto shrink-0 w-7 h-10 rounded-xl vico-glass-strong flex items-center justify-center shadow-lg cursor-pointer"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        )}
       </div>
     </div>
   );

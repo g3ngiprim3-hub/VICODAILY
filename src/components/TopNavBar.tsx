@@ -135,10 +135,26 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
               {airGap ? t.airGapOn : t.airGapOff}
             </span>
             <span className="hidden sm:inline md:hidden">
-              {airGap ? 'AISLADO 0%' : t.airGapOff}
+              {airGap
+                ? lang === 'zh'
+                  ? '已隔离 0%'
+                  : lang === 'en'
+                  ? 'ISOLATED 0%'
+                  : 'AISLADO 0%'
+                : t.airGapOff}
             </span>
             <span className="sm:hidden">
-              {airGap ? '0% Red' : lang === 'zh' ? '隔离' : lang === 'en' ? 'Air-Gap' : 'Aislar'}
+              {airGap
+                ? lang === 'zh'
+                  ? '0% 网络'
+                  : lang === 'en'
+                  ? '0% Net'
+                  : '0% Red'
+                : lang === 'zh'
+                ? '隔离'
+                : lang === 'en'
+                ? 'Air-Gap'
+                : 'Aislar'}
             </span>
             {airGap && blockedCount > 0 && (
               <span className="font-mono-code text-[10px] sm:text-[11px] bg-black/25 px-1.5 py-0.5 rounded-md tabular-nums">

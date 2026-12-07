@@ -14,10 +14,14 @@ import type {
 } from '../types';
 import { formatLocalDateKey } from '../utils/core';
 
+import crystalBannerUrl from '../assets/images/vico_banner_crystal_1796629724869.jpg';
+import oledBannerUrl from '../assets/images/vico_banner_oled_1796629724913.jpg';
+import consoleBannerUrl from '../assets/images/vico_banner_console_1796629726216.jpg';
+
 export const BANNER_PRESETS = {
-  crystal: '/src/assets/images/vico_banner_crystal_1796629724869.jpg',
-  oled: '/src/assets/images/vico_banner_oled_1796629724913.jpg',
-  console: '/src/assets/images/vico_banner_console_1796629726216.jpg',
+  crystal: crystalBannerUrl,
+  oled: oledBannerUrl,
+  console: consoleBannerUrl,
 } as const;
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -32,10 +36,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showAllFloatingNotes: true,
   floatingDiamond: false,
   downloadedPacks: [],
+  packSizes: {},
   lastSublemaIndex: 0,
   auth: {
     mode: 'guest',
-    displayName: 'Invitado Local',
+    displayName: 'Local Guest',
     email: 'offline@vico.local',
   },
   activeRole: 'guest_admin',

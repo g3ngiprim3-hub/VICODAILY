@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Download,
+  Eye,
+  EyeOff,
   RefreshCw,
   ShieldCheck,
   UserCheck,
@@ -25,10 +27,19 @@ interface WelcomeScreenProps {
 }
 
 const GREETINGS = [
-  { lang: 'es' as const, line: 'Bienvenido a VICO DAILY' },
   { lang: 'en' as const, line: 'Welcome to VICO DAILY' },
+  { lang: 'es' as const, line: 'Bienvenido a VICO DAILY' },
   { lang: 'zh' as const, line: '欢迎使用 VICO DAILY' },
 ];
+
+function digestPassword(raw: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `v1_${(hash >>> 0).toString(16)}`;
+}
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   t,
@@ -40,11 +51,20 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onHaptic,
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
-  const [activeGreetIdx, setActiveGreetIdx] = useState(0);
+  const [activeGreetIdx, setActiveGreetIdx] = useState(() =>
+    Math.max(0, GREETINGS.findIndex((g) => g.lang === lang))
+  );
   const [oauthProvider, setOauthProvider] = useState<'google' | 'microsoft' | null>(null);
-  const [clientId, setClientId] = useState('');
   const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginError, setLoginError] = useState('');
   const [showIosGuide, setShowIosGuide] = useState(false);
+
+  useEffect(() => {
+    const idx = GREETINGS.findIndex((g) => g.lang === lang);
+    if (idx >= 0) setActiveGreetIdx(idx);
+  }, [lang]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -69,17 +89,35 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const handleOAuthConfirm = (e: React.FormEvent) => {
     e.preventDefault();
     if (!oauthProvider) return;
+    const cleanEmail = emailInput.trim();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      setLoginError(
+        lang === 'zh'
+          ? '请输入有效的电子邮箱地址。'
+          : lang === 'es'
+          ? 'Introduce un correo electrónico válido.'
+          : 'Please enter a valid email address.'
+      );
+      return;
+    }
+    if (passwordInput.length < 4) {
+      setLoginError(
+        lang === 'zh'
+          ? '请输入至少 4 位密码。'
+          : lang === 'es'
+          ? 'Introduce tu contraseña (mínimo 4 caracteres).'
+          : 'Please enter your password (minimum 4 characters).'
+      );
+      return;
+    }
     onHaptic();
-    const fallbackEmail =
-      oauthProvider === 'google' ? 'usuario@gmail.com' : 'usuario@outlook.com';
-    const cleanEmail = emailInput.trim() || fallbackEmail;
+    setLoginError('');
     onEnter({
       mode: oauthProvider,
       displayName: cleanEmail.split('@')[0],
       email: cleanEmail,
+      passwordDigest: digestPassword(passwordInput),
       syncedAt: Date.now(),
-      googleClientId: oauthProvider === 'google' ? clientId.trim() || undefined : undefined,
-      microsoftClientId: oauthProvider === 'microsoft' ? clientId.trim() || undefined : undefined,
     });
   };
 
@@ -167,15 +205,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
             {/* Simultaneous quiet trilingual lockup */}
             <p className="text-xs sm:text-sm font-medium tracking-wide" style={{ color: 'var(--vico-text-muted)' }}>
-              <span className={activeGreetIdx === 0 ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
-                Español
-              </span>
-              <span aria-hidden="true" className="mx-2 opacity-35">·</span>
-              <span className={activeGreetIdx === 1 ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
+              <span className={currentGreeting.lang === 'en' ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
                 English
               </span>
               <span aria-hidden="true" className="mx-2 opacity-35">·</span>
-              <span className={activeGreetIdx === 2 ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
+              <span className={currentGreeting.lang === 'es' ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
+                Español
+              </span>
+              <span aria-hidden="true" className="mx-2 opacity-35">·</span>
+              <span className={currentGreeting.lang === 'zh' ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
                 简体中文
               </span>
             </p>
@@ -247,14 +285,16 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             </button>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              {/* Google OAuth / Firebase Sync Hook */}
+              {/* Google Gmail & Password Sync Login */}
               <button
                 type="button"
                 onClick={() => {
                   onHaptic();
                   setOauthProvider('google');
                   setEmailInput('');
-                  setClientId('');
+                  setPasswordInput('');
+                  setShowPassword(false);
+                  setLoginError('');
                 }}
                 className="p-3.5 rounded-2xl border flex items-center gap-3 text-left cursor-pointer hover:opacity-90 transition-colors"
                 style={{
@@ -270,18 +310,20 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 </svg>
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold truncate">{t.welcome.googleBtn}</p>
-                  <p className="text-[10px] opacity-65 truncate">OAuth / Firebase Sync</p>
+                  <p className="text-[10px] opacity-65 truncate">Gmail · Cross-Device Sync</p>
                 </div>
               </button>
 
-              {/* Microsoft Account MSAL Hook */}
+              {/* Microsoft Email & Password Sync Login */}
               <button
                 type="button"
                 onClick={() => {
                   onHaptic();
                   setOauthProvider('microsoft');
                   setEmailInput('');
-                  setClientId('');
+                  setPasswordInput('');
+                  setShowPassword(false);
+                  setLoginError('');
                 }}
                 className="p-3.5 rounded-2xl border flex items-center gap-3 text-left cursor-pointer hover:opacity-90 transition-colors"
                 style={{
@@ -297,7 +339,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 </svg>
                 <div className="min-w-0">
                   <p className="text-xs sm:text-sm font-bold truncate">{t.welcome.msBtn}</p>
-                  <p className="text-[10px] opacity-65 truncate">MSAL / OAuth Client</p>
+                  <p className="text-[10px] opacity-65 truncate">Outlook / Live · Sync</p>
                 </div>
               </button>
             </div>
@@ -310,11 +352,22 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </div>
       </main>
 
-      <footer className="relative z-10 text-center py-3 text-[11px] opacity-55">
-        {t.welcome.subtitle}
+      <footer className="relative z-10 text-center py-3 px-4 text-[11px] opacity-70 flex items-center justify-center gap-2 flex-wrap">
+        <span>{t.welcome.subtitle}</span>
+        <span aria-hidden="true">·</span>
+        <span>JAMKAI (VICO JAMKAI LIMITED, Hong Kong)</span>
+        <span aria-hidden="true">·</span>
+        <a
+          href="https://jamkai.com/cookies-policy"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline hover:opacity-100"
+        >
+          Privacy &amp; Cookies Policy
+        </a>
       </footer>
 
-      {/* Configurable Google / Microsoft OAuth Hook Modal */}
+      {/* Standard Gmail / Microsoft Email & Password Sync Login Modal */}
       {oauthProvider && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
@@ -325,7 +378,17 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="font-display font-bold text-lg">
-                  {oauthProvider === 'google' ? 'Google OAuth / Firebase Sync' : 'Microsoft Account (MSAL)'}
+                  {oauthProvider === 'google'
+                    ? lang === 'zh'
+                      ? '登录 Google 账号'
+                      : lang === 'es'
+                      ? 'Iniciar sesión con Google'
+                      : 'Sign in with Google'
+                    : lang === 'zh'
+                    ? '登录 Microsoft 账号'
+                    : lang === 'es'
+                    ? 'Iniciar sesión con Microsoft'
+                    : 'Sign in with Microsoft'}
                 </h2>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
                   {t.welcome.oauthConfigTitle}
@@ -345,26 +408,49 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               {t.welcome.oauthConfigDesc}
             </p>
 
-            <input
-              type="email"
-              value={emailInput}
-              onChange={(e) => setEmailInput(e.target.value)}
-              placeholder={oauthProvider === 'google' ? 'nombre@gmail.com' : 'nombre@outlook.com'}
-              className="w-full px-3 py-2 rounded-xl text-sm border"
-              style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
-            />
-            <input
-              type="text"
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-              placeholder={
-                oauthProvider === 'google'
-                  ? 'Opcional: Google OAuth Client ID'
-                  : 'Opcional: Azure AD / MSAL Client ID'
-              }
-              className="w-full px-3 py-2 rounded-xl text-xs font-mono-code border"
-              style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
-            />
+            <div className="space-y-2.5">
+              <input
+                type="email"
+                required
+                autoComplete="email"
+                value={emailInput}
+                onChange={(e) => {
+                  setEmailInput(e.target.value);
+                  setLoginError('');
+                }}
+                placeholder={oauthProvider === 'google' ? 'example@gmail.com' : 'example@outlook.com'}
+                aria-label="Email"
+                className="w-full px-3.5 py-2.5 rounded-xl text-sm border"
+                style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+              />
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={passwordInput}
+                  onChange={(e) => {
+                    setPasswordInput(e.target.value);
+                    setLoginError('');
+                  }}
+                  placeholder={
+                    lang === 'zh' ? '输入密码' : lang === 'es' ? 'Contraseña' : 'Password'
+                  }
+                  aria-label="Password"
+                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl text-sm border"
+                  style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 opacity-65 hover:opacity-100 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {loginError && <p className="text-xs font-medium text-rose-500">{loginError}</p>}
+            </div>
 
             <div className="flex justify-end gap-2">
               <button

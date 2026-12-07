@@ -42,6 +42,7 @@ import { installAirGapInterceptors, setAirGapEnabled, subscribeAirGap } from './
 import { playHapticClick } from './utils/audio';
 import { formatLocalDateKey, formatLocalDateTimeInput, generateId, isRoleAllowed } from './utils/core';
 import { parseVoiceCommand, speakConfirmation, type ParsedVoiceCommand } from './utils/nlp';
+import { installRealOfflinePack } from './utils/packs';
 
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { TopNavBar } from './components/TopNavBar';
@@ -225,10 +226,10 @@ export function App() {
         const { action } = ev.data;
         if (action === 'snooze-5') {
           setActiveAlarmPopup(null);
-          notify('Alarma pospuesta 5 minutos.');
+          notify(settings.lang === 'zh' ? '已延后 5 分钟。' : settings.lang === 'en' ? 'Alarm snoozed 5 min.' : 'Alarma pospuesta 5 minutos.');
         } else if (action === 'snooze-10') {
           setActiveAlarmPopup(null);
-          notify('Alarma pospuesta 10 minutos.');
+          notify(settings.lang === 'zh' ? '已延后 10 分钟。' : settings.lang === 'en' ? 'Alarm snoozed 10 min.' : 'Alarma pospuesta 10 minutos.');
         } else if (action === 'dismiss') {
           setActiveAlarmPopup(null);
         }
@@ -236,7 +237,7 @@ export function App() {
     };
     navigator.serviceWorker.addEventListener('message', onMsg);
     return () => navigator.serviceWorker.removeEventListener('message', onMsg);
-  }, [notify]);
+  }, [notify, settings.lang]);
 
   // Cross-tab BroadcastChannel sync so 2 tabs stay live in sync
   const syncChannelRef = useRef<BroadcastChannel | null>(null);
@@ -380,6 +381,7 @@ export function App() {
       if (!settings.showAllFloatingNotes) {
         updateSettings({ showAllFloatingNotes: true });
       }
+      broadcastSync();
     },
     [settings.showAllFloatingNotes, updateSettings]
   );
@@ -576,7 +578,7 @@ export function App() {
     dbDelete('collaborators', id).catch(() => undefined);
   }, []);
 
-  // Offline Resource Packs installer
+  // Real Offline Resource Packs installer (stores serialized JSON / binary assets in Cache Storage)
   const handleDownloadPack = useCallback(
     async (packId: string) => {
       if (settings.downloadedPacks.includes(packId)) return;
@@ -597,23 +599,22 @@ export function App() {
           });
         }
       }
-      if (packId === 'res_wallpapers' && typeof caches !== 'undefined') {
-        try {
-          const cache = await caches.open('vico-daily-assets-v1');
-          await cache.addAll([
-            '/src/assets/images/vico_banner_crystal_1796629724869.jpg',
-            '/src/assets/images/vico_banner_oled_1796629724913.jpg',
-            '/src/assets/images/vico_banner_console_1796629726216.jpg',
-            '/icon.svg',
-          ]);
-        } catch {
-          // ignore
-        }
-      }
-      updateSettings({ downloadedPacks: [...settings.downloadedPacks, packId] });
-      notify(t.settings.packCached);
+      const { bytes } = await installRealOfflinePack(packId);
+      const nextPacks = settings.downloadedPacks.includes(packId)
+        ? settings.downloadedPacks
+        : [...settings.downloadedPacks, packId];
+      const nextSizes = { ...(settings.packSizes || {}), [packId]: bytes };
+      updateSettings({ downloadedPacks: nextPacks, packSizes: nextSizes });
+      const kb = (bytes / 1024).toFixed(1);
+      notify(
+        settings.lang === 'zh'
+          ? `离线包已写入本地缓存 (${kb} KB)`
+          : settings.lang === 'en'
+          ? `${t.settings.packCached} (${kb} KB)`
+          : `${t.settings.packCached} (${kb} KB)`
+      );
     },
-    [notify, saveNote, settings.downloadedPacks, t.settings.packCached, updateSettings]
+    [notify, saveNote, settings.downloadedPacks, settings.lang, settings.packSizes, t.settings.packCached, updateSettings]
   );
 
   // JSON Export / Import / Wipe
@@ -626,7 +627,13 @@ export function App() {
     a.download = `vico-daily-backup-${formatLocalDateKey(new Date())}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    notify('Copia de seguridad JSON exportada.');
+    notify(
+      settings.lang === 'zh'
+        ? 'JSON 备份已导出。'
+        : settings.lang === 'en'
+        ? 'JSON backup exported.'
+        : 'Copia de seguridad JSON exportada.'
+    );
   };
 
   const handleImportJson = async (file: File, mode: 'merge' | 'replace') => {
@@ -635,9 +642,21 @@ export function App() {
       const parsed = JSON.parse(text) as DatabaseSnapshot;
       await dbImportSnapshot(parsed, mode);
       await hydrateAll();
-      notify(`Datos importados (${mode === 'merge' ? 'fusión' : 'reemplazo'}).`);
+      notify(
+        settings.lang === 'zh'
+          ? `数据已导入（${mode === 'merge' ? '合并' : '替换'}）。`
+          : settings.lang === 'en'
+          ? `Data imported (${mode === 'merge' ? 'merged' : 'replaced'}).`
+          : `Datos importados (${mode === 'merge' ? 'fusión' : 'reemplazo'}).`
+      );
     } catch {
-      notify('Archivo JSON inválido.');
+      notify(
+        settings.lang === 'zh'
+          ? '无效的 JSON 文件。'
+          : settings.lang === 'en'
+          ? 'Invalid JSON file.'
+          : 'Archivo JSON inválido.'
+      );
     }
   };
 
@@ -645,7 +664,13 @@ export function App() {
     await dbWipeAllAndCaches();
     sessionStorage.removeItem('vico_entered');
     await hydrateAll();
-    notify('Caché y base de datos local reiniciadas.');
+    notify(
+      settings.lang === 'zh'
+        ? '缓存和本地数据库已重置。'
+        : settings.lang === 'en'
+        ? 'Cache and local database reset.'
+        : 'Caché y base de datos local reiniciadas.'
+    );
   };
 
   const news: NewsArticleItem[] = useMemo(
@@ -680,7 +705,13 @@ export function App() {
       if (found) saveReminder({ ...found, snoozedUntil: until, dateTime: targetIso, triggered: false });
     }
     setActiveAlarmPopup(null);
-    notify(`Pospuesto ${mins} min (${targetIso.split('T')[1]}).`);
+    notify(
+      settings.lang === 'zh'
+        ? `已延后 ${mins} 分钟 (${targetIso.split('T')[1]})。`
+        : settings.lang === 'en'
+        ? `Snoozed ${mins} min (${targetIso.split('T')[1]}).`
+        : `Pospuesto ${mins} min (${targetIso.split('T')[1]}).`
+    );
   };
 
   const handleAlarmTurnOff = () => {
@@ -737,7 +768,15 @@ export function App() {
         onToggleAirGap={() => {
           const next = !settings.airGap;
           updateSettings({ airGap: next });
-          notify(next ? t.airGapOn : 'Conexión normal restaurada.');
+          notify(
+            next
+              ? t.airGapOn
+              : settings.lang === 'zh'
+              ? '已恢复正常网络连接。'
+              : settings.lang === 'en'
+              ? 'Normal connection restored.'
+              : 'Conexión normal restaurada.'
+          );
         }}
         onToggleDarkOled={() =>
           updateSettings({ theme: settings.theme === 'crystal' ? 'oled' : 'crystal' })
@@ -873,6 +912,7 @@ export function App() {
         {section === 'links' && (
           <LinksRssView
             t={t}
+            lang={settings.lang}
             links={links}
             feeds={feeds}
             airGap={settings.airGap}
@@ -887,7 +927,12 @@ export function App() {
                 draft: {
                   url: 'https://nature.com/articles/quantum-medicine-ai-2026',
                   title: 'Quantum AI Breakthrough in Personalized mRNA Medicine Research',
-                  text: 'Compartido desde el navegador mediante Web Share Target API.',
+                  text:
+                    settings.lang === 'zh'
+                      ? '通过浏览器 Web Share Target API 分享。'
+                      : settings.lang === 'en'
+                      ? 'Shared from browser via Web Share Target API.'
+                      : 'Compartido desde el navegador mediante Web Share Target API.',
                 },
                 external: false,
               })
@@ -900,6 +945,7 @@ export function App() {
         {section === 'sandbox' && (
           <SandboxView
             t={t}
+            lang={settings.lang}
             airGap={settings.airGap}
             canEdit={canEdit}
             checkpoints={checkpoints}
@@ -916,6 +962,7 @@ export function App() {
         {section === 'collab' && (
           <CollaborationView
             t={t}
+            lang={settings.lang}
             sessionId={settings.collabSessionId}
             activeRole={settings.activeRole}
             collaborators={collaborators}
@@ -972,6 +1019,7 @@ export function App() {
       {/* Persistent Over-App Floating Sticky Notes Layer */}
       <FloatingNotesLayer
         t={t}
+        lang={settings.lang}
         theme={settings.theme}
         notes={notes}
         visible={settings.showAllFloatingNotes}
@@ -986,13 +1034,14 @@ export function App() {
         onHaptic={haptic}
       />
 
-      {/* Optional Persistent Floating Diamond Voice Button */}
+      {/* Optional Persistent Floating Diamond Voice Button overlapping everything */}
       <FloatingDiamondWidget
-        visible={settings.floatingDiamond && section !== 'voice'}
+        visible={settings.floatingDiamond}
         lang={settings.lang}
         canEdit={canEdit}
         onExecuteTranscript={executeVoiceTranscript}
         onOpenVoiceSection={() => setSection('voice')}
+        onNotify={notify}
         onClose={() => updateSettings({ floatingDiamond: false })}
         onHaptic={haptic}
       />
@@ -1001,6 +1050,7 @@ export function App() {
       <NewsReaderModal
         article={readerArticle}
         t={t}
+        lang={settings.lang}
         onClose={() => setReaderArticle(null)}
         onHaptic={haptic}
       />
@@ -1021,6 +1071,7 @@ export function App() {
           draft={shareDraft.draft}
           isExternalShare={shareDraft.external}
           t={t}
+          lang={settings.lang}
           onSave={(lnk, returnToBrowser) => {
             saveLink(lnk);
             setShareDraft(null);
@@ -1054,7 +1105,7 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-26 right-4 z-[95] px-4 py-2.5 rounded-xl vico-glass-strong text-xs sm:text-sm font-semibold shadow-2xl max-w-sm animate-blur-reveal"
+          className="fixed top-[calc(env(safe-area-inset-top,0px)+6.5rem)] right-4 z-[95] px-4 py-2.5 rounded-xl vico-glass-strong text-xs sm:text-sm font-semibold shadow-2xl max-w-sm animate-blur-reveal"
           style={{ borderColor: 'var(--vico-border-strong)' }}
         >
           {toast}

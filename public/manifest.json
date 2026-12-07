@@ -1,45 +1,45 @@
 {
-  "id": "./",
+  "id": "/",
   "name": "VICO DAILY — Local-First Privacy Suite",
   "short_name": "VICO DAILY",
-  "description": "PWA 100% offline con IndexedDB, notas flotantes, calendario de alta densidad, alarmas 3D holográficas, asistente de voz Diamante multilingüe, lector RSS y sandbox en vivo.",
-  "start_url": "./",
-  "scope": "./",
+  "description": "100% offline local-first PWA with IndexedDB, floating sticky notes, high-density calendar, 3D holographic alarms, multilingual Diamond voice assistant, RSS reader, and live sandbox.",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
   "orientation": "any",
   "theme_color": "#0ea5e9",
   "background_color": "#0b1224",
-  "lang": "es",
+  "lang": "en",
   "categories": ["productivity", "utilities", "business", "news"],
   "icons": [
     {
-      "src": "./icon.svg",
+      "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
     },
     {
-      "src": "./pwa-192x192.png",
+      "src": "/pwa-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./pwa-512x512.png",
+      "src": "/pwa-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./pwa-maskable-512x512.png",
+      "src": "/pwa-maskable-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
     }
   ],
   "share_target": {
-    "action": "./?share_target=1",
+    "action": "/?share_target=1",
     "method": "GET",
     "params": {
       "title": "share_title",
@@ -49,22 +49,22 @@
   },
   "shortcuts": [
     {
-      "name": "Nueva Nota",
-      "short_name": "Nota",
-      "url": "./?autostart=1&section=notes",
-      "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192" }]
+      "name": "New Note",
+      "short_name": "Note",
+      "url": "/?autostart=1&section=notes",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Asistente Diamante",
-      "short_name": "Voz AI",
-      "url": "./?autostart=1&section=voice",
-      "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192" }]
+      "name": "Diamond Voice AI",
+      "short_name": "Voice AI",
+      "url": "/?autostart=1&section=voice",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Alarmas 3D",
-      "short_name": "Alarmas",
-      "url": "./?autostart=1&section=alarms",
-      "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192" }]
+      "name": "3D Alarms",
+      "short_name": "Alarms",
+      "url": "/?autostart=1&section=alarms",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192" }]
     }
   ]
 }

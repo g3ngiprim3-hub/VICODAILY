@@ -19,7 +19,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { SandboxApp, SandboxCheckpoint } from '../types';
+import type { LangCode, SandboxApp, SandboxCheckpoint } from '../types';
 import type { Translations } from '../data/i18n';
 import { SANDBOX_TEMPLATES } from '../data/seedData';
 import { generateId } from '../utils/core';
@@ -40,6 +40,7 @@ const AI_PROVIDERS: AiProvider[] = [
 
 interface SandboxViewProps {
   t: Translations;
+  lang: LangCode;
   airGap: boolean;
   canEdit: boolean;
   checkpoints: SandboxCheckpoint[];
@@ -54,6 +55,7 @@ interface SandboxViewProps {
 
 export const SandboxView: React.FC<SandboxViewProps> = ({
   t,
+  lang,
   airGap,
   canEdit,
   checkpoints,
@@ -115,10 +117,10 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
       const text = await navigator.clipboard.readText();
       if (text) {
         setCode(text);
-        onNotify('Código pegado en el sandbox.');
+        onNotify(t.sandbox.pastedOk);
       }
     } catch {
-      onNotify('Usa Ctrl+V / Cmd+V dentro del editor para pegar.');
+      onNotify(t.sandbox.pasteShortcut);
     }
   };
 
@@ -145,7 +147,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
     a.download = safeName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    onNotify(`Archivo ${safeName} descargado.`);
+    onNotify(lang === 'zh' ? `已下载 ${safeName}。` : lang === 'en' ? `Downloaded ${safeName}.` : `Archivo ${safeName} descargado.`);
   };
 
   const handleSaveCheckpoint = () => {
@@ -161,7 +163,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
       createdAt: Date.now(),
     });
     setCpTitle('');
-    onNotify(`Checkpoint "${label}" guardado.`);
+    onNotify(lang === 'zh' ? `检查点 "${label}" 已保存。` : lang === 'en' ? `Checkpoint "${label}" saved.` : `Checkpoint "${label}" guardado.`);
   };
 
   const handleConfirmSaveApp = (e: React.FormEvent) => {
@@ -171,7 +173,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
     onSaveApp({
       id: generateId('app'),
       title: appTitle.trim(),
-      description: appDesc.trim() || 'Creada en VICO DAILY Live Sandbox.',
+      description: appDesc.trim() || 'Built in VICO DAILY Live Sandbox.',
       category: appCat,
       code,
       createdAt: Date.now(),
@@ -181,7 +183,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
     setAppTitle('');
     setAppDesc('');
     setRightTab('library');
-    onNotify('App guardada en Biblio Apps (IndexedDB).');
+    onNotify(lang === 'zh' ? '应用已保存到本地应用库。' : lang === 'en' ? 'App saved to local App Library.' : 'App guardada en Biblio Apps (IndexedDB).');
   };
 
   return (
@@ -229,7 +231,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
               <ShieldAlert className="w-9 h-9 text-emerald-500" />
               <p className="font-display font-bold text-base">{t.airGapOn}</p>
               <p className="text-xs max-w-xs leading-relaxed" style={{ color: 'var(--vico-text-muted)' }}>
-                Los chats AI externos están bloqueados mientras el Modo Aislado está activo. El Sandbox HTML/CSS/JS de la derecha sigue funcionando 100% offline.
+                {t.sandbox.airGapBlocked}
               </p>
             </div>
           ) : tryEmbed ? (
@@ -243,8 +245,8 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setFullscreenAiProvider(activeProvider)}
-                    title="Fullscreen"
-                    aria-label="Fullscreen"
+                    title={t.sandbox.runFullscreen}
+                    aria-label={t.sandbox.runFullscreen}
                     className="p-1 rounded border cursor-pointer hover:bg-black/10 dark:hover:bg-white/10 inline-flex items-center justify-center"
                     style={{ borderColor: 'var(--vico-border)' }}
                   >
@@ -257,7 +259,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
                     className="font-semibold text-sky-600 dark:text-sky-400 hover:underline inline-flex items-center gap-1"
                   >
                     <ExternalLink className="w-3 h-3" />
-                    Abrir
+                    {t.sandbox.openExternal}
                   </a>
                   <button
                     type="button"
@@ -299,7 +301,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
                   className="w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-semibold border cursor-pointer hover:opacity-85"
                   style={{ borderColor: 'var(--vico-border-strong)', background: 'var(--vico-accent-soft)' }}
                 >
-                  Cargar {activeProvider.name} embebido
+                  {t.sandbox.loadEmbedded}: {activeProvider.name}
                 </button>
                 <div className="flex items-center gap-2">
                   <button
@@ -308,8 +310,8 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
                       onHaptic();
                       setFullscreenAiProvider(activeProvider);
                     }}
-                    title="Fullscreen"
-                    aria-label="Fullscreen"
+                    title={t.sandbox.runFullscreen}
+                    aria-label={t.sandbox.runFullscreen}
                     className="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-semibold border cursor-pointer inline-flex items-center justify-center"
                     style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface)' }}
                   >
@@ -620,7 +622,13 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
                             onHaptic();
                             setCode(cp.code);
                             setRightTab('editor');
-                            onNotify(`Checkpoint "${cp.title}" restaurado.`);
+                            onNotify(
+                              lang === 'zh'
+                                ? `检查点 "${cp.title}" 已恢复。`
+                                : lang === 'en'
+                                ? `Checkpoint "${cp.title}" restored.`
+                                : `Checkpoint "${cp.title}" restaurado.`
+                            );
                           }}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer"
                           style={{ borderColor: 'var(--vico-border)' }}
@@ -763,7 +771,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
               required
               value={appTitle}
               onChange={(e) => setAppTitle(e.target.value)}
-              placeholder="Nombre de la app o mini-juego..."
+              placeholder={t.links.titlePlaceholder}
               className="w-full px-3 py-2 rounded-xl text-sm border"
               style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
             />
@@ -864,7 +872,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
                 className="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>Abrir</span>
+                <span>{t.sandbox.openExternal}</span>
               </a>
               <button
                 type="button"

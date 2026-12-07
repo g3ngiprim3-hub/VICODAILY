@@ -384,10 +384,31 @@ export function parseVoiceCommand(
     }
   }
 
-  const intent: VoiceIntent | 'unknown' = matched ? matched.intent : 'unknown';
-  const effectiveLang: LangCode = matched ? matched.lang : lang;
+  let intent: VoiceIntent | 'unknown' = matched ? matched.intent : 'unknown';
+  let effectiveLang: LangCode = matched ? matched.lang : lang;
 
   const { dateTime, cleanedText } = extractDateTimeFromText(remainder || raw, now);
+
+  // Free-form natural voice fallback: understand intent from task keywords or spoken time
+  if (intent === 'unknown' && raw.length > 0) {
+    if (
+      /\b(alarma|despertador|despi[eé]rtame|alarm|wake\s*me)\b/i.test(normRaw) ||
+      /闹钟|叫醒/.test(raw)
+    ) {
+      intent = 'alarm';
+    } else if (
+      dateTime ||
+      /\b(recordar|recuerda|recordatorio|cita|reuni[oó]n|llamar|pagar|avisar|av[ií]same|remind|appointment|meeting|call|schedule|agenda|event|task|todo)\b/i.test(
+        normRaw
+      ) ||
+      /提醒|约会|开会|记得|日程|待办/.test(raw)
+    ) {
+      intent = 'reminder';
+    } else {
+      intent = 'note';
+    }
+    effectiveLang = lang;
+  }
 
   // Default time for alarm/reminder if none spoken
   let finalDateTime = dateTime;

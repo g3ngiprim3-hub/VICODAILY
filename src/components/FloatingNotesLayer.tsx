@@ -11,7 +11,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import type { NoteColorId, NoteItem, ThemeId } from '../types';
+import type { LangCode, NoteColorId, NoteItem, ThemeId } from '../types';
 import type { Translations } from '../data/i18n';
 import { NOTE_COLORS } from './NotesView';
 import { getFirstTwoWords } from '../utils/core';
@@ -30,6 +30,7 @@ declare global {
 
 interface FloatingNotesLayerProps {
   t: Translations;
+  lang: LangCode;
   theme: ThemeId;
   notes: NoteItem[];
   visible: boolean;
@@ -43,6 +44,7 @@ interface FloatingNotesLayerProps {
 
 export const FloatingNotesLayer: React.FC<FloatingNotesLayerProps> = ({
   t,
+  lang,
   theme,
   notes,
   visible,
@@ -76,46 +78,91 @@ export const FloatingNotesLayer: React.FC<FloatingNotesLayerProps> = ({
     setZOrder((prev) => [...prev.filter((x) => x !== id), id]);
   };
 
-  const launchDesktopPiP = async (note: NoteItem) => {
+  const launchDesktopPiP = async (note: NoteItem): Promise<boolean> => {
     onHaptic();
     if (window.documentPictureInPicture?.requestWindow) {
       try {
         const pipWin = await window.documentPictureInPicture.requestWindow({
-          width: 340,
-          height: 280,
+          width: 360,
+          height: 320,
         });
-        pipWin.document.body.style.margin = '0';
-        pipWin.document.body.style.fontFamily = 'system-ui, sans-serif';
-        pipWin.document.body.style.background = '#0f172a';
-        pipWin.document.body.style.color = '#f8fafc';
-        pipWin.document.body.style.padding = '16px';
-        const h = pipWin.document.createElement('h3');
-        h.textContent = note.title;
-        h.style.margin = '0 0 8px 0';
+        const pal = NOTE_COLORS[note.color] || NOTE_COLORS.sky;
+        pipWin.document.title = `VICO Note · ${note.title}`;
+        pipWin.document.body.style.cssText =
+          `margin:0;height:100vh;display:flex;flex-direction:column;font-family:system-ui,-apple-system,sans-serif;background:${isDark ? '#0b1220' : '#f8fafc'};color:${isDark ? '#f8fafc' : '#0f172a'};border-top:4px solid ${pal.swatch};box-sizing:border-box;`;
+
+        const bar = pipWin.document.createElement('div');
+        bar.style.cssText =
+          'display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid rgba(148,163,184,0.25);gap:8px;';
+
+        const dots = pipWin.document.createElement('div');
+        dots.style.cssText = 'display:flex;align-items:center;gap:6px;';
+        let liveNote = { ...note };
+        (Object.keys(NOTE_COLORS) as NoteColorId[]).forEach((cid) => {
+          const d = pipWin.document.createElement('button');
+          d.type = 'button';
+          d.style.cssText = `width:14px;height:14px;border-radius:999px;border:${cid === liveNote.color ? '2px solid currentColor' : 'none'};background:${NOTE_COLORS[cid].swatch};cursor:pointer;padding:0;`;
+          d.onclick = () => {
+            if (liveNote.floatLocked || !canEdit) return;
+            liveNote = { ...liveNote, color: cid, updatedAt: Date.now() };
+            pipWin.document.body.style.borderTop = `4px solid ${NOTE_COLORS[cid].swatch}`;
+            onUpdateNote(liveNote);
+          };
+          dots.appendChild(d);
+        });
+
+        const actions = pipWin.document.createElement('div');
+        actions.style.cssText = 'display:flex;align-items:center;gap:6px;';
+        const backBtn = pipWin.document.createElement('button');
+        backBtn.textContent = t.notes.enterApp;
+        backBtn.style.cssText =
+          'padding:4px 8px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);background:transparent;color:inherit;font-size:11px;font-weight:600;cursor:pointer;';
+        backBtn.onclick = () => {
+          window.focus();
+          onEnterAppWithNote(liveNote.id);
+          pipWin.close();
+        };
+        actions.appendChild(backBtn);
+        bar.appendChild(dots);
+        bar.appendChild(actions);
+
+        const body = pipWin.document.createElement('div');
+        body.style.cssText = 'flex:1;display:flex;flex-direction:column;padding:12px;gap:8px;min-height:0;';
+
+        const titleInput = pipWin.document.createElement('input');
+        titleInput.value = liveNote.title;
+        titleInput.readOnly = Boolean(liveNote.floatLocked || !canEdit);
+        titleInput.style.cssText =
+          'background:transparent;border:none;border-bottom:1px solid rgba(148,163,184,0.25);padding:4px 0;font-weight:700;font-size:14px;color:inherit;outline:none;';
+
         const ta = pipWin.document.createElement('textarea');
-        ta.value = note.content;
-        ta.style.width = '100%';
-        ta.style.height = '185px';
-        ta.style.background = 'rgba(255,255,255,0.08)';
-        ta.style.color = '#f8fafc';
-        ta.style.border = '1px solid rgba(56,189,248,0.4)';
-        ta.style.borderRadius = '10px';
-        ta.style.padding = '10px';
-        ta.style.boxSizing = 'border-box';
-        ta.addEventListener('input', () => {
-          onUpdateNote({ ...note, content: ta.value, updatedAt: Date.now() });
+        ta.value = liveNote.content;
+        ta.readOnly = Boolean(liveNote.floatLocked || !canEdit);
+        ta.style.cssText =
+          'flex:1;width:100%;background:rgba(148,163,184,0.08);color:inherit;border:1px solid rgba(56,189,248,0.3);border-radius:10px;padding:10px;box-sizing:border-box;resize:none;font-size:13px;line-height:1.45;outline:none;';
+
+        titleInput.addEventListener('input', () => {
+          liveNote = { ...liveNote, title: titleInput.value, updatedAt: Date.now() };
+          onUpdateNote(liveNote);
         });
-        pipWin.document.body.appendChild(h);
-        pipWin.document.body.appendChild(ta);
+        ta.addEventListener('input', () => {
+          liveNote = { ...liveNote, content: ta.value, updatedAt: Date.now() };
+          onUpdateNote(liveNote);
+        });
+
+        body.appendChild(titleInput);
+        body.appendChild(ta);
+        pipWin.document.body.appendChild(bar);
+        pipWin.document.body.appendChild(body);
         setPipNote(null);
-        return;
+        return true;
       } catch {
-        onNotify('Document PiP denegado o bloqueado por el entorno.');
+        setPipNote(note);
+        return false;
       }
-    } else {
-      onNotify('Document Picture-in-Picture requiere Chrome/Edge de escritorio (modo Over-App activo).');
     }
-    setPipNote(null);
+    setPipNote(note);
+    return false;
   };
 
   const triggerAndroidOverlayBridge = (note: NoteItem) => {
@@ -125,9 +172,21 @@ export const FloatingNotesLayer: React.FC<FloatingNotesLayerProps> = ({
       window.AndroidOverlayBridge.openFloatingNote?.(
         JSON.stringify({ id: note.id, title: note.title, content: note.content, color: note.color })
       );
-      onNotify('AndroidOverlayBridge activado (SYSTEM_ALERT_WINDOW).');
+      onNotify(
+        lang === 'zh'
+          ? 'AndroidOverlayBridge 已激活 (SYSTEM_ALERT_WINDOW)。'
+          : lang === 'en'
+          ? 'AndroidOverlayBridge active (SYSTEM_ALERT_WINDOW).'
+          : 'AndroidOverlayBridge activado (SYSTEM_ALERT_WINDOW).'
+      );
     } else {
-      onNotify('Bridge nativo AndroidOverlayBridge listo para empaquetado Capacitor/TWA.');
+      onNotify(
+        lang === 'zh'
+          ? '原生 AndroidOverlayBridge 已就绪，适用于 Capacitor/TWA 打包。'
+          : lang === 'en'
+          ? 'Native AndroidOverlayBridge ready for Capacitor/TWA packaging.'
+          : 'Bridge nativo AndroidOverlayBridge listo para empaquetado Capacitor/TWA.'
+      );
     }
     setPipNote(null);
   };
@@ -338,8 +397,7 @@ export const FloatingNotesLayer: React.FC<FloatingNotesLayerProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onHaptic();
-                    setPipNote(note);
+                    void launchDesktopPiP(note);
                   }}
                   title={t.notes.desktopPip}
                   aria-label={t.notes.desktopPip}
@@ -414,7 +472,9 @@ export const FloatingNotesLayer: React.FC<FloatingNotesLayerProps> = ({
                 }`}
               >
                 {locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                <span>{locked ? 'Locked' : ''}</span>
+                <span>
+                  {locked ? (lang === 'zh' ? '已锁定' : lang === 'en' ? 'Locked' : 'Bloqueada') : ''}
+                </span>
               </button>
 
               <button
