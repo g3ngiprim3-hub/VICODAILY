@@ -1,0 +1,6 @@
+{
+  "name": "VICO DAILY",
+  "description": "PWA local-first de productividad y privacidad extrema con IndexedDB, notas flotantes, calendario de alta densidad, alarmas 3D holográficas, asistente de voz Diamante multilingüe, lector RSS y sandbox en vivo.",
+  "requestFramePermissions": ["microphone", "display-capture"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

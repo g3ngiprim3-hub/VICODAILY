@@ -1,0 +1,391 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   VICO DAILY — 4-Theme Semantic CSS Variable Architecture
+   1. crystal (Glassmorphism Cristalino - default light luminous)
+   2. oled (Modo Dark OLED Profundo)
+   3. gamer-pink (Neón Magenta / Rosa Eléctrico)
+   4. gamer-blue (Cian Cibernético / Azul Eléctrico Consola)
+   ========================================================================== */
+
+:root,
+[data-theme="crystal"] {
+  --vico-bg: #eef3f9;
+  --vico-bg-mesh: radial-gradient(circle at 12% 10%, rgba(14, 165, 233, 0.14), transparent 42%),
+    radial-gradient(circle at 86% 18%, rgba(99, 102, 241, 0.14), transparent 44%),
+    radial-gradient(circle at 50% 92%, rgba(56, 189, 248, 0.10), transparent 48%),
+    linear-gradient(180deg, #f5f8fc 0%, #eaf0f8 100%);
+  --vico-surface: rgba(255, 255, 255, 0.78);
+  --vico-surface-strong: rgba(255, 255, 255, 0.94);
+  --vico-surface-subtle: rgba(241, 245, 249, 0.72);
+  --vico-border: rgba(15, 23, 42, 0.09);
+  --vico-border-strong: rgba(14, 165, 233, 0.34);
+  --vico-text: #0f172a;
+  --vico-text-muted: #475569;
+  --vico-text-soft: #64748b;
+  --vico-accent: #0284c7;
+  --vico-accent-2: #4f46e5;
+  --vico-accent-fg: #ffffff;
+  --vico-accent-soft: rgba(2, 132, 199, 0.11);
+  --vico-dock-bg: rgba(248, 250, 252, 0.60);
+  --vico-dock-border: rgba(255, 255, 255, 0.75);
+  --vico-dock-shadow: 0 18px 46px -14px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --vico-halo-color: rgba(14, 165, 233, 0.42);
+  --vico-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.08);
+  --vico-ring: rgba(2, 132, 199, 0.35);
+  color-scheme: light;
+}
+
+[data-theme="oled"] {
+  --vico-bg: #000000;
+  --vico-bg-mesh: radial-gradient(circle at 18% 8%, rgba(56, 189, 248, 0.09), transparent 40%),
+    radial-gradient(circle at 82% 16%, rgba(79, 70, 229, 0.08), transparent 42%),
+    linear-gradient(180deg, #000000 0%, #030712 100%);
+  --vico-surface: rgba(12, 15, 22, 0.84);
+  --vico-surface-strong: rgba(16, 20, 29, 0.96);
+  --vico-surface-subtle: rgba(24, 29, 41, 0.72);
+  --vico-border: rgba(255, 255, 255, 0.10);
+  --vico-border-strong: rgba(56, 189, 248, 0.36);
+  --vico-text: #f8fafc;
+  --vico-text-muted: #94a3b8;
+  --vico-text-soft: #64748b;
+  --vico-accent: #38bdf8;
+  --vico-accent-2: #818cf8;
+  --vico-accent-fg: #020617;
+  --vico-accent-soft: rgba(56, 189, 248, 0.14);
+  --vico-dock-bg: rgba(9, 12, 18, 0.60);
+  --vico-dock-border: rgba(255, 255, 255, 0.18);
+  --vico-dock-shadow: 0 22px 54px -14px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --vico-halo-color: rgba(56, 189, 248, 0.48);
+  --vico-shadow: 0 12px 34px -14px rgba(0, 0, 0, 0.75);
+  --vico-ring: rgba(56, 189, 248, 0.45);
+  color-scheme: dark;
+}
+
+[data-theme="gamer-pink"] {
+  --vico-bg: #0f0716;
+  --vico-bg-mesh: radial-gradient(circle at 14% 12%, rgba(236, 72, 153, 0.22), transparent 44%),
+    radial-gradient(circle at 86% 14%, rgba(192, 38, 211, 0.18), transparent 44%),
+    radial-gradient(circle at 50% 90%, rgba(244, 63, 94, 0.14), transparent 46%),
+    linear-gradient(180deg, #110619 0%, #09030f 100%);
+  --vico-surface: rgba(26, 11, 36, 0.80);
+  --vico-surface-strong: rgba(33, 14, 46, 0.95);
+  --vico-surface-subtle: rgba(45, 18, 61, 0.66);
+  --vico-border: rgba(244, 114, 182, 0.24);
+  --vico-border-strong: rgba(236, 72, 153, 0.65);
+  --vico-text: #fdf2f8;
+  --vico-text-muted: #f5b8da;
+  --vico-text-soft: #c084a8;
+  --vico-accent: #f43f8e;
+  --vico-accent-2: #d946ef;
+  --vico-accent-fg: #ffffff;
+  --vico-accent-soft: rgba(244, 63, 142, 0.18);
+  --vico-dock-bg: rgba(24, 9, 34, 0.60);
+  --vico-dock-border: rgba(244, 114, 182, 0.42);
+  --vico-dock-shadow: 0 20px 50px -12px rgba(236, 72, 153, 0.36), inset 0 1px 0 rgba(251, 207, 232, 0.28);
+  --vico-halo-color: rgba(244, 63, 142, 0.62);
+  --vico-shadow: 0 12px 32px -12px rgba(236, 72, 153, 0.24);
+  --vico-ring: rgba(244, 63, 142, 0.55);
+  color-scheme: dark;
+}
+
+[data-theme="gamer-blue"] {
+  --vico-bg: #040b18;
+  --vico-bg-mesh: radial-gradient(circle at 12% 10%, rgba(6, 182, 212, 0.22), transparent 42%),
+    radial-gradient(circle at 86% 18%, rgba(37, 99, 235, 0.22), transparent 45%),
+    radial-gradient(circle at 50% 92%, rgba(14, 165, 233, 0.14), transparent 46%),
+    linear-gradient(180deg, #040d1d 0%, #020612 100%);
+  --vico-surface: rgba(8, 20, 40, 0.80);
+  --vico-surface-strong: rgba(11, 26, 52, 0.95);
+  --vico-surface-subtle: rgba(15, 36, 68, 0.68);
+  --vico-border: rgba(34, 211, 238, 0.22);
+  --vico-border-strong: rgba(34, 211, 238, 0.62);
+  --vico-text: #ecfeff;
+  --vico-text-muted: #99d6ea;
+  --vico-text-soft: #649cb5;
+  --vico-accent: #06b6d4;
+  --vico-accent-2: #3b82f6;
+  --vico-accent-fg: #021019;
+  --vico-accent-soft: rgba(6, 182, 212, 0.18);
+  --vico-dock-bg: rgba(6, 18, 36, 0.60);
+  --vico-dock-border: rgba(34, 211, 238, 0.42);
+  --vico-dock-shadow: 0 20px 50px -12px rgba(6, 182, 212, 0.34), inset 0 1px 0 rgba(165, 243, 252, 0.28);
+  --vico-halo-color: rgba(34, 211, 238, 0.62);
+  --vico-shadow: 0 12px 32px -12px rgba(6, 182, 212, 0.24);
+  --vico-ring: rgba(34, 211, 238, 0.55);
+  color-scheme: dark;
+}
+
+@layer base {
+  html, body {
+    margin: 0;
+    padding: 0;
+    min-height: 100%;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--vico-bg);
+    background-image: var(--vico-bg-mesh);
+    background-attachment: fixed;
+    color: var(--vico-text);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Outfit', 'Plus Jakarta Sans', sans-serif;
+    text-wrap: balance;
+  }
+
+  .font-mono-code {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-reader-serif {
+    font-family: 'Lora', Georgia, serif;
+  }
+
+  button, a, input, select, textarea {
+    outline-color: var(--vico-accent);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--vico-accent);
+    outline-offset: 2px;
+  }
+}
+
+/* Safe area top support for notched phones / iOS / Android TWA */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.safe-bottom {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
+}
+
+/* Surface helpers */
+.vico-glass {
+  background: var(--vico-surface);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--vico-border);
+  box-shadow: var(--vico-shadow);
+}
+
+.vico-glass-strong {
+  background: var(--vico-surface-strong);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--vico-border);
+  box-shadow: var(--vico-shadow);
+}
+
+/* Gamer subtle border luminous shine */
+[data-theme="gamer-pink"] .vico-glass,
+[data-theme="gamer-pink"] .vico-glass-strong {
+  box-shadow: 0 0 0 1px rgba(244, 114, 182, 0.16), 0 12px 30px -14px rgba(236, 72, 153, 0.32);
+}
+
+[data-theme="gamer-blue"] .vico-glass,
+[data-theme="gamer-blue"] .vico-glass-strong {
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.16), 0 12px 30px -14px rgba(6, 182, 212, 0.30);
+}
+
+/* Nintendo Switch 2 Floating Bottom Dock */
+.switch2-dock {
+  background: var(--vico-dock-bg);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--vico-dock-border);
+  box-shadow: var(--vico-dock-shadow);
+  position: relative;
+  overflow: hidden;
+}
+
+.switch2-dock::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background: radial-gradient(
+    220px circle at var(--halo-x, 50%) var(--halo-y, 50%),
+    var(--vico-halo-color),
+    transparent 70%
+  );
+  opacity: 0.72;
+  transition: opacity 200ms ease;
+}
+
+.switch2-dock::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.65) var(--halo-x, 50%),
+    transparent 100%
+  );
+  opacity: 0.85;
+}
+
+/* Top News Trend Ticker */
+@keyframes vico-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.ticker-track {
+  display: flex;
+  width: max-content;
+  animation: vico-marquee 58s linear infinite;
+  will-change: transform;
+}
+
+.ticker-viewport:hover .ticker-track,
+.ticker-viewport:focus-within .ticker-track,
+.ticker-viewport[data-paused="true"] .ticker-track {
+  animation-play-state: paused;
+}
+
+/* Glowing NEW! pulse requested in spec */
+@keyframes vico-new-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(14, 165, 233, 0.55), 0 0 12px rgba(14, 165, 233, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(14, 165, 233, 0), 0 0 20px rgba(79, 70, 229, 0.65);
+  }
+}
+.btn-new-pulse {
+  animation: vico-new-glow 2.2s ease-in-out infinite;
+}
+
+/* 3D Holographic Alarm Pop-Up */
+@keyframes holo-float {
+  0%, 100% {
+    transform: perspective(1100px) rotateX(4deg) rotateY(-4deg) translateY(0px);
+  }
+  50% {
+    transform: perspective(1100px) rotateX(-3deg) rotateY(4deg) translateY(-6px);
+  }
+}
+
+@keyframes holo-border-spin {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes holo-wave {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.holo-alarm-card {
+  animation: holo-float 5.2s ease-in-out infinite;
+  transform-style: preserve-3d;
+  position: relative;
+}
+
+.holo-iridescent-rim {
+  background: linear-gradient(125deg, #22d3ee, #818cf8, #f472b6, #38bdf8, #34d399, #22d3ee);
+  background-size: 300% 300%;
+  animation: holo-border-spin 4s linear infinite;
+}
+
+.holo-sound-wave {
+  animation: holo-wave 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* Multilingual Blur-Slide Reveal on Welcome Screen */
+@keyframes vico-blur-reveal {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0px);
+  }
+}
+
+.animate-blur-reveal {
+  animation: vico-blur-reveal 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* iOS 3D Wheel Picker scrollbars hidden */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle custom scrollbars for desktop panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.6);
+}
+
+/* Print clean styling for News & RSS Reader */
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  #vico-printable-article,
+  #vico-printable-article * {
+    visibility: visible !important;
+  }
+  #vico-printable-article {
+    position: fixed !important;
+    inset: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 32px !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track,
+  .holo-alarm-card,
+  .holo-iridescent-rim,
+  .holo-sound-wave,
+  .btn-new-pulse,
+  .animate-blur-reveal {
+    animation: none !important;
+  }
+}

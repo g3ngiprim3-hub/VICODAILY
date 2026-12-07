@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0b1224"/>
+      <stop offset="50%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#0e7490"/>
+    </linearGradient>
+    <linearGradient id="crystalTop" x1="128" y1="92" x2="384" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67e8f9"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="crystalLeft" x1="92" y1="210" x2="256" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
+    </linearGradient>
+    <linearGradient id="crystalRight" x1="256" y1="210" x2="420" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#312e81"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" stroke="#67e8f9" stroke-opacity="0.22" stroke-width="4"/>
+  <!-- Outer Crystal Diamond -->
+  <polygon points="256,82 406,204 256,430 106,204" fill="#0f172a" fill-opacity="0.45"/>
+  <polygon points="256,82 406,204 256,226 106,204" fill="url(#crystalTop)"/>
+  <polygon points="106,204 256,226 256,430" fill="url(#crystalLeft)"/>
+  <polygon points="406,204 256,226 256,430" fill="url(#crystalRight)"/>
+  <!-- Inner Calendar Facet Grid -->
+  <polygon points="256,118 352,198 256,214 160,198" fill="#ffffff" fill-opacity="0.28"/>
+  <rect x="200" y="246" width="112" height="84" rx="14" fill="#0f172a" fill-opacity="0.55" stroke="#a5f3fc" stroke-width="5"/>
+  <line x1="200" y1="274" x2="312" y2="274" stroke="#a5f3fc" stroke-width="4"/>
+  <circle cx="228" cy="298" r="6" fill="#67e8f9"/>
+  <circle cx="256" cy="298" r="6" fill="#ffffff"/>
+  <circle cx="284" cy="298" r="6" fill="#a5b4fc"/>
+  <circle cx="228" cy="316" r="5" fill="#67e8f9" fill-opacity="0.65"/>
+  <circle cx="256" cy="316" r="5" fill="#67e8f9" fill-opacity="0.65"/>
+</svg>

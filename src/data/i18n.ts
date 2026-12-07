@@ -1,0 +1,1157 @@
+import type { LangCode } from '../types';
+
+export interface Translations {
+  brand: string;
+  mainMotto: string;
+  airGapOff: string;
+  airGapOn: string;
+  airGapTooltip: string;
+  installApp: string;
+  installIOS: string;
+  installModalTitle: string;
+  installModalDesc: string;
+  installStep1: string;
+  installStep2: string;
+  installStep3: string;
+  close: string;
+  save: string;
+  cancel: string;
+  delete: string;
+  edit: string;
+  create: string;
+  search: string;
+  all: string;
+  today: string;
+  back: string;
+  print: string;
+  share: string;
+  readingMode: string;
+  standardMode: string;
+  newNewsBtn: string;
+  newsUpdated: string;
+  newsBlockedByAirGap: string;
+  viewerReadOnlyBanner: string;
+  nav: {
+    dashboard: string;
+    notes: string;
+    alarms: string;
+    voice: string;
+    links: string;
+    sandbox: string;
+    collab: string;
+    guide: string;
+    settings: string;
+  };
+  welcome: {
+    subtitle: string;
+    googleBtn: string;
+    googleSub: string;
+    msBtn: string;
+    msSub: string;
+    guestBtn: string;
+    guestSub: string;
+    shuffleMotto: string;
+    oauthConfigTitle: string;
+    oauthConfigDesc: string;
+    continueLocalSync: string;
+    privacyFoot: string;
+  };
+  dashboard: {
+    bannerTitle: string;
+    customizeBanner: string;
+    uploadBanner: string;
+    privacyIsolated: string;
+    privacyLocal: string;
+    syncGuest: string;
+    syncConnected: string;
+    tasksToday: string;
+    pinnedNotes: string;
+    activeAlarms: string;
+    monthView: string;
+    weekView: string;
+    moreItems: string;
+    dayDetailTitle: string;
+    noEventsDay: string;
+    quickAddNote: string;
+    quickAddReminder: string;
+    legendNote: string;
+    legendReminder: string;
+    legendAlarm: string;
+    legendEvent: string;
+  };
+  notes: {
+    title: string;
+    subtitle: string;
+    newNote: string;
+    hideAllFloating: string;
+    showAllFloating: string;
+    titlePlaceholder: string;
+    contentPlaceholder: string;
+    tagsPlaceholder: string;
+    categoryLabel: string;
+    attachFile: string;
+    pinLimitReached: string;
+    pinnedSection: string;
+    otherSection: string;
+    floatBtn: string;
+    floatingActive: string;
+    enterApp: string;
+    minimize: string;
+    expand90: string;
+    restoreSize: string;
+    lockNote: string;
+    unlockNote: string;
+    desktopPip: string;
+    pipModalTitle: string;
+    pipModalDesc: string;
+    pipLaunchBtn: string;
+    androidBridgeTitle: string;
+    androidBridgeDesc: string;
+    androidBridgeBtn: string;
+    emptyState: string;
+    dateOptional: string;
+  };
+  alarms: {
+    title: string;
+    subtitle: string;
+    remindersTab: string;
+    alarmsTab: string;
+    newAlarm: string;
+    newReminder: string;
+    wheelLabel: string;
+    year: string;
+    month: string;
+    day: string;
+    hour: string;
+    minute: string;
+    toneLabel: string;
+    previewTone: string;
+    stopTone: string;
+    repeatLabel: string;
+    repeatOnce: string;
+    repeatDaily: string;
+    repeatWeekdays: string;
+    repeatWeekly: string;
+    testPopup3d: string;
+    notifPermission: string;
+    notifGranted: string;
+    snooze5: string;
+    snooze10: string;
+    snooze15: string;
+    turnOff: string;
+    holoHeaderAlarm: string;
+    holoHeaderReminder: string;
+    wakeLockActive: string;
+    emptyAlarms: string;
+    emptyReminders: string;
+    completed: string;
+  };
+  voice: {
+    title: string;
+    subtitle: string;
+    studioTab: string;
+    commandsTab: string;
+    holdToTalk: string;
+    listening: string;
+    releaseToSend: string;
+    floatDiamond: string;
+    unfloatDiamond: string;
+    pipDiamond: string;
+    dragHint: string;
+    textFallbackPlaceholder: string;
+    processBtn: string;
+    recentLogs: string;
+    noLogs: string;
+    commandsIntro: string;
+    tryCommand: string;
+    createdConfirmation: string;
+    unknownCommand: string;
+    ttsReplay: string;
+  };
+  links: {
+    title: string;
+    subtitle: string;
+    linksTab: string;
+    rssTab: string;
+    addLink: string;
+    simulateShare: string;
+    urlPlaceholder: string;
+    titlePlaceholder: string;
+    descPlaceholder: string;
+    tagsPlaceholder: string;
+    autoTagHint: string;
+    pocketTitle: string;
+    pocketSaved: string;
+    addFeed: string;
+    feedUrlPlaceholder: string;
+    feedNamePlaceholder: string;
+    refreshFeeds: string;
+    openReader: string;
+    emptyLinks: string;
+    cachedOffline: string;
+  };
+  sandbox: {
+    title: string;
+    subtitle: string;
+    chatHubTitle: string;
+    iframeNotice: string;
+    openDocked: string;
+    viewSplit: string;
+    viewCode: string;
+    viewPreview: string;
+    copyCode: string;
+    copied: string;
+    selectAll: string;
+    pasteCode: string;
+    saveCheckpoint: string;
+    checkpointPlaceholder: string;
+    shareHtml: string;
+    saveToLibrary: string;
+    editorTab: string;
+    checkpointsTab: string;
+    libraryTab: string;
+    restore: string;
+    runFullscreen: string;
+    downloadHtml: string;
+    emptyCheckpoints: string;
+    emptyLibrary: string;
+    templatesLabel: string;
+  };
+  collab: {
+    title: string;
+    subtitle: string;
+    sessionLinkLabel: string;
+    copyLink: string;
+    newSession: string;
+    inviteEmail: string;
+    inviteWhatsApp: string;
+    screenShareTitle: string;
+    startScreenShare: string;
+    stopScreenShare: string;
+    interactiveBoardTitle: string;
+    addStickyBoard: string;
+    rbacTitle: string;
+    activeRoleLabel: string;
+    roleViewer: string;
+    roleViewerDesc: string;
+    roleEditor: string;
+    roleEditorDesc: string;
+    roleAdmin: string;
+    roleAdminDesc: string;
+    addMember: string;
+    memberNamePlaceholder: string;
+    memberEmailPlaceholder: string;
+    broadcastHint: string;
+  };
+  guide: {
+    title: string;
+    subtitle: string;
+    prev: string;
+    next: string;
+    stepOf: string;
+    goToFeature: string;
+  };
+  settings: {
+    title: string;
+    subtitle: string;
+    adminOnlyWarning: string;
+    langTitle: string;
+    langDesc: string;
+    themesTitle: string;
+    themesDesc: string;
+    themeCrystal: string;
+    themeOled: string;
+    themePink: string;
+    themeBlue: string;
+    hapticsTitle: string;
+    hapticsDesc: string;
+    hapticsToggle: string;
+    uploadAudio: string;
+    pasteBase64: string;
+    base64NamePlaceholder: string;
+    base64DataPlaceholder: string;
+    addBase64Btn: string;
+    packsTitle: string;
+    packsDesc: string;
+    downloadPack: string;
+    packCached: string;
+    dataTitle: string;
+    dataDesc: string;
+    exportJson: string;
+    importMerge: string;
+    importReplace: string;
+    wipeBtn: string;
+    wipeConfirm1: string;
+    wipeConfirm2: string;
+    wipeFinalBtn: string;
+    accountTitle: string;
+    switchAccount: string;
+  };
+}
+
+export const I18N: Record<LangCode, Translations> = {
+  es: {
+    brand: 'VICO DAILY',
+    mainMotto: 'Privacidad soberana y productividad cristalina, 100% offline.',
+    airGapOff: 'Aislar Internet',
+    airGapOn: 'MODO AISLADO - 0% TRÁFICO EXTERNO',
+    airGapTooltip: 'Intercepta y bloquea fetch, XMLHttpRequest y WebSocket salientes',
+    installApp: 'Instalar App',
+    installIOS: 'Instalar en iOS',
+    installModalTitle: 'Instalar VICO DAILY en tu dispositivo',
+    installModalDesc: 'Añade VICO DAILY a tu pantalla de inicio para abrirla a pantalla completa y usarla 100% offline.',
+    installStep1: '1. En Safari (iPhone/iPad), pulsa el botón Compartir en la barra inferior.',
+    installStep2: '2. Desplázate y elige "Añadir a pantalla de inicio".',
+    installStep3: '3. En Chrome, Edge o Android, usa el menú del navegador → "Instalar aplicación".',
+    close: 'Cerrar',
+    save: 'Guardar',
+    cancel: 'Cancelar',
+    delete: 'Eliminar',
+    edit: 'Editar',
+    create: 'Crear',
+    search: 'Buscar...',
+    all: 'Todo',
+    today: 'Hoy',
+    back: 'Atrás',
+    print: 'Imprimir',
+    share: 'Compartir',
+    readingMode: 'Modo Lectura',
+    standardMode: 'Vista Estándar',
+    newNewsBtn: 'NEW!',
+    newsUpdated: 'Tendencias actualizadas al instante',
+    newsBlockedByAirGap: 'Modo Aislado activo: mostrando caché local cifrada',
+    viewerReadOnlyBanner: 'Rol Solo Ver activo: puedes inspeccionar todo en vivo, pero la edición está desactivada.',
+    nav: {
+      dashboard: 'Inicio',
+      notes: 'Notas',
+      alarms: 'Alarmas',
+      voice: 'Voz AI',
+      links: 'Links & RSS',
+      sandbox: 'Sandbox',
+      collab: 'Equipo',
+      guide: 'Guía',
+      settings: 'Ajustes',
+    },
+    welcome: {
+      subtitle: 'Suite Local-First · IndexedDB · Cero Telemetría',
+      googleBtn: 'Continuar con Google',
+      googleSub: 'Sincroniza Notas, Recordatorios, Alarmas y Calendario (OAuth / Firebase hook)',
+      msBtn: 'Continuar con Microsoft',
+      msSub: 'Microsoft Account listo para configurar MSAL Client ID',
+      guestBtn: 'Entrar como Invitado (100% Privado)',
+      guestSub: 'Almacenamiento local-first en IndexedDB sin cuenta externa',
+      shuffleMotto: 'Otro sublema',
+      oauthConfigTitle: 'Configurar sincronización opcional',
+      oauthConfigDesc: 'Puedes ingresar tu Client ID de producción o iniciar sesión en modo sandbox local-first con sincronización preparada en IndexedDB.',
+      continueLocalSync: 'Conectar y entrar',
+      privacyFoot: 'Tus datos se guardan en este dispositivo. Activa "Aislar Internet" en cualquier momento para 0% tráfico externo.',
+    },
+    dashboard: {
+      bannerTitle: 'Centro Diario',
+      customizeBanner: 'Cambiar portada',
+      uploadBanner: 'Subir imagen',
+      privacyIsolated: 'Aislamiento Total Activo',
+      privacyLocal: 'Bóveda Local IndexedDB',
+      syncGuest: 'Sesión Invitado Offline',
+      syncConnected: 'Sync preparado',
+      tasksToday: 'Elementos hoy',
+      pinnedNotes: 'Notas fijadas',
+      activeAlarms: 'Alarmas activas',
+      monthView: 'Mensual',
+      weekView: 'Semanal',
+      moreItems: 'más',
+      dayDetailTitle: 'Agenda del día',
+      noEventsDay: 'Sin elementos programados para este día.',
+      quickAddNote: 'Nota en este día',
+      quickAddReminder: 'Recordatorio aquí',
+      legendNote: 'Nota fijada',
+      legendReminder: 'Recordatorio',
+      legendAlarm: 'Alarma',
+      legendEvent: 'Evento',
+    },
+    notes: {
+      title: 'Notas Avanzadas',
+      subtitle: 'Estilo Google Keep con adjuntos en IndexedDB y ventanas flotantes persistentes.',
+      newNote: 'Nueva Nota',
+      hideAllFloating: 'Ocultar flotantes',
+      showAllFloating: 'Mostrar flotantes',
+      titlePlaceholder: 'Título de la nota...',
+      contentPlaceholder: 'Escribe ideas, listas, enlaces o apuntes...',
+      tagsPlaceholder: 'Etiquetas separadas por coma (ej. trabajo, urgente)',
+      categoryLabel: 'Categoría',
+      attachFile: 'Adjuntar archivo / imagen',
+      pinLimitReached: 'Límite alcanzado: máximo 10 notas fijadas por categoría.',
+      pinnedSection: 'Fijadas',
+      otherSection: 'Otras notas',
+      floatBtn: 'Flotar',
+      floatingActive: 'Flotando',
+      enterApp: 'Entrar a la App',
+      minimize: 'Minimizar a 2 palabras',
+      expand90: 'Estirar al 90%',
+      restoreSize: 'Tamaño normal',
+      lockNote: 'Bloquear nota',
+      unlockNote: 'Desbloquear nota',
+      desktopPip: 'Flotar en OS / PiP',
+      pipModalTitle: 'Permiso de Ventana Flotante sobre el Sistema',
+      pipModalDesc: 'VICO DAILY soporta doble capa: ventana sobre la app y puente nativo de escritorio (Document Picture-in-Picture API) o Android/iOS Overlay.',
+      pipLaunchBtn: 'Abrir con Document PiP (Escritorio)',
+      androidBridgeTitle: 'Android / iOS Native Bridge (SYSTEM_ALERT_WINDOW)',
+      androidBridgeDesc: 'Al empaquetar con Capacitor/TWA, solicita el permiso nativo AndroidOverlayBridge para mostrar notas sobre otras aplicaciones.',
+      androidBridgeBtn: 'Solicitar permiso AndroidOverlayBridge',
+      emptyState: 'No hay notas que coincidan con tu filtro. Crea tu primera nota local.',
+      dateOptional: 'Fecha en calendario (opcional)',
+    },
+    alarms: {
+      title: 'Recordatorios y Alarmas',
+      subtitle: 'Rueda táctil 3D estilo iOS, 10 tonos Base64 suaves y pop-up holográfico con soporte de pantalla bloqueada.',
+      remindersTab: 'Recordatorios',
+      alarmsTab: 'Alarmas',
+      newAlarm: 'Nueva Alarma',
+      newReminder: 'Nuevo Recordatorio',
+      wheelLabel: 'Selector de fecha y hora 3D',
+      year: 'Año',
+      month: 'Mes',
+      day: 'Día',
+      hour: 'Hora',
+      minute: 'Min',
+      toneLabel: 'Tono polifónico Base64',
+      previewTone: 'Escuchar',
+      stopTone: 'Detener',
+      repeatLabel: 'Repetición',
+      repeatOnce: 'Una vez',
+      repeatDaily: 'Todos los días',
+      repeatWeekdays: 'Lunes a viernes',
+      repeatWeekly: 'Semanal',
+      testPopup3d: 'Probar Pop-Up 3D',
+      notifPermission: 'Activar notificaciones del sistema',
+      notifGranted: 'Notificaciones activas',
+      snooze5: 'Posponer 5 min',
+      snooze10: 'Posponer 10 min',
+      snooze15: 'Posponer 15 min',
+      turnOff: 'Apagar Alarma',
+      holoHeaderAlarm: 'ALARMA ACTIVA',
+      holoHeaderReminder: 'RECORDATORIO',
+      wakeLockActive: 'Wake-Lock activo (pantalla encendida)',
+      emptyAlarms: 'Sin alarmas configuradas todavía.',
+      emptyReminders: 'Sin recordatorios pendientes.',
+      completed: 'Completado',
+    },
+    voice: {
+      title: 'Asistente de Voz Diamante',
+      subtitle: 'Walkie-talkie multilingüe (ES / EN / ZH) con motor NLP offline de 150 comandos y respuesta TTS.',
+      studioTab: 'Walkie-Talkie',
+      commandsTab: 'Comandos de Voz (150)',
+      holdToTalk: 'Mantén presionado para hablar',
+      listening: 'Escuchando… suelta para procesar',
+      releaseToSend: 'Suelta el diamante para crear la tarea',
+      floatDiamond: 'Hacer Diamante flotante',
+      unfloatDiamond: 'Ocultar Diamante flotante',
+      pipDiamond: 'Abrir en PiP',
+      dragHint: 'Empuja o desliza el diamante a izquierda o derecha para sentir la física de resorte.',
+      textFallbackPlaceholder: 'O prueba un comando por texto: "pon una alarma mañana a las 7:30 revisar correo"',
+      processBtn: 'Ejecutar comando',
+      recentLogs: 'Historial de comandos recientes',
+      noLogs: 'Aún no has dictado comandos. Mantén el diamante o prueba uno del diccionario.',
+      commandsIntro: 'Diccionario NLP offline completo: 50 variantes naturales en Español, 50 en Inglés y 50 en Chino Simplificado.',
+      tryCommand: 'Probar',
+      createdConfirmation: 'Guardado en IndexedDB',
+      unknownCommand: 'No reconocí el tipo exacto. Guardado como nota rápida.',
+      ttsReplay: 'Repetir voz',
+    },
+    links: {
+      title: 'Links y Lector RSS',
+      subtitle: 'Captura rápida estilo Pocket (Web Share Target API) y lector RSS offline con Modo Lectura.',
+      linksTab: 'Mis Links',
+      rssTab: 'Lector RSS',
+      addLink: 'Guardar Link',
+      simulateShare: 'Simular Share Target',
+      urlPlaceholder: 'https://ejemplo.com/articulo',
+      titlePlaceholder: 'Título editable...',
+      descPlaceholder: 'Breve descripción o apunte personal...',
+      tagsPlaceholder: 'Etiquetas (auto-generadas al escribir el título)',
+      autoTagHint: 'Etiqueta sugerida automáticamente:',
+      pocketTitle: 'Captura rápida VICO Pocket',
+      pocketSaved: 'Enlace guardado en IndexedDB',
+      addFeed: 'Añadir Feed RSS',
+      feedUrlPlaceholder: 'https://sitio.com/rss.xml',
+      feedNamePlaceholder: 'Nombre de la fuente',
+      refreshFeeds: 'Actualizar feeds',
+      openReader: 'Modo Lectura',
+      emptyLinks: 'No hay enlaces guardados en esta etiqueta.',
+      cachedOffline: 'En caché offline',
+    },
+    sandbox: {
+      title: 'Chat AI & Sandbox en Vivo',
+      subtitle: 'Hub multi-chat integrado junto a un entorno HTML/CSS/JS aislado estilo Claude Artifacts.',
+      chatHubTitle: 'Hub Multi-Chat AI',
+      iframeNotice: 'Algunos proveedores bloquean iframes por cabecera X-Frame-Options. Si ves un marco vacío o bloqueado, ábrelo en ventana acoplada.',
+      openDocked: 'Abrir ventana acoplada',
+      viewSplit: 'Dividido',
+      viewCode: 'Ver Código',
+      viewPreview: 'Vista Previa',
+      copyCode: 'Copiar Código',
+      copied: 'Copiado',
+      selectAll: 'Selec. todo',
+      pasteCode: 'Pegar',
+      saveCheckpoint: 'Guardar Checkpoint',
+      checkpointPlaceholder: 'Nombre de la instantánea...',
+      shareHtml: 'Compartir HTML',
+      saveToLibrary: 'Guardar en Biblio Apps',
+      editorTab: 'Editor en Vivo',
+      checkpointsTab: 'Checkpoints',
+      libraryTab: 'Biblio Apps',
+      restore: 'Restaurar',
+      runFullscreen: 'Pantalla completa',
+      downloadHtml: 'Descargar .html',
+      emptyCheckpoints: 'Guarda checkpoints para volver a cualquier versión anterior de tu código.',
+      emptyLibrary: 'Tu biblioteca local de apps está vacía. Guarda tu creación desde el editor.',
+      templatesLabel: 'Plantilla rápida:',
+    },
+    collab: {
+      title: 'Colaboración en Tiempo Real',
+      subtitle: 'Sesiones compartidas con BroadcastChannel / WebRTC link, pantalla interactiva y control RBAC.',
+      sessionLinkLabel: 'Enlace de sesión colaborativa',
+      copyLink: 'Copiar enlace',
+      newSession: 'Nueva sala',
+      inviteEmail: 'Invitar por Email',
+      inviteWhatsApp: 'Invitar por WhatsApp',
+      screenShareTitle: 'Compartir Pantalla Interactiva',
+      startScreenShare: 'Compartir pantalla',
+      stopScreenShare: 'Detener captura',
+      interactiveBoardTitle: 'Espacio interactivo en vivo',
+      addStickyBoard: 'Añadir nota compartida',
+      rbacTitle: 'Control de Acceso por Roles (RBAC)',
+      activeRoleLabel: 'Tu rol simulado activo:',
+      roleViewer: 'Solo Ver',
+      roleViewerDesc: 'Lectura en tiempo real sin modificar datos ni ajustes.',
+      roleEditor: 'Editor',
+      roleEditorDesc: 'Crea y edita Notas, Recordatorios, Alarmas y Calendario.',
+      roleAdmin: 'Admin Invitado',
+      roleAdminDesc: 'Control total incluyendo parámetros avanzados en Ajustes.',
+      addMember: 'Añadir invitado',
+      memberNamePlaceholder: 'Nombre del invitado',
+      memberEmailPlaceholder: 'correo@empresa.com',
+      broadcastHint: 'Abre VICO DAILY en otra pestaña del mismo navegador para ver la sincronización local en tiempo real.',
+    },
+    guide: {
+      title: 'Guía Interactiva de Uso',
+      subtitle: 'Recorrido paso a paso traducido dinámicamente a tu idioma activo.',
+      prev: 'Anterior',
+      next: 'Siguiente',
+      stepOf: 'Paso',
+      goToFeature: 'Abrir módulo',
+    },
+    settings: {
+      title: 'Ajustes y Privacidad',
+      subtitle: 'Idioma, paquetes offline, sonidos hápticos Base64, 4 temas visuales y respaldo JSON.',
+      adminOnlyWarning: 'Necesitas el rol Admin Invitado para modificar ajustes. Puedes cambiar tu rol en el módulo Equipo.',
+      langTitle: 'Idioma de la Interfaz (i18n)',
+      langDesc: 'Cambio instantáneo en toda la aplicación, sublemas, voz Diamante y guía.',
+      themesTitle: 'Temas Visuales Exclusivos',
+      themesDesc: 'Cuatro atmósferas calibradas con variables CSS semánticas y alto contraste.',
+      themeCrystal: 'Glassmorphism Cristalino',
+      themeOled: 'Dark OLED Profundo',
+      themePink: 'Gamer Pink',
+      themeBlue: 'Gamer Blue',
+      hapticsTitle: 'Sonidos Hápticos de Interfaz (Base64)',
+      hapticsDesc: '5 tonos suaves generados en Base64/WebAudio para clics de botones y navegación.',
+      hapticsToggle: 'Activar sonidos hápticos',
+      uploadAudio: 'Subir audio local',
+      pasteBase64: 'Pegar Base64 personalizado',
+      base64NamePlaceholder: 'Nombre del sonido',
+      base64DataPlaceholder: 'data:audio/wav;base64,... o cadena Base64',
+      addBase64Btn: 'Añadir sonido',
+      packsTitle: 'Paquetes de Idioma y Recursos Offline',
+      packsDesc: 'Descarga y cachea localmente diccionarios de voz y 3 packs de productividad sin conexión.',
+      downloadPack: 'Cachear offline',
+      packCached: 'Instalado offline',
+      dataTitle: 'Gestión de Datos (IndexedDB)',
+      dataDesc: 'Exporta, importa o limpia tu base de datos local con control total.',
+      exportJson: 'Exportar copia JSON',
+      importMerge: 'Importar (Fusionar)',
+      importReplace: 'Importar (Reemplazar)',
+      wipeBtn: 'Borrar caché y limpiar datos',
+      wipeConfirm1: '¿Seguro que deseas borrar todos los datos locales y la caché del Service Worker?',
+      wipeConfirm2: 'Segunda confirmación: esta acción es irreversible si no exportaste tu JSON.',
+      wipeFinalBtn: 'Sí, borrar todo definitivamente',
+      accountTitle: 'Cuenta y Pantalla de Bienvenida',
+      switchAccount: 'Volver a pantalla de acceso',
+    },
+  },
+  en: {
+    brand: 'VICO DAILY',
+    mainMotto: 'Sovereign privacy and crystalline productivity, 100% offline.',
+    airGapOff: 'Isolate Internet',
+    airGapOn: 'ISOLATED MODE - 0% EXTERNAL TRAFFIC',
+    airGapTooltip: 'Intercepts and blocks outgoing fetch, XMLHttpRequest, and WebSocket calls',
+    installApp: 'Install App',
+    installIOS: 'Install on iOS',
+    installModalTitle: 'Install VICO DAILY on your device',
+    installModalDesc: 'Add VICO DAILY to your home screen for full-screen standalone launch and 100% offline speed.',
+    installStep1: '1. On iPhone/iPad Safari, tap the Share button in the toolbar.',
+    installStep2: '2. Scroll down and select "Add to Home Screen".',
+    installStep3: '3. On Chrome, Edge, or Android, open the browser menu → "Install app".',
+    close: 'Close',
+    save: 'Save',
+    cancel: 'Cancel',
+    delete: 'Delete',
+    edit: 'Edit',
+    create: 'Create',
+    search: 'Search...',
+    all: 'All',
+    today: 'Today',
+    back: 'Back',
+    print: 'Print',
+    share: 'Share',
+    readingMode: 'Reader Mode',
+    standardMode: 'Standard View',
+    newNewsBtn: 'NEW!',
+    newsUpdated: 'Trends refreshed immediately',
+    newsBlockedByAirGap: 'Air-Gap active: serving local offline cache',
+    viewerReadOnlyBanner: 'Viewer role active: live read-only access, editing is disabled.',
+    nav: {
+      dashboard: 'Home',
+      notes: 'Notes',
+      alarms: 'Alarms',
+      voice: 'Voice AI',
+      links: 'Links & RSS',
+      sandbox: 'Sandbox',
+      collab: 'Team',
+      guide: 'Guide',
+      settings: 'Settings',
+    },
+    welcome: {
+      subtitle: 'Local-First Suite · IndexedDB · Zero Telemetry',
+      googleBtn: 'Continue with Google',
+      googleSub: 'Sync Notes, Reminders, Alarms, and Calendar (OAuth / Firebase hook)',
+      msBtn: 'Continue with Microsoft',
+      msSub: 'Microsoft Account ready for MSAL Client ID setup',
+      guestBtn: 'Enter as Guest (100% Private)',
+      guestSub: 'Local-first IndexedDB storage with no external account',
+      shuffleMotto: 'Next motto',
+      oauthConfigTitle: 'Configure optional sync',
+      oauthConfigDesc: 'Enter your production Client ID or launch in local-first sandbox mode with IndexedDB sync ready.',
+      continueLocalSync: 'Connect & enter',
+      privacyFoot: 'Your data lives on this device. Enable "Isolate Internet" anytime for 0% external traffic.',
+    },
+    dashboard: {
+      bannerTitle: 'Daily Hub',
+      customizeBanner: 'Switch cover',
+      uploadBanner: 'Upload image',
+      privacyIsolated: 'Full Air-Gap Active',
+      privacyLocal: 'Local IndexedDB Vault',
+      syncGuest: 'Offline Guest Session',
+      syncConnected: 'Sync ready',
+      tasksToday: 'Items today',
+      pinnedNotes: 'Pinned notes',
+      activeAlarms: 'Active alarms',
+      monthView: 'Month',
+      weekView: 'Week',
+      moreItems: 'more',
+      dayDetailTitle: 'Day schedule',
+      noEventsDay: 'No scheduled items for this day.',
+      quickAddNote: 'Note on this day',
+      quickAddReminder: 'Reminder here',
+      legendNote: 'Pinned note',
+      legendReminder: 'Reminder',
+      legendAlarm: 'Alarm',
+      legendEvent: 'Event',
+    },
+    notes: {
+      title: 'Advanced Notes',
+      subtitle: 'Google Keep-style notes with IndexedDB attachments and persistent floating windows.',
+      newNote: 'New Note',
+      hideAllFloating: 'Hide floating',
+      showAllFloating: 'Show floating',
+      titlePlaceholder: 'Note title...',
+      contentPlaceholder: 'Write ideas, checklists, links, or notes...',
+      tagsPlaceholder: 'Comma-separated tags (e.g. work, urgent)',
+      categoryLabel: 'Category',
+      attachFile: 'Attach file / image',
+      pinLimitReached: 'Limit reached: maximum 10 pinned notes per category.',
+      pinnedSection: 'Pinned',
+      otherSection: 'Other notes',
+      floatBtn: 'Float',
+      floatingActive: 'Floating',
+      enterApp: 'Open in App',
+      minimize: 'Minimize to 2 words',
+      expand90: 'Stretch to 90%',
+      restoreSize: 'Normal size',
+      lockNote: 'Lock note',
+      unlockNote: 'Unlock note',
+      desktopPip: 'OS Float / PiP',
+      pipModalTitle: 'System Floating Window Permission',
+      pipModalDesc: 'VICO DAILY supports dual layers: in-app sticky window plus desktop Document Picture-in-Picture API and Android/iOS Overlay bridge.',
+      pipLaunchBtn: 'Launch Document PiP (Desktop)',
+      androidBridgeTitle: 'Android / iOS Native Bridge (SYSTEM_ALERT_WINDOW)',
+      androidBridgeDesc: 'When packaged with Capacitor/TWA, requests the native AndroidOverlayBridge permission to float above other apps.',
+      androidBridgeBtn: 'Request AndroidOverlayBridge permission',
+      emptyState: 'No notes match your filter. Create your first local note.',
+      dateOptional: 'Calendar date (optional)',
+    },
+    alarms: {
+      title: 'Reminders & Alarms',
+      subtitle: 'iOS-style 3D wheel picker, 10 gentle Base64 tones, and holographic lock-screen pop-up.',
+      remindersTab: 'Reminders',
+      alarmsTab: 'Alarms',
+      newAlarm: 'New Alarm',
+      newReminder: 'New Reminder',
+      wheelLabel: '3D date & time picker',
+      year: 'Year',
+      month: 'Month',
+      day: 'Day',
+      hour: 'Hour',
+      minute: 'Min',
+      toneLabel: 'Polyphonic Base64 tone',
+      previewTone: 'Preview',
+      stopTone: 'Stop',
+      repeatLabel: 'Repeat',
+      repeatOnce: 'Once',
+      repeatDaily: 'Every day',
+      repeatWeekdays: 'Weekdays',
+      repeatWeekly: 'Weekly',
+      testPopup3d: 'Test 3D Pop-Up',
+      notifPermission: 'Enable system notifications',
+      notifGranted: 'Notifications active',
+      snooze5: 'Snooze 5 min',
+      snooze10: 'Snooze 10 min',
+      snooze15: 'Snooze 15 min',
+      turnOff: 'Turn Off Alarm',
+      holoHeaderAlarm: 'ACTIVE ALARM',
+      holoHeaderReminder: 'REMINDER',
+      wakeLockActive: 'Wake-Lock active (screen kept awake)',
+      emptyAlarms: 'No alarms configured yet.',
+      emptyReminders: 'No pending reminders.',
+      completed: 'Completed',
+    },
+    voice: {
+      title: 'Diamond Voice Assistant',
+      subtitle: 'Multilingual walkie-talkie (ES / EN / ZH) with 150-command offline NLP engine and TTS playback.',
+      studioTab: 'Walkie-Talkie',
+      commandsTab: 'Voice Commands (150)',
+      holdToTalk: 'Hold to speak',
+      listening: 'Listening… release to process',
+      releaseToSend: 'Release the diamond to create the task',
+      floatDiamond: 'Float Diamond',
+      unfloatDiamond: 'Hide floating Diamond',
+      pipDiamond: 'Open in PiP',
+      dragHint: 'Push or slide the diamond left or right for tactile spring rotation.',
+      textFallbackPlaceholder: 'Or test a text command: "set an alarm tomorrow at 7:30 review email"',
+      processBtn: 'Run command',
+      recentLogs: 'Recent voice history',
+      noLogs: 'No voice commands yet. Hold the diamond or try one from the dictionary.',
+      commandsIntro: 'Full offline NLP dictionary: 50 natural patterns in Spanish, 50 in English, and 50 in Simplified Chinese.',
+      tryCommand: 'Try',
+      createdConfirmation: 'Saved to IndexedDB',
+      unknownCommand: 'Could not detect exact intent. Saved as a quick note.',
+      ttsReplay: 'Replay voice',
+    },
+    links: {
+      title: 'Links & RSS Reader',
+      subtitle: 'Pocket-style instant capture (Web Share Target API) and offline RSS reader with Reader Mode.',
+      linksTab: 'My Links',
+      rssTab: 'RSS Reader',
+      addLink: 'Save Link',
+      simulateShare: 'Simulate Share Target',
+      urlPlaceholder: 'https://example.com/article',
+      titlePlaceholder: 'Editable title...',
+      descPlaceholder: 'Brief description or personal note...',
+      tagsPlaceholder: 'Tags (auto-suggested from title keywords)',
+      autoTagHint: 'Auto-suggested tag:',
+      pocketTitle: 'VICO Pocket Quick Capture',
+      pocketSaved: 'Link saved to IndexedDB',
+      addFeed: 'Add RSS Feed',
+      feedUrlPlaceholder: 'https://site.com/rss.xml',
+      feedNamePlaceholder: 'Feed title',
+      refreshFeeds: 'Refresh feeds',
+      openReader: 'Reader Mode',
+      emptyLinks: 'No saved links for this tag.',
+      cachedOffline: 'Cached offline',
+    },
+    sandbox: {
+      title: 'AI Chat & Live Sandbox',
+      subtitle: 'Embedded multi-chat hub paired with an isolated Claude Artifacts-style HTML/CSS/JS sandbox.',
+      chatHubTitle: 'Multi-Chat AI Hub',
+      iframeNotice: 'Some providers block iframe embeds via X-Frame-Options. If blank or blocked, launch it in a docked window.',
+      openDocked: 'Open docked window',
+      viewSplit: 'Split',
+      viewCode: 'Edit Code',
+      viewPreview: 'Preview',
+      copyCode: 'Copy Code',
+      copied: 'Copied',
+      selectAll: 'Select all',
+      pasteCode: 'Paste',
+      saveCheckpoint: 'Save Checkpoint',
+      checkpointPlaceholder: 'Snapshot title...',
+      shareHtml: 'Share HTML',
+      saveToLibrary: 'Save to App Library',
+      editorTab: 'Live Editor',
+      checkpointsTab: 'Checkpoints',
+      libraryTab: 'App Library',
+      restore: 'Restore',
+      runFullscreen: 'Fullscreen',
+      downloadHtml: 'Download .html',
+      emptyCheckpoints: 'Save checkpoints to restore any earlier version of your code.',
+      emptyLibrary: 'Your local app library is empty. Save a build from the editor.',
+      templatesLabel: 'Quick template:',
+    },
+    collab: {
+      title: 'Real-Time Collaboration',
+      subtitle: 'Shared sessions via BroadcastChannel / WebRTC link, interactive screen share, and RBAC roles.',
+      sessionLinkLabel: 'Collaborative session link',
+      copyLink: 'Copy link',
+      newSession: 'New room',
+      inviteEmail: 'Invite via Email',
+      inviteWhatsApp: 'Invite via WhatsApp',
+      screenShareTitle: 'Interactive Screen Share',
+      startScreenShare: 'Share screen',
+      stopScreenShare: 'Stop capture',
+      interactiveBoardTitle: 'Live shared workspace',
+      addStickyBoard: 'Add shared note',
+      rbacTitle: 'Role-Based Access Control (RBAC)',
+      activeRoleLabel: 'Active simulated role:',
+      roleViewer: 'Viewer',
+      roleViewerDesc: 'Real-time read-only access without modifying data.',
+      roleEditor: 'Editor',
+      roleEditorDesc: 'Create and edit Notes, Reminders, Alarms, and Calendar.',
+      roleAdmin: 'Guest Admin',
+      roleAdminDesc: 'Full access including advanced Settings parameters.',
+      addMember: 'Add guest',
+      memberNamePlaceholder: 'Guest name',
+      memberEmailPlaceholder: 'email@company.com',
+      broadcastHint: 'Open VICO DAILY in a second tab in this browser to see live cross-tab sync.',
+    },
+    guide: {
+      title: 'Interactive User Guide',
+      subtitle: 'Step-by-step walkthrough dynamically translated to your active language.',
+      prev: 'Previous',
+      next: 'Next',
+      stepOf: 'Step',
+      goToFeature: 'Open module',
+    },
+    settings: {
+      title: 'Settings & Privacy',
+      subtitle: 'Language, offline packs, Base64 haptic sounds, 4 visual themes, and JSON backup.',
+      adminOnlyWarning: 'Guest Admin role is required to modify settings. Switch your role in the Team module.',
+      langTitle: 'Interface Language (i18n)',
+      langDesc: 'Instant switching across the app, sublemas, Diamond voice engine, and guide.',
+      themesTitle: 'Exclusive Visual Themes',
+      themesDesc: 'Four calibrated atmospheres powered by semantic CSS variables.',
+      themeCrystal: 'Crystalline Glassmorphism',
+      themeOled: 'Deep Dark OLED',
+      themePink: 'Gamer Pink',
+      themeBlue: 'Gamer Blue',
+      hapticsTitle: 'Interface Haptic Sounds (Base64)',
+      hapticsDesc: '5 gentle Base64/WebAudio tones for button clicks and navigation.',
+      hapticsToggle: 'Enable haptic sounds',
+      uploadAudio: 'Upload local audio',
+      pasteBase64: 'Paste custom Base64',
+      base64NamePlaceholder: 'Sound name',
+      base64DataPlaceholder: 'data:audio/wav;base64,... or raw Base64',
+      addBase64Btn: 'Add sound',
+      packsTitle: 'Offline Language & Resource Packs',
+      packsDesc: 'Download and cache voice dictionaries plus 3 offline productivity packs locally.',
+      downloadPack: 'Cache offline',
+      packCached: 'Cached offline',
+      dataTitle: 'Data Management (IndexedDB)',
+      dataDesc: 'Export, import, or wipe your local database with complete control.',
+      exportJson: 'Export JSON backup',
+      importMerge: 'Import (Merge)',
+      importReplace: 'Import (Replace)',
+      wipeBtn: 'Clear cache & wipe data',
+      wipeConfirm1: 'Are you sure you want to delete all local data and Service Worker caches?',
+      wipeConfirm2: 'Final confirmation: this cannot be undone unless you exported a JSON backup.',
+      wipeFinalBtn: 'Yes, wipe everything permanently',
+      accountTitle: 'Account & Welcome Screen',
+      switchAccount: 'Return to sign-in screen',
+    },
+  },
+  zh: {
+    brand: 'VICO DAILY',
+    mainMotto: '自主隐私与晶莹生产力，100% 离线运行。',
+    airGapOff: '隔离网络',
+    airGapOn: '隔离模式 - 0% 外部流量',
+    airGapTooltip: '拦截并阻止所有向外的 fetch、XMLHttpRequest 与 WebSocket 请求',
+    installApp: '安装应用',
+    installIOS: 'iOS 安装',
+    installModalTitle: '将 VICO DAILY 安装到设备',
+    installModalDesc: '添加到主屏幕，享受全屏原生启动与 100% 离线高速体验。',
+    installStep1: '1. 在 iPhone/iPad Safari 中点击底部“分享”按钮。',
+    installStep2: '2. 向下滑动并选择“添加到主屏幕”。',
+    installStep3: '3. 在 Chrome、Edge 或安卓浏览器菜单中选择“安装应用”。',
+    close: '关闭',
+    save: '保存',
+    cancel: '取消',
+    delete: '删除',
+    edit: '编辑',
+    create: '创建',
+    search: '搜索...',
+    all: '全部',
+    today: '今天',
+    back: '返回',
+    print: '打印',
+    share: '分享',
+    readingMode: '阅读模式',
+    standardMode: '标准视图',
+    newNewsBtn: 'NEW!',
+    newsUpdated: '趋势资讯已即时刷新',
+    newsBlockedByAirGap: '隔离模式已开启：正在显示本地离线缓存',
+    viewerReadOnlyBanner: '当前为只读访客角色：可实时浏览，编辑功能已禁用。',
+    nav: {
+      dashboard: '首页',
+      notes: '笔记',
+      alarms: '闹钟',
+      voice: '语音 AI',
+      links: '链接 RSS',
+      sandbox: '沙盒',
+      collab: '协作',
+      guide: '指南',
+      settings: '设置',
+    },
+    welcome: {
+      subtitle: '本地优先套件 · IndexedDB · 零遥测',
+      googleBtn: '使用 Google 继续',
+      googleSub: '同步笔记、提醒、闹钟与日历（OAuth / Firebase 接口就绪）',
+      msBtn: '使用 Microsoft 继续',
+      msSub: 'Microsoft 账号（支持配置 MSAL Client ID）',
+      guestBtn: '访客进入（100% 私密离线）',
+      guestSub: '纯本地 IndexedDB 存储，无需任何外部账号',
+      shuffleMotto: '换一句箴言',
+      oauthConfigTitle: '配置可选云同步',
+      oauthConfigDesc: '可填写生产环境 Client ID，或直接以本地优先沙盒模式进入并启用 IndexedDB 存储。',
+      continueLocalSync: '连接并进入',
+      privacyFoot: '你的数据完全保存在本设备中。随时开启“隔离网络”实现 0% 外部流量。',
+    },
+    dashboard: {
+      bannerTitle: '每日中心',
+      customizeBanner: '更换封面',
+      uploadBanner: '上传图片',
+      privacyIsolated: '完全隔离已激活',
+      privacyLocal: '本地 IndexedDB 金库',
+      syncGuest: '离线访客会话',
+      syncConnected: '同步接口就绪',
+      tasksToday: '今日事项',
+      pinnedNotes: '置顶笔记',
+      activeAlarms: '启用闹钟',
+      monthView: '月视图',
+      weekView: '周视图',
+      moreItems: '项更多',
+      dayDetailTitle: '当日日程',
+      noEventsDay: '这一天暂无安排。',
+      quickAddNote: '添加当日笔记',
+      quickAddReminder: '添加当日提醒',
+      legendNote: '置顶笔记',
+      legendReminder: '提醒',
+      legendAlarm: '闹钟',
+      legendEvent: '事件',
+    },
+    notes: {
+      title: '高级笔记',
+      subtitle: '类 Google Keep 体验，支持 IndexedDB 附件与持久化悬浮便签。',
+      newNote: '新建笔记',
+      hideAllFloating: '隐藏悬浮窗',
+      showAllFloating: '显示悬浮窗',
+      titlePlaceholder: '笔记标题...',
+      contentPlaceholder: '写下灵感、清单、链接或备忘...',
+      tagsPlaceholder: '用逗号分隔标签（如：工作, 紧急）',
+      categoryLabel: '分类',
+      attachFile: '添加附件 / 图片',
+      pinLimitReached: '已达上限：每个分类最多置顶 10 条笔记。',
+      pinnedSection: '已置顶',
+      otherSection: '其他笔记',
+      floatBtn: '悬浮',
+      floatingActive: '悬浮中',
+      enterApp: '回到应用',
+      minimize: '折叠为两词胶囊',
+      expand90: '放大至 90%',
+      restoreSize: '恢复尺寸',
+      lockNote: '锁定便签',
+      unlockNote: '解锁便签',
+      desktopPip: '系统悬浮 / PiP',
+      pipModalTitle: '系统级悬浮窗权限',
+      pipModalDesc: 'VICO DAILY 支持双层悬浮：应用内拖拽便签，以及桌面 Document Picture-in-Picture API 与 Android/iOS 原生桥接。',
+      pipLaunchBtn: '启动桌面 Document PiP',
+      androidBridgeTitle: 'Android / iOS 原生桥接 (SYSTEM_ALERT_WINDOW)',
+      androidBridgeDesc: '通过 Capacitor/TWA 打包时，调用 AndroidOverlayBridge 请求跨应用悬浮权限。',
+      androidBridgeBtn: '请求 AndroidOverlayBridge 权限',
+      emptyState: '没有符合筛选条件的笔记，立即创建第一条本地笔记。',
+      dateOptional: '关联日历日期（可选）',
+    },
+    alarms: {
+      title: '提醒与闹钟',
+      subtitle: 'iOS 风格 3D 滚轮时间选择器、10 首柔和 Base64 铃声与立体全息锁屏弹窗。',
+      remindersTab: '提醒',
+      alarmsTab: '闹钟',
+      newAlarm: '新建闹钟',
+      newReminder: '新建提醒',
+      wheelLabel: '3D 日期时间滚轮',
+      year: '年',
+      month: '月',
+      day: '日',
+      hour: '时',
+      minute: '分',
+      toneLabel: '复音 Base64 铃声',
+      previewTone: '试听',
+      stopTone: '停止',
+      repeatLabel: '重复频率',
+      repeatOnce: '仅一次',
+      repeatDaily: '每天',
+      repeatWeekdays: '工作日',
+      repeatWeekly: '每周',
+      testPopup3d: '测试 3D 弹窗',
+      notifPermission: '开启系统通知',
+      notifGranted: '系统通知已开启',
+      snooze5: '稍后 5 分钟',
+      snooze10: '稍后 10 分钟',
+      snooze15: '稍后 15 分钟',
+      turnOff: '关闭闹钟',
+      holoHeaderAlarm: '闹钟响铃中',
+      holoHeaderReminder: '重要提醒',
+      wakeLockActive: 'Wake-Lock 屏幕常亮已激活',
+      emptyAlarms: '暂未设置任何闹钟。',
+      emptyReminders: '暂无待办提醒。',
+      completed: '已完成',
+    },
+    voice: {
+      title: '钻石语音助手',
+      subtitle: '微信式按住说话三语对讲机（中/英/西），内置 150 条离线 NLP 指令与 TTS 语音播报。',
+      studioTab: '对讲机',
+      commandsTab: '语音指令库 (150)',
+      holdToTalk: '按住说话',
+      listening: '正在聆听…松开立即执行',
+      releaseToSend: '松开钻石即可创建任务',
+      floatDiamond: '悬浮钻石按钮',
+      unfloatDiamond: '隐藏悬浮钻石',
+      pipDiamond: '桌面 PiP 打开',
+      dragHint: '向左右轻推或滑动钻石，感受弹簧物理微旋。',
+      textFallbackPlaceholder: '或直接输入测试指令：“设置闹钟 明天早上7点半 检查邮件”',
+      processBtn: '执行指令',
+      recentLogs: '最近语音记录',
+      noLogs: '暂无语音记录。按住钻石说话，或在指令库点击试一试。',
+      commandsIntro: '完整离线 NLP 指令词典：西班牙语 50 条、英语 50 条、简体中文 50 条。',
+      tryCommand: '试用',
+      createdConfirmation: '已保存至 IndexedDB',
+      unknownCommand: '未匹配明确类型，已保存为快速笔记。',
+      ttsReplay: '重播语音',
+    },
+    links: {
+      title: '链接收藏与 RSS 阅读器',
+      subtitle: '类 Pocket 快捷捕获（Web Share Target API）与支持离线缓存的 RSS 阅读模式。',
+      linksTab: '我的链接',
+      rssTab: 'RSS 阅读器',
+      addLink: '保存链接',
+      simulateShare: '模拟 Share Target',
+      urlPlaceholder: 'https://example.com/article',
+      titlePlaceholder: '可编辑标题...',
+      descPlaceholder: '简短描述或个人批注...',
+      tagsPlaceholder: '标签（根据标题关键词自动生成）',
+      autoTagHint: '智能推荐标签：',
+      pocketTitle: 'VICO Pocket 快捷收藏',
+      pocketSaved: '链接已保存至 IndexedDB',
+      addFeed: '添加 RSS 源',
+      feedUrlPlaceholder: 'https://site.com/rss.xml',
+      feedNamePlaceholder: '订阅源名称',
+      refreshFeeds: '刷新订阅',
+      openReader: '阅读模式',
+      emptyLinks: '该标签下暂无收藏链接。',
+      cachedOffline: '已离线缓存',
+    },
+    sandbox: {
+      title: 'AI 对话中心与实时沙盒',
+      subtitle: '集成多模型对话标签与类 Claude Artifacts 隔离 HTML/CSS/JS 实时预览沙盒。',
+      chatHubTitle: '多 AI 对话中心',
+      iframeNotice: '部分平台因 X-Frame-Options 限制 iframe 嵌入。如遇空白或拦截，请点击下方停靠窗口打开。',
+      openDocked: '停靠窗口打开',
+      viewSplit: '分屏',
+      viewCode: '查看代码',
+      viewPreview: '实时预览',
+      copyCode: '复制代码',
+      copied: '已复制',
+      selectAll: '全选',
+      pasteCode: '粘贴',
+      saveCheckpoint: '保存检查点',
+      checkpointPlaceholder: '输入快照标题...',
+      shareHtml: '分享 HTML',
+      saveToLibrary: '存入应用库',
+      editorTab: '实时编辑',
+      checkpointsTab: '检查点',
+      libraryTab: '应用库',
+      restore: '恢复',
+      runFullscreen: '全屏运行',
+      downloadHtml: '下载 .html',
+      emptyCheckpoints: '保存检查点即可随时回退到任意历史版本。',
+      emptyLibrary: '本地应用库为空，可在编辑器中一键保存作品。',
+      templatesLabel: '快速模板：',
+    },
+    collab: {
+      title: '实时协作与权限控制',
+      subtitle: '基于 BroadcastChannel / WebRTC 链接的共享会话、交互式投屏与 RBAC 角色管理。',
+      sessionLinkLabel: '协作会话链接',
+      copyLink: '复制链接',
+      newSession: '新建房间',
+      inviteEmail: '邮件邀请',
+      inviteWhatsApp: 'WhatsApp 邀请',
+      screenShareTitle: '交互式屏幕共享',
+      startScreenShare: '共享屏幕',
+      stopScreenShare: '停止共享',
+      interactiveBoardTitle: '实时共享白板',
+      addStickyBoard: '添加共享便签',
+      rbacTitle: '基于角色的访问控制 (RBAC)',
+      activeRoleLabel: '当前模拟角色：',
+      roleViewer: '仅查看',
+      roleViewerDesc: '实时只读浏览，不可修改任何数据。',
+      roleEditor: '编辑者',
+      roleEditorDesc: '可查看、创建和编辑笔记、提醒、闹钟与日历。',
+      roleAdmin: '访客管理员',
+      roleAdminDesc: '拥有全部控制权，包括修改系统设置。',
+      addMember: '添加成员',
+      memberNamePlaceholder: '访客姓名',
+      memberEmailPlaceholder: 'email@company.com',
+      broadcastHint: '在同一浏览器打开第二个 VICO DAILY 标签页，即可体验实时同步。',
+    },
+    guide: {
+      title: '交互式使用指南',
+      subtitle: '随当前语言动态切换的分步功能导览卡片。',
+      prev: '上一步',
+      next: '下一步',
+      stepOf: '步骤',
+      goToFeature: '打开模块',
+    },
+    settings: {
+      title: '设置与隐私',
+      subtitle: '语言切换、离线资源包、Base64 触感音效、4 套视觉主题与 JSON 备份。',
+      adminOnlyWarning: '修改设置需要访客管理员角色，请在“协作”模块中切换角色。',
+      langTitle: '界面语言 (i18n)',
+      langDesc: '实时切换全站界面、动态箴言、钻石语音引擎与使用指南。',
+      themesTitle: '4 套专属视觉主题',
+      themesDesc: '基于语义 CSS 变量调校的高对比度视觉氛围。',
+      themeCrystal: '晶莹毛玻璃',
+      themeOled: '深黑 OLED',
+      themePink: '电竞霓虹粉',
+      themeBlue: '电竞赛博蓝',
+      hapticsTitle: '界面触感音效 (Base64)',
+      hapticsDesc: '5 种柔和优雅的 Base64/WebAudio 点击与导航音效。',
+      hapticsToggle: '开启触感音效',
+      uploadAudio: '上传本地音频',
+      pasteBase64: '粘贴自定义 Base64',
+      base64NamePlaceholder: '音效名称',
+      base64DataPlaceholder: 'data:audio/wav;base64,... 或 Base64 字符串',
+      addBase64Btn: '添加音效',
+      packsTitle: '离线语言包与资源包',
+      packsDesc: '本地缓存语音词典及 3 套实用离线生产力资源包。',
+      downloadPack: '离线缓存',
+      packCached: '已离线安装',
+      dataTitle: '数据管理 (IndexedDB)',
+      dataDesc: '完全自主地导出、导入或清空本地数据库。',
+      exportJson: '导出 JSON 备份',
+      importMerge: '导入（合并）',
+      importReplace: '导入（替换）',
+      wipeBtn: '清除缓存并清空数据',
+      wipeConfirm1: '确定要清除所有本地数据与 Service Worker 缓存吗？',
+      wipeConfirm2: '二次确认：若未导出 JSON 备份，此操作不可撤销。',
+      wipeFinalBtn: '确认永久清空',
+      accountTitle: '账号与欢迎页',
+      switchAccount: '返回登录欢迎页',
+    },
+  },
+};

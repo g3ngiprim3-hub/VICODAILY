@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { VOICE_COMMANDS_150, parseVoiceCommand, detectLanguage } from './nlp';
+
+test('VOICE_COMMANDS_150 has exact 150 commands (50 ES, 50 EN, 50 ZH)', () => {
+  assert.equal(VOICE_COMMANDS_150.length, 150);
+  const es = VOICE_COMMANDS_150.filter((c) => c.lang === 'es');
+  const en = VOICE_COMMANDS_150.filter((c) => c.lang === 'en');
+  const zh = VOICE_COMMANDS_150.filter((c) => c.lang === 'zh');
+  assert.equal(es.length, 50);
+  assert.equal(en.length, 50);
+  assert.equal(zh.length, 50);
+});
+
+test('parseVoiceCommand handles Spanish note, reminder, and alarm with time extraction', () => {
+  const ref = new Date(2026, 11, 6, 10, 0, 0);
+
+  const note = parseVoiceCommand('crea una nota revisar auditoría trimestral', 'es', ref);
+  assert.equal(note.intent, 'note');
+  assert.equal(note.lang, 'es');
+  assert.equal(note.title, 'Revisar auditoría trimestral');
+
+  const rem = parseVoiceCommand('recuérdame enviar informe mañana a las 9:30', 'es', ref);
+  assert.equal(rem.intent, 'reminder');
+  assert.equal(rem.dateTime, '2026-12-07T09:30');
+  assert.match(rem.title, /enviar informe/i);
+
+  const alarm = parseVoiceCommand('pon una alarma en 15 minutos pausa activa', 'es', ref);
+  assert.equal(alarm.intent, 'alarm');
+  assert.equal(alarm.dateTime, '2026-12-06T10:15');
+  assert.match(alarm.title, /pausa activa/i);
+});
+
+test('parseVoiceCommand handles English note, reminder, and alarm', () => {
+  const ref = new Date(2026, 11, 6, 8, 0, 0);
+
+  const note = parseVoiceCommand('take a note buy ergonomic keyboard', 'en', ref);
+  assert.equal(note.intent, 'note');
+  assert.equal(note.lang, 'en');
+  assert.equal(note.title, 'Buy ergonomic keyboard');
+
+  const alarm = parseVoiceCommand('set an alarm tomorrow at 6:45pm workout', 'en', ref);
+  assert.equal(alarm.intent, 'alarm');
+  assert.equal(alarm.dateTime, '2026-12-07T18:45');
+  assert.match(alarm.title, /workout/i);
+
+  const rem = parseVoiceCommand('remind me in 30 minutes stretch break', 'en', ref);
+  assert.equal(rem.intent, 'reminder');
+  assert.equal(rem.dateTime, '2026-12-06T08:30');
+});
+
+test('parseVoiceCommand handles Chinese note, reminder, and alarm', () => {
+  const ref = new Date(2026, 11, 6, 14, 0, 0);
+
+  const note = parseVoiceCommand('创建笔记 季度预算复盘', 'es', ref);
+  assert.equal(note.intent, 'note');
+  assert.equal(note.lang, 'zh');
+  assert.equal(note.title, '季度预算复盘');
+
+  const alarm = parseVoiceCommand('设置闹钟 明天早上7点半 晨跑', 'es', ref);
+  assert.equal(alarm.intent, 'alarm');
+  assert.equal(alarm.lang, 'zh');
+  assert.equal(alarm.dateTime, '2026-12-07T07:30');
+  assert.equal(alarm.title, '晨跑');
+
+  const rem = parseVoiceCommand('提醒我 20分钟后 喝水', 'en', ref);
+  assert.equal(rem.intent, 'reminder');
+  assert.equal(rem.dateTime, '2026-12-06T14:20');
+  assert.equal(rem.title, '喝水');
+});
+
+test('detectLanguage detects zh, en, and es cleanly', () => {
+  assert.equal(detectLanguage('记一下 开会', 'es'), 'zh');
+  assert.equal(detectLanguage('set an alarm tomorrow', 'es'), 'en');
+  assert.equal(detectLanguage('pon una alarma mañana', 'en'), 'es');
+});
