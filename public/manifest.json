@@ -10,7 +10,7 @@
   "orientation": "any",
   "theme_color": "#0ea5e9",
   "background_color": "#0b1224",
-  "lang": "en",
+  "lang": "es",
   "categories": ["productivity", "utilities", "business", "news"],
   "icons": [
     {
@@ -41,6 +41,7 @@
   "share_target": {
     "action": "./?share_target=1",
     "method": "GET",
+    "enctype": "application/x-www-form-urlencoded",
     "params": {
       "title": "share_title",
       "text": "share_text",
@@ -49,20 +50,20 @@
   },
   "shortcuts": [
     {
-      "name": "New Note",
-      "short_name": "Note",
+      "name": "Nueva Nota",
+      "short_name": "Nota",
       "url": "./?autostart=1&section=notes",
       "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192" }]
     },
     {
-      "name": "Diamond Voice AI",
-      "short_name": "Voice AI",
+      "name": "Diamante Voz AI",
+      "short_name": "Voz AI",
       "url": "./?autostart=1&section=voice",
       "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192" }]
     },
     {
-      "name": "3D Alarms",
-      "short_name": "Alarms",
+      "name": "Alarmas 3D",
+      "short_name": "Alarmas",
       "url": "./?autostart=1&section=alarms",
       "icons": [{ "src": "./pwa-192x192.png", "sizes": "192x192" }]
     }

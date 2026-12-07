@@ -15,6 +15,7 @@ export function usePWAInstall() {
     return null;
   });
   const [isInstalled, setIsInstalled] = useState(false);
+  const [alreadyInstalledBrowser, setAlreadyInstalledBrowser] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
@@ -22,6 +23,20 @@ export function usePWAInstall() {
       window.matchMedia('(display-mode: standalone)').matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     setIsInstalled(isStandalone);
+
+    const nav = window.navigator as Navigator & {
+      getInstalledRelatedApps?: () => Promise<Array<{ id?: string; url?: string }>>;
+    };
+    if (typeof nav.getInstalledRelatedApps === 'function') {
+      nav
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (Array.isArray(apps) && apps.length > 0) {
+            setAlreadyInstalledBrowser(true);
+          }
+        })
+        .catch(() => undefined);
+    }
 
     const ua = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
@@ -31,6 +46,12 @@ export function usePWAInstall() {
     if (early) {
       setDeferredPrompt(early);
     }
+
+    const onReady = () => {
+      const captured = (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
+        .__vicoDeferredInstallPrompt;
+      if (captured) setDeferredPrompt(captured);
+    };
 
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -43,13 +64,16 @@ export function usePWAInstall() {
       (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
         .__vicoDeferredInstallPrompt = null;
       setIsInstalled(true);
+      setAlreadyInstalledBrowser(true);
       setDeferredPrompt(null);
     };
 
+    window.addEventListener('vico-install-ready', onReady);
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
 
     return () => {
+      window.removeEventListener('vico-install-ready', onReady);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
     };
@@ -70,6 +94,7 @@ export function usePWAInstall() {
       (window as unknown as { __vicoDeferredInstallPrompt?: BeforeInstallPromptEvent | null })
         .__vicoDeferredInstallPrompt = null;
       setIsInstalled(true);
+      setAlreadyInstalledBrowser(true);
       setDeferredPrompt(null);
     }
     return outcome;
@@ -78,6 +103,7 @@ export function usePWAInstall() {
   return {
     isInstallable: Boolean(livePrompt),
     isInstalled,
+    alreadyInstalledBrowser,
     isIOS,
     install,
   };

@@ -46,7 +46,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   onHaptic,
   onGoHome,
 }) => {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstallable, isInstalled, alreadyInstalledBrowser, isIOS, install } = usePWAInstall();
   const isOnline = useOnlineStatus();
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [refreshSpin, setRefreshSpin] = useState(false);
@@ -56,7 +56,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
   const handleInstallClick = async () => {
     onHaptic();
-    setInstantNotice('');
+    setInstantNotice(alreadyInstalledBrowser ? t.installAlreadyInstalled : '');
     if (isInstallable) {
       const outcome = await install();
       if (outcome === 'manual') setShowInstallModal(true);
@@ -67,6 +67,10 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
   const handleInstantInstallInModal = async () => {
     onHaptic();
+    if (alreadyInstalledBrowser) {
+      setInstantNotice(t.installAlreadyInstalled);
+      return;
+    }
     const outcome = await install();
     if (outcome === 'accepted') {
       setShowInstallModal(false);

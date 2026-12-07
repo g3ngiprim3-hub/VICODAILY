@@ -26,7 +26,7 @@ export const BANNER_PRESETS = {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   id: 'app_settings',
-  lang: 'en',
+  lang: 'es',
   theme: 'crystal',
   airGap: false,
   hapticsEnabled: true,
@@ -40,7 +40,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastSublemaIndex: 0,
   auth: {
     mode: 'guest',
-    displayName: 'Local Guest',
+    displayName: 'Invitado Local',
     email: 'offline@vico.local',
   },
   activeRole: 'guest_admin',

@@ -1,20 +1,23 @@
-/* VICO DAILY Service Worker — Cache-First Assets (100% Offline App Shell), Stale-While-Revalidate Feeds, Air-Gap Privacy & Lock-Screen Notifications */
-const CACHE_ASSETS = 'vico-daily-assets-v2';
-const CACHE_FEEDS = 'vico-daily-feeds-v2';
+/* VICO DAILY Service Worker — Scope-Relative Cache-First Assets (100% Offline App Shell), Stale-While-Revalidate Feeds, Air-Gap Privacy & Lock-Screen Notifications */
+const CACHE_ASSETS = 'vico-daily-assets-v3';
+const CACHE_FEEDS = 'vico-daily-feeds-v3';
 const CACHE_PACKS = 'vico-daily-packs-v1';
 
-const PRECACHE_URLS = [
-  '/',
-  '/index.html',
-  '/manifest.json',
-  '/icon.svg',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/pwa-maskable-512x512.png',
-  '/apple-touch-icon.png',
+const SCOPE_URL = new URL('./', self.registration ? self.registration.scope : self.location.href);
+const SCOPE_INDEX = new URL('index.html', SCOPE_URL).href;
+const AIRGAP_FLAG_KEY = new URL('__vico_airgap_flag__', SCOPE_URL).href;
+
+const PRECACHE_PATHS = [
+  './',
+  'index.html',
+  'manifest.json',
+  'icon.svg',
+  'pwa-192x192.png',
+  'pwa-512x512.png',
+  'pwa-maskable-512x512.png',
+  'apple-touch-icon.png',
 ];
 
-const AIRGAP_FLAG_KEY = '/__vico_airgap_flag__';
 let airGapEnabled = null; // null = not yet loaded from Cache Storage after SW wake
 
 async function persistAirGapFlag(next) {
@@ -47,14 +50,15 @@ async function isAirGapActive() {
   return false;
 }
 
-async function safePrecacheUrls(cache, urls) {
+async function safePrecacheUrls(cache, rawPaths) {
   await Promise.allSettled(
-    urls.map(async (rawUrl) => {
+    rawPaths.map(async (rawPath) => {
       try {
-        const normalized = rawUrl.startsWith('./') ? rawUrl.slice(1) : rawUrl;
-        const res = await fetch(normalized, { cache: 'no-cache' });
+        const clean = rawPath.startsWith('/') ? rawPath.slice(1) : rawPath;
+        const resolvedUrl = new URL(clean, SCOPE_URL).href;
+        const res = await fetch(resolvedUrl, { cache: 'no-cache' });
         if (res && res.ok) {
-          await cache.put(normalized, res);
+          await cache.put(resolvedUrl, res);
         }
       } catch {
         // Skip failing asset without aborting rest of precache
@@ -66,17 +70,17 @@ async function safePrecacheUrls(cache, urls) {
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_ASSETS).then(async (cache) => {
-      await safePrecacheUrls(cache, PRECACHE_URLS);
+      await safePrecacheUrls(cache, PRECACHE_PATHS);
       // Discover and precache compiled Vite JS/CSS/asset bundles referenced by index.html
       try {
-        const res = await fetch('/index.html', { cache: 'no-cache' });
+        const res = await fetch(SCOPE_INDEX, { cache: 'no-cache' });
         if (res && res.ok) {
-          await cache.put('/index.html', res.clone());
+          await cache.put(SCOPE_INDEX, res.clone());
           const html = await res.text();
           const assetUrls = new Set();
-          const matches = html.matchAll(/(?:src|href)=["'](\.?\/(?:assets|src\/assets)\/[^"']+)["']/gi);
+          const matches = html.matchAll(/(?:src|href)=["'](\.?\/?(?:assets|src\/assets)\/[^"']+)["']/gi);
           for (const m of matches) {
-            if (m[1]) assetUrls.add(m[1].startsWith('./') ? m[1].slice(1) : m[1]);
+            if (m[1]) assetUrls.add(m[1]);
           }
           if (assetUrls.size > 0) {
             await safePrecacheUrls(cache, Array.from(assetUrls));
@@ -188,7 +192,7 @@ self.addEventListener('fetch', (event) => {
   if (isSameOrigin) {
     const isStaticAsset =
       /\.(js|mjs|css|png|jpg|jpeg|svg|webp|ico|woff2?|webmanifest|json)$/i.test(url.pathname) ||
-      url.pathname.startsWith('/assets/');
+      url.pathname.includes('/assets/');
     if (isStaticAsset) {
       event.respondWith(
         caches.open(CACHE_ASSETS).then(async (cache) => {
@@ -215,13 +219,13 @@ self.addEventListener('fetch', (event) => {
           try {
             const netRes = await fetch(req);
             if (netRes && netRes.status === 200) {
-              cache.put('/index.html', netRes.clone()).catch(() => undefined);
+              cache.put(SCOPE_INDEX, netRes.clone()).catch(() => undefined);
             }
             return netRes;
           } catch {
             return (
-              (await cache.match('/index.html')) ||
-              (await cache.match('/')) ||
+              (await cache.match(SCOPE_INDEX)) ||
+              (await cache.match(SCOPE_URL.href)) ||
               Response.error()
             );
           }
@@ -244,7 +248,7 @@ self.addEventListener('notificationclick', (event) => {
         if ('focus' in client) return client.focus();
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow('/?autostart=1&section=alarms');
+        return self.clients.openWindow(new URL('?autostart=1&section=alarms', SCOPE_URL).href);
       }
       return undefined;
     })

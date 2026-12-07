@@ -51,6 +51,7 @@ import { formatLocalDateKey, formatLocalDateTimeInput, generateId, isRoleAllowed
 import { parseVoiceCommand, speakConfirmation, type ParsedVoiceCommand } from './utils/nlp';
 import { installRealOfflinePack } from './utils/packs';
 import {
+  checkGoogleRedirectResult,
   deleteCloudWorkspaceItem,
   ensureUserProfile,
   pullCloudWorkspace,
@@ -359,13 +360,29 @@ function AppWorkspace() {
     return () => cancelAllPendingCloudTimers();
   }, [cancelAllPendingCloudTimers, hydrateAll]);
 
-  // Subscribe to Firebase Auth state
+  // Subscribe to Firebase Auth state & complete redirect login if returning from OAuth redirect
   useEffect(() => {
     return subscribeFirebaseAuth((user) => {
       setFirebaseUser(user);
       setAuthReady(true);
     });
   }, []);
+
+  useEffect(() => {
+    if (!ready || entered) return;
+    let active = true;
+    checkGoogleRedirectResult()
+      .then((session) => {
+        if (!active || !session) return;
+        updateSettings({ auth: session });
+        sessionStorage.setItem('vico_entered', '1');
+        setEntered(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [entered, ready]);
 
   const applyRemoteWorkspaceChanges = useCallback(async (changes: RemoteWorkspaceChange[]) => {
     for (const ch of changes) {

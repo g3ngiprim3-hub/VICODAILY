@@ -1,9 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -105,9 +107,7 @@ export function subscribeFirebaseAuth(cb: (user: User | null) => void): () => vo
   return onAuthStateChanged(auth, cb);
 }
 
-export async function signInWithGooglePopup(): Promise<AuthSession> {
-  const result = await signInWithPopup(auth, googleProvider);
-  const user = result.user;
+export function userToAuthSession(user: User): AuthSession {
   return {
     mode: 'google',
     uid: user.uid,
@@ -116,6 +116,37 @@ export async function signInWithGooglePopup(): Promise<AuthSession> {
     photoURL: user.photoURL || undefined,
     syncedAt: Date.now(),
   };
+}
+
+export async function checkGoogleRedirectResult(): Promise<AuthSession | null> {
+  try {
+    const result = await getRedirectResult(auth);
+    if (result?.user) {
+      return userToAuthSession(result.user);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function signInWithGooglePopup(): Promise<
+  { status: 'signed_in'; session: AuthSession } | { status: 'redirecting' }
+> {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    return { status: 'signed_in', session: userToAuthSession(result.user) };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return { status: 'redirecting' };
+    }
+    throw err;
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {

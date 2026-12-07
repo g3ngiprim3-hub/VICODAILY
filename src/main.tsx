@@ -13,6 +13,7 @@ declare global {
 window.addEventListener('beforeinstallprompt', (e) => {
   e.preventDefault();
   window.__vicoDeferredInstallPrompt = e;
+  window.dispatchEvent(new Event('vico-install-ready'));
 });
 
 window.addEventListener('appinstalled', () => {
@@ -22,7 +23,7 @@ window.addEventListener('appinstalled', () => {
 // Register VICO DAILY Service Worker (Cache-First assets + Stale-While-Revalidate feeds)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
       // Gracefully ignore in environments restricting SW registration
     });
   });

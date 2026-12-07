@@ -30,8 +30,8 @@ interface WelcomeScreenProps {
 }
 
 const GREETINGS = [
-  { lang: 'en' as const, line: 'Welcome to VICO DAILY' },
   { lang: 'es' as const, line: 'Bienvenido a VICO DAILY' },
+  { lang: 'en' as const, line: 'Welcome to VICO DAILY' },
   { lang: 'zh' as const, line: '欢迎使用 VICO DAILY' },
 ];
 
@@ -55,7 +55,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onDisableAirGapForAuth,
   onHaptic,
 }) => {
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const { isInstallable, isInstalled, alreadyInstalledBrowser, isIOS, install } = usePWAInstall();
   const [activeGreetIdx, setActiveGreetIdx] = useState(() =>
     Math.max(0, GREETINGS.findIndex((g) => g.lang === lang))
   );
@@ -86,7 +86,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
   const handleInstall = async () => {
     onHaptic();
-    setInstantNotice('');
+    setInstantNotice(alreadyInstalledBrowser ? t.installAlreadyInstalled : '');
     if (isInstallable) {
       const outcome = await install();
       if (outcome === 'manual') setShowIosGuide(true);
@@ -97,6 +97,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
   const handleInstantInstallFromModal = async () => {
     onHaptic();
+    if (alreadyInstalledBrowser) {
+      setInstantNotice(t.installAlreadyInstalled);
+      return;
+    }
     const outcome = await install();
     if (outcome === 'accepted') {
       setShowIosGuide(false);
@@ -114,26 +118,27 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
     }
     setGoogleBusy(true);
     try {
-      const session = await signInWithGooglePopup();
-      onEnter(session);
+      const outcome = await signInWithGooglePopup();
+      if (outcome.status === 'signed_in') {
+        onEnter(outcome.session);
+      }
+      // When status === 'redirecting', the browser navigates away and resumes via checkGoogleRedirectResult()
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) {
-        setGoogleError(
-          lang === 'zh'
-            ? '已取消 Google 登录窗口。'
-            : lang === 'es'
-            ? 'Ventana de Google cerrada antes de completar el acceso.'
-            : 'Google sign-in popup was closed before completing login.'
-        );
+      const code =
+        (err as { code?: string })?.code ||
+        (err instanceof Error && err.message.match(/auth\/[a-z-]+/)?.[0]) ||
+        'unknown';
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'domain';
+      if (code === 'auth/popup-closed-by-user') {
+        setGoogleError(t.welcome.googleErrClosed);
+      } else if (code === 'auth/unauthorized-domain') {
+        setGoogleError(t.welcome.googleErrUnauthorized.replace(/\{host\}/g, host));
+      } else if (code === 'auth/operation-not-allowed') {
+        setGoogleError(t.welcome.googleErrDisabled);
+      } else if (code === 'auth/network-request-failed') {
+        setGoogleError(t.welcome.googleErrNetwork);
       } else {
-        setGoogleError(
-          lang === 'zh'
-            ? '无法连接 Google 登录，请检查网络或允许弹出窗口（本地访客模式依然 100% 离线可用）。'
-            : lang === 'es'
-            ? 'No se pudo completar el acceso con Google. Verifica conexión o pop-ups (Invitado sigue 100% offline).'
-            : 'Could not complete Google sign-in. Check network or pop-ups (Guest mode works 100% offline).'
-        );
+        setGoogleError(t.welcome.googleErrGeneric.replace('{code}', code));
       }
     } finally {
       setGoogleBusy(false);
@@ -259,12 +264,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
             {/* Simultaneous quiet trilingual lockup */}
             <p className="text-xs sm:text-sm font-medium tracking-wide" style={{ color: 'var(--vico-text-muted)' }}>
-              <span className={currentGreeting.lang === 'en' ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
-                English
-              </span>
-              <span aria-hidden="true" className="mx-2 opacity-35">·</span>
               <span className={currentGreeting.lang === 'es' ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
                 Español
+              </span>
+              <span aria-hidden="true" className="mx-2 opacity-35">·</span>
+              <span className={currentGreeting.lang === 'en' ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
+                English
               </span>
               <span aria-hidden="true" className="mx-2 opacity-35">·</span>
               <span className={currentGreeting.lang === 'zh' ? 'font-bold text-sky-600 dark:text-sky-400' : 'opacity-65'}>
@@ -420,7 +425,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           rel="noopener noreferrer"
           className="underline hover:opacity-100"
         >
-          Privacy &amp; Cookies Policy
+          {t.welcome.privacyPolicyLink}
         </a>
       </footer>
 
@@ -435,11 +440,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h2 className="font-display font-bold text-lg">
-                  {lang === 'zh'
-                    ? '登录 Microsoft 账号'
-                    : lang === 'es'
-                    ? 'Iniciar sesión con Microsoft'
-                    : 'Sign in with Microsoft'}
+                  {t.welcome.msModalTitle}
                 </h2>
                 <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
                   {t.welcome.oauthConfigTitle}
@@ -470,7 +471,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   setLoginError('');
                 }}
                 placeholder="example@outlook.com"
-                aria-label="Email"
+                aria-label={t.welcome.emailLabel}
                 className="w-full px-3.5 py-2.5 rounded-xl text-sm border"
                 style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
               />
@@ -484,17 +485,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     setPasswordInput(e.target.value);
                     setLoginError('');
                   }}
-                  placeholder={
-                    lang === 'zh' ? '输入密码' : lang === 'es' ? 'Contraseña' : 'Password'
-                  }
-                  aria-label="Password"
+                  placeholder={t.welcome.passwordPlaceholder}
+                  aria-label={t.welcome.passwordLabel}
                   className="w-full pl-3.5 pr-10 py-2.5 rounded-xl text-sm border"
                   style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-label={showPassword ? t.welcome.hidePassword : t.welcome.showPassword}
                   className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 opacity-65 hover:opacity-100 cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}

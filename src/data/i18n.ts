@@ -12,6 +12,7 @@ export interface Translations {
   installModalDesc: string;
   installInstantBtn: string;
   installInstantUnavailable: string;
+  installAlreadyInstalled: string;
   installOptionalLabel: string;
   installStep1: string;
   installStep2: string;
@@ -59,6 +60,18 @@ export interface Translations {
     continueLocalSync: string;
     googleConnecting: string;
     privacyFoot: string;
+    privacyPolicyLink: string;
+    msModalTitle: string;
+    emailLabel: string;
+    passwordLabel: string;
+    passwordPlaceholder: string;
+    showPassword: string;
+    hidePassword: string;
+    googleErrUnauthorized: string;
+    googleErrDisabled: string;
+    googleErrClosed: string;
+    googleErrNetwork: string;
+    googleErrGeneric: string;
   };
   dashboard: {
     bannerTitle: string;
@@ -319,7 +332,8 @@ export const I18N: Record<LangCode, Translations> = {
     installModalTitle: 'Instalar VICO DAILY en tu dispositivo',
     installModalDesc: 'Añade VICO DAILY a tu pantalla de inicio para abrirla a pantalla completa y usarla 100% offline.',
     installInstantBtn: 'Instalar al instante',
-    installInstantUnavailable: 'Tu navegador no expone el prompt directo aquí. Puedes usar la opción de menú de abajo.',
+    installInstantUnavailable: 'El prompt directo requiere HTTPS instalable o que la app no esté ya instalada. Usa la opción de abajo si es necesario.',
+    installAlreadyInstalled: 'VICO DAILY ya está instalado en este dispositivo. Usa "Abrir en aplicación" en la barra de direcciones.',
     installOptionalLabel: 'Opcional: Instalar desde el menú del navegador',
     installStep1: '1. En Safari (iPhone/iPad), pulsa el botón Compartir en la barra inferior.',
     installStep2: '2. Desplázate y elige "Añadir a pantalla de inicio".',
@@ -367,6 +381,18 @@ export const I18N: Record<LangCode, Translations> = {
       continueLocalSync: 'Iniciar sesión y entrar',
       googleConnecting: 'Conectando con Google…',
       privacyFoot: 'Tus datos se guardan en este dispositivo. Activa "Aislar Internet" en cualquier momento para 0% tráfico externo.',
+      privacyPolicyLink: 'Política de Privacidad y Cookies',
+      msModalTitle: 'Iniciar sesión con Microsoft',
+      emailLabel: 'Correo electrónico',
+      passwordLabel: 'Contraseña',
+      passwordPlaceholder: 'Contraseña',
+      showPassword: 'Mostrar contraseña',
+      hidePassword: 'Ocultar contraseña',
+      googleErrUnauthorized: 'Dominio "{host}" no autorizado en Firebase Auth. Añade "{host}" en Firebase Console → Authentication → Settings → Authorized domains.',
+      googleErrDisabled: 'El proveedor Google está deshabilitado en Firebase Console → Authentication → Sign-in method.',
+      googleErrClosed: 'Ventana de Google cerrada antes de completar el acceso.',
+      googleErrNetwork: 'Sin conexión para autenticar con Google. El modo Invitado sigue funcionando 100% offline.',
+      googleErrGeneric: 'No se pudo completar el acceso con Google ({code}). El modo Invitado sigue 100% offline.',
     },
     dashboard: {
       bannerTitle: 'Centro Diario',
@@ -626,6 +652,7 @@ export const I18N: Record<LangCode, Translations> = {
     installModalDesc: 'Add VICO DAILY to your home screen for full-screen standalone launch and 100% offline speed.',
     installInstantBtn: 'Install Instantly',
     installInstantUnavailable: 'Direct browser prompt is unavailable in this view. Use the optional menu steps below.',
+    installAlreadyInstalled: 'VICO DAILY is already installed in this browser. Click "Open in app" in the address bar.',
     installOptionalLabel: 'Optional: Install via browser menu',
     installStep1: '1. On iPhone/iPad Safari, tap the Share button in the toolbar.',
     installStep2: '2. Scroll down and select "Add to Home Screen".',
@@ -673,6 +700,18 @@ export const I18N: Record<LangCode, Translations> = {
       continueLocalSync: 'Sign in & enter',
       googleConnecting: 'Connecting to Google…',
       privacyFoot: 'Your data lives on this device. Enable "Isolate Internet" anytime for 0% external traffic.',
+      privacyPolicyLink: 'Privacy & Cookies Policy',
+      msModalTitle: 'Sign in with Microsoft',
+      emailLabel: 'Email',
+      passwordLabel: 'Password',
+      passwordPlaceholder: 'Password',
+      showPassword: 'Show password',
+      hidePassword: 'Hide password',
+      googleErrUnauthorized: 'Domain "{host}" is not authorized in Firebase Auth. Add "{host}" in Firebase Console → Authentication → Settings → Authorized domains.',
+      googleErrDisabled: 'Google Sign-In is disabled in Firebase Console → Authentication → Sign-in method.',
+      googleErrClosed: 'Google sign-in popup was closed before completing login.',
+      googleErrNetwork: 'Network unavailable for Google sign-in. Guest mode works 100% offline.',
+      googleErrGeneric: 'Could not complete Google sign-in ({code}). Guest mode works 100% offline.',
     },
     dashboard: {
       bannerTitle: 'Daily Hub',
@@ -932,6 +971,7 @@ export const I18N: Record<LangCode, Translations> = {
     installModalDesc: '添加到主屏幕，享受全屏原生启动与 100% 离线高速体验。',
     installInstantBtn: '立即一键安装',
     installInstantUnavailable: '当前视图无法唤起浏览器直接安装弹窗，可使用下方可选菜单步骤。',
+    installAlreadyInstalled: 'VICO DAILY 已安装在此浏览器中，请点击地址栏中的“在应用中打开”。',
     installOptionalLabel: '可选：通过浏览器菜单安装',
     installStep1: '1. 在 iPhone/iPad Safari 中点击底部“分享”按钮。',
     installStep2: '2. 向下滑动并选择“添加到主屏幕”。',
@@ -979,6 +1019,18 @@ export const I18N: Record<LangCode, Translations> = {
       continueLocalSync: '登录并进入',
       googleConnecting: '正在连接 Google…',
       privacyFoot: '你的数据完全保存在本设备中。随时开启“隔离网络”实现 0% 外部流量。',
+      privacyPolicyLink: '隐私与 Cookie 政策',
+      msModalTitle: '登录 Microsoft 账号',
+      emailLabel: '电子邮箱',
+      passwordLabel: '密码',
+      passwordPlaceholder: '输入密码',
+      showPassword: '显示密码',
+      hidePassword: '隐藏密码',
+      googleErrUnauthorized: '域名“{host}”未在 Firebase Auth 授权。请在 Firebase 控制台 → Authentication → Settings → Authorized domains 添加该域名。',
+      googleErrDisabled: 'Google 登录提供商未启用，请在 Firebase 控制台 → Authentication → Sign-in method 中开启。',
+      googleErrClosed: '已取消 Google 登录窗口。',
+      googleErrNetwork: '无法连接 Google 登录，请检查网络。本地访客模式依然 100% 离线可用。',
+      googleErrGeneric: 'Google 登录未完成（{code}）。本地访客模式依然 100% 离线可用。',
     },
     dashboard: {
       bannerTitle: '每日中心',
