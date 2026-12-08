@@ -1,11 +1,11 @@
 {
-  "projectId": "rank-math-ainewsup",
-  "appId": "1:26818775034:web:39ad132221dbd9fe524643",
-  "apiKey": "AIzaSyAffUQ9iaAynmkxwjyY-PbiSEaqqTIpIHU",
-  "authDomain": "rank-math-ainewsup.firebaseapp.com",
+  "projectId": "vicodaily-acb62",
+  "appId": "1:150772242139:web:d7be691c7a6e52c999defe",
+  "apiKey": "AIzaSyAixM5CS1JfEYdiC-Nk-Npk1Iaqq4JtlXw",
+  "authDomain": "vicodaily-acb62.firebaseapp.com",
   "firestoreDatabaseId": "ai-studio-vicodaily-5073a17f-ff7b-4820-b755-bf533c76e49f",
-  "storageBucket": "rank-math-ainewsup.firebasestorage.app",
-  "messagingSenderId": "26818775034",
+  "storageBucket": "vicodaily-acb62.firebasestorage.app",
+  "messagingSenderId": "150772242139",
   "measurementId": "",
   "oAuthClientId": "26818775034-9fooca1g6f1v1cmthh29n60h69t0j7sm.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
