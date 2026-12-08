@@ -32,6 +32,10 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isValidRole(role) {
+      return role is string && role in ['viewer', 'editor', 'guest_admin'];
+    }
+
     function isValidStoreName(store) {
       return store is string && store in [
         'notes',
@@ -43,7 +47,9 @@ service cloud.firestore {
         'sandbox_library',
         'voice_logs',
         'settings',
-        'collaborators'
+        'collaborators',
+        'spreadsheets',
+        'mindmaps'
       ];
     }
 
@@ -67,6 +73,63 @@ service cloud.firestore {
         (data.clientUpdatedAt is int || data.clientUpdatedAt is float) && data.clientUpdatedAt >= 0 &&
         data.payload is map && data.payload.keys().size() <= 40 &&
         data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedContact(data, userId, contactId) {
+      return data.keys().hasAll(['ownerId', 'id', 'name', 'preferredRole', 'channel', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'id', 'name', 'email', 'phone', 'preferredRole', 'channel', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.id is string && data.id == contactId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 320)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        isValidRole(data.preferredRole) &&
+        data.channel in ['email', 'whatsapp', 'google'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isRoomOwner(roomId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/rooms/$(roomId)) &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isRoomMember(roomId) {
+      return isRoomOwner(roomId) ||
+        (isSignedIn() && exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid)));
+    }
+
+    function isValidCollabRoom(data, roomId) {
+      return data.keys().hasAll(['id', 'name', 'ownerUid', 'ownerEmail', 'ownerName', 'maxParticipants', 'requireLogin', 'defaultRole', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'topic', 'ownerUid', 'ownerEmail', 'ownerName', 'maxParticipants', 'requireLogin', 'defaultRole', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id == roomId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        (!('topic' in data) || (data.topic is string && data.topic.size() <= 300)) &&
+        data.ownerUid is string && data.ownerUid == request.auth.uid &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 320 &&
+        data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 160 &&
+        data.maxParticipants is int && data.maxParticipants >= 2 && data.maxParticipants <= 50 &&
+        data.requireLogin is bool &&
+        isValidRole(data.defaultRole) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRoomMember(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'status', 'joinedAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'phone', 'channel', 'role', 'status', 'verifyCode', 'color', 'joinedAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+        data.email is string && data.email.size() <= 320 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('channel' in data) || (data.channel in ['email', 'whatsapp', 'google'])) &&
+        isValidRole(data.role) &&
+        data.status in ['online', 'invited', 'pending', 'offline'] &&
+        (!('verifyCode' in data) || (data.verifyCode is string && data.verifyCode.size() <= 24)) &&
+        (!('color' in data) || (data.color is string && data.color.size() <= 32)) &&
+        (data.joinedAt is int || data.joinedAt is float) &&
         data.updatedAt is timestamp;
     }
 
@@ -119,6 +182,135 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(itemId) &&
           isOwner(userId) &&
           exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Owner-isolated Saved Team Contacts (/users/{userId}/contacts/{contactId})
+      match /contacts/{contactId} {
+        allow get: if isValidId(userId) && isValidId(contactId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(contactId) &&
+          isOwner(userId) &&
+          isValidSavedContact(incoming(), userId, contactId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId) && isValidId(contactId) &&
+          isOwner(userId) &&
+          isValidSavedContact(incoming(), userId, contactId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isValidId(userId) && isValidId(contactId) && isOwner(userId);
+      }
+    }
+
+    // Collaborative Rooms (/rooms/{roomId})
+    match /rooms/{roomId} {
+      allow get: if isValidId(roomId) && isSignedIn();
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      allow create: if isValidId(roomId) &&
+        isSignedIn() &&
+        isValidCollabRoom(incoming(), roomId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(roomId) &&
+        isRoomOwner(roomId) &&
+        isValidCollabRoom(incoming(), roomId) &&
+        incoming().id == existing().id &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(roomId) && isRoomOwner(roomId);
+
+      // Room Members (/rooms/{roomId}/members/{memberId})
+      match /members/{memberId} {
+        allow get, list: if isValidId(roomId) && isValidId(memberId) && isSignedIn();
+
+        // Owner can invite/create any member; guests self-join ONLY as 'viewer' & 'pending' or 'online'
+        allow create: if isValidId(roomId) && isValidId(memberId) &&
+          isSignedIn() &&
+          isValidRoomMember(incoming()) &&
+          incoming().updatedAt == request.time &&
+          (
+            isRoomOwner(roomId) ||
+            (
+              memberId == request.auth.uid &&
+              incoming().uid == request.auth.uid &&
+              incoming().role == 'viewer' &&
+              incoming().status in ['pending', 'online']
+            )
+          );
+
+        allow update: if isValidId(roomId) && isValidId(memberId) &&
+          isSignedIn() &&
+          isValidRoomMember(incoming()) &&
+          incoming().updatedAt == request.time &&
+          (
+            isRoomOwner(roomId) ||
+            (
+              memberId == request.auth.uid &&
+              incoming().uid == existing().uid &&
+              incoming().role == existing().role &&
+              incoming().status == existing().status
+            )
+          );
+
+        allow delete: if isValidId(roomId) && isValidId(memberId) &&
+          isSignedIn() &&
+          (isRoomOwner(roomId) || memberId == request.auth.uid);
+      }
+
+      // Team Chat Messages (/rooms/{roomId}/messages/{messageId})
+      match /messages/{messageId} {
+        allow get, list: if isValidId(roomId) && isRoomMember(roomId);
+
+        allow create: if isValidId(roomId) && isValidId(messageId) &&
+          isRoomMember(roomId) &&
+          incoming().keys().hasAll(['id', 'roomId', 'senderUid', 'senderName', 'senderRole', 'text', 'clientCreatedAt', 'createdAt']) &&
+          incoming().id == messageId &&
+          incoming().roomId == roomId &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().text is string && incoming().text.size() <= 16000 &&
+          isValidRole(incoming().senderRole) &&
+          incoming().createdAt == request.time;
+
+        allow delete: if isValidId(roomId) && isValidId(messageId) &&
+          isSignedIn() &&
+          (isRoomOwner(roomId) || existing().senderUid == request.auth.uid);
+      }
+
+      // Live Admin Screen State (/rooms/{roomId}/live_state/{stateId})
+      match /live_state/{stateId} {
+        allow get, list: if isValidId(roomId) && isRoomMember(roomId);
+
+        allow create, update: if isValidId(roomId) && isValidId(stateId) &&
+          isRoomOwner(roomId) &&
+          incoming().roomId == roomId &&
+          incoming().adminUid == request.auth.uid &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isValidId(roomId) && isRoomOwner(roomId);
+      }
+
+      // Ephemeral WebRTC Call Signaling (/rooms/{roomId}/signals/{signalId})
+      match /signals/{signalId} {
+        allow get, list: if isValidId(roomId) && isRoomMember(roomId);
+
+        allow create: if isValidId(roomId) && isValidId(signalId) &&
+          isRoomMember(roomId) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().kind in ['offer', 'answer', 'ice', 'hangup'] &&
+          incoming().createdAt == request.time;
+
+        allow delete: if isValidId(roomId) && isValidId(signalId) &&
+          isSignedIn() &&
+          (isRoomOwner(roomId) || existing().senderUid == request.auth.uid);
       }
     }
   }
