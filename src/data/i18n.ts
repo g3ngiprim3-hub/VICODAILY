@@ -50,23 +50,12 @@ export interface Translations {
     subtitle: string;
     googleBtn: string;
     googleSub: string;
-    msBtn: string;
-    msSub: string;
     guestBtn: string;
     guestSub: string;
     shuffleMotto: string;
-    oauthConfigTitle: string;
-    oauthConfigDesc: string;
-    continueLocalSync: string;
     googleConnecting: string;
     privacyFoot: string;
     privacyPolicyLink: string;
-    msModalTitle: string;
-    emailLabel: string;
-    passwordLabel: string;
-    passwordPlaceholder: string;
-    showPassword: string;
-    hidePassword: string;
     googleErrUnauthorized: string;
     googleErrDisabled: string;
     googleErrClosed: string;
@@ -371,23 +360,12 @@ export const I18N: Record<LangCode, Translations> = {
       subtitle: 'Suite Local-First · IndexedDB · Cero Telemetría',
       googleBtn: 'Continuar con Google',
       googleSub: 'Sincronización automática en la nube (PC ↔ Móvil)',
-      msBtn: 'Continuar con Microsoft',
-      msSub: 'Correo Microsoft y contraseña para sincronizar tus datos',
       guestBtn: 'Entrar como Invitado (100% Privado)',
       guestSub: '100% offline en IndexedDB sin internet ni cuenta externa',
       shuffleMotto: 'Otro sublema',
-      oauthConfigTitle: 'Sincronización opcional entre dispositivos',
-      oauthConfigDesc: 'Inicia sesión con tu correo y contraseña para habilitar la sincronización entre dispositivos. En este dispositivo todo sigue funcionando 100% offline.',
-      continueLocalSync: 'Iniciar sesión y entrar',
       googleConnecting: 'Conectando con Google…',
       privacyFoot: 'Tus datos se guardan en este dispositivo. Activa "Aislar Internet" en cualquier momento para 0% tráfico externo.',
       privacyPolicyLink: 'Política de Privacidad y Cookies',
-      msModalTitle: 'Iniciar sesión con Microsoft',
-      emailLabel: 'Correo electrónico',
-      passwordLabel: 'Contraseña',
-      passwordPlaceholder: 'Contraseña',
-      showPassword: 'Mostrar contraseña',
-      hidePassword: 'Ocultar contraseña',
       googleErrUnauthorized: 'Dominio "{host}" no autorizado en Firebase Auth. Añade "{host}" en Firebase Console → Authentication → Settings → Authorized domains.',
       googleErrDisabled: 'El proveedor Google está deshabilitado en Firebase Console → Authentication → Sign-in method.',
       googleErrClosed: 'Ventana de Google cerrada antes de completar el acceso.',
@@ -690,23 +668,12 @@ export const I18N: Record<LangCode, Translations> = {
       subtitle: 'Local-First Suite · IndexedDB · Zero Telemetry',
       googleBtn: 'Continue with Google',
       googleSub: 'Automatic cloud sync across PC & Mobile',
-      msBtn: 'Continue with Microsoft',
-      msSub: 'Sign in with Microsoft email & password to sync devices',
       guestBtn: 'Enter as Guest (100% Private)',
       guestSub: '100% offline IndexedDB vault with no internet required',
       shuffleMotto: 'Next motto',
-      oauthConfigTitle: 'Optional cross-device sync',
-      oauthConfigDesc: 'Sign in with your email and password to sync your workspace across devices. Everything on this device continues working 100% offline.',
-      continueLocalSync: 'Sign in & enter',
       googleConnecting: 'Connecting to Google…',
       privacyFoot: 'Your data lives on this device. Enable "Isolate Internet" anytime for 0% external traffic.',
       privacyPolicyLink: 'Privacy & Cookies Policy',
-      msModalTitle: 'Sign in with Microsoft',
-      emailLabel: 'Email',
-      passwordLabel: 'Password',
-      passwordPlaceholder: 'Password',
-      showPassword: 'Show password',
-      hidePassword: 'Hide password',
       googleErrUnauthorized: 'Domain "{host}" is not authorized in Firebase Auth. Add "{host}" in Firebase Console → Authentication → Settings → Authorized domains.',
       googleErrDisabled: 'Google Sign-In is disabled in Firebase Console → Authentication → Sign-in method.',
       googleErrClosed: 'Google sign-in popup was closed before completing login.',
@@ -1009,23 +976,12 @@ export const I18N: Record<LangCode, Translations> = {
       subtitle: '本地优先套件 · IndexedDB · 零遥测',
       googleBtn: '使用 Google 继续',
       googleSub: '支持电脑与手机之间自动云同步',
-      msBtn: '使用 Microsoft 继续',
-      msSub: '使用 Microsoft 邮箱和密码登录同步数据',
       guestBtn: '访客进入（100% 私密离线）',
       guestSub: '100% 离线 IndexedDB 存储，无需联网或外部账号',
       shuffleMotto: '换一句箴言',
-      oauthConfigTitle: '可选跨设备同步',
-      oauthConfigDesc: '输入您的邮箱与密码登录以跨设备同步数据。本设备所有功能依然保持 100% 离线可用。',
-      continueLocalSync: '登录并进入',
       googleConnecting: '正在连接 Google…',
       privacyFoot: '你的数据完全保存在本设备中。随时开启“隔离网络”实现 0% 外部流量。',
       privacyPolicyLink: '隐私与 Cookie 政策',
-      msModalTitle: '登录 Microsoft 账号',
-      emailLabel: '电子邮箱',
-      passwordLabel: '密码',
-      passwordPlaceholder: '输入密码',
-      showPassword: '显示密码',
-      hidePassword: '隐藏密码',
       googleErrUnauthorized: '域名“{host}”未在 Firebase Auth 授权。请在 Firebase 控制台 → Authentication → Settings → Authorized domains 添加该域名。',
       googleErrDisabled: 'Google 登录提供商未启用，请在 Firebase 控制台 → Authentication → Sign-in method 中开启。',
       googleErrClosed: '已取消 Google 登录窗口。',

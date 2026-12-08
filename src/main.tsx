@@ -23,9 +23,12 @@ window.addEventListener('appinstalled', () => {
 // Register VICO DAILY Service Worker (Cache-First assets + Stale-While-Revalidate feeds)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
-      // Gracefully ignore in environments restricting SW registration
-    });
+    navigator.serviceWorker
+      .register('./sw.js', { scope: './' })
+      .then((reg) => reg.update().catch(() => undefined))
+      .catch(() => {
+        // Gracefully ignore in environments restricting SW registration
+      });
   });
 }
 

@@ -2,8 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Download,
-  Eye,
-  EyeOff,
   RefreshCw,
   ShieldCheck,
   UserCheck,
@@ -22,6 +20,7 @@ interface WelcomeScreenProps {
   lang: LangCode;
   airGap: boolean;
   sublemaIndex: number;
+  redirectErrorCode?: string;
   onShuffleSublema: () => void;
   onChangeLang: (lang: LangCode) => void;
   onEnter: (session: AuthSession) => void;
@@ -35,13 +34,21 @@ const GREETINGS = [
   { lang: 'zh' as const, line: '欢迎使用 VICO DAILY' },
 ];
 
-function digestPassword(raw: string): string {
-  let hash = 2166136261;
-  for (let i = 0; i < raw.length; i++) {
-    hash ^= raw.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
+function formatGoogleAuthError(code: string, t: Translations): string {
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'domain';
+  if (code === 'auth/popup-closed-by-user') {
+    return t.welcome.googleErrClosed;
   }
-  return `v1_${(hash >>> 0).toString(16)}`;
+  if (code === 'auth/unauthorized-domain') {
+    return t.welcome.googleErrUnauthorized.replace(/\{host\}/g, host);
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return t.welcome.googleErrDisabled;
+  }
+  if (code === 'auth/network-request-failed') {
+    return t.welcome.googleErrNetwork;
+  }
+  return t.welcome.googleErrGeneric.replace('{code}', code);
 }
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
@@ -49,6 +56,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   lang,
   airGap,
   sublemaIndex,
+  redirectErrorCode,
   onShuffleSublema,
   onChangeLang,
   onEnter,
@@ -59,15 +67,16 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const [activeGreetIdx, setActiveGreetIdx] = useState(() =>
     Math.max(0, GREETINGS.findIndex((g) => g.lang === lang))
   );
-  const [oauthProvider, setOauthProvider] = useState<'microsoft' | null>(null);
-  const [emailInput, setEmailInput] = useState('');
-  const [passwordInput, setPasswordInput] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [loginError, setLoginError] = useState('');
   const [googleBusy, setGoogleBusy] = useState(false);
   const [googleError, setGoogleError] = useState('');
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [instantNotice, setInstantNotice] = useState('');
+
+  useEffect(() => {
+    if (redirectErrorCode) {
+      setGoogleError(formatGoogleAuthError(redirectErrorCode, t));
+    }
+  }, [redirectErrorCode, t]);
 
   useEffect(() => {
     const idx = GREETINGS.findIndex((g) => g.lang === lang);
@@ -128,56 +137,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         (err as { code?: string })?.code ||
         (err instanceof Error && err.message.match(/auth\/[a-z-]+/)?.[0]) ||
         'unknown';
-      const host = typeof window !== 'undefined' ? window.location.hostname : 'domain';
-      if (code === 'auth/popup-closed-by-user') {
-        setGoogleError(t.welcome.googleErrClosed);
-      } else if (code === 'auth/unauthorized-domain') {
-        setGoogleError(t.welcome.googleErrUnauthorized.replace(/\{host\}/g, host));
-      } else if (code === 'auth/operation-not-allowed') {
-        setGoogleError(t.welcome.googleErrDisabled);
-      } else if (code === 'auth/network-request-failed') {
-        setGoogleError(t.welcome.googleErrNetwork);
-      } else {
-        setGoogleError(t.welcome.googleErrGeneric.replace('{code}', code));
-      }
+      setGoogleError(formatGoogleAuthError(code, t));
     } finally {
       setGoogleBusy(false);
     }
-  };
-
-  const handleOAuthConfirm = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!oauthProvider) return;
-    const cleanEmail = emailInput.trim();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setLoginError(
-        lang === 'zh'
-          ? '请输入有效的电子邮箱地址。'
-          : lang === 'es'
-          ? 'Introduce un correo electrónico válido.'
-          : 'Please enter a valid email address.'
-      );
-      return;
-    }
-    if (passwordInput.length < 4) {
-      setLoginError(
-        lang === 'zh'
-          ? '请输入至少 4 位密码。'
-          : lang === 'es'
-          ? 'Introduce tu contraseña (mínimo 4 caracteres).'
-          : 'Please enter your password (minimum 4 characters).'
-      );
-      return;
-    }
-    onHaptic();
-    setLoginError('');
-    onEnter({
-      mode: oauthProvider,
-      displayName: cleanEmail.split('@')[0],
-      email: cleanEmail,
-      passwordDigest: digestPassword(passwordInput),
-      syncedAt: Date.now(),
-    });
   };
 
   return (
@@ -308,7 +271,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             </div>
           </div>
 
-          {/* Central Access Panel (Google / Microsoft / Guest) */}
+          {/* Central Access Panel (Guest / Google) */}
           <section className="vico-glass-strong rounded-3xl p-5 sm:p-6 space-y-3 text-left shadow-2xl">
             {/* Primary Local-First Guest CTA */}
             <button
@@ -343,64 +306,34 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-              {/* Real Firebase Google Sign-In & Cloud Sync */}
-              <button
-                type="button"
-                disabled={googleBusy}
-                data-testid="welcome-google-btn"
-                onClick={() => {
-                  void handleGoogleLogin();
-                }}
-                className="p-3.5 rounded-2xl border flex items-center gap-3 text-left cursor-pointer hover:opacity-90 transition-colors disabled:opacity-60"
-                style={{
-                  background: 'var(--vico-surface-subtle)',
-                  borderColor: 'var(--vico-border)',
-                }}
-              >
-                <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.7-2.4 3.6v3h3.8c2.3-2.1 3.6-5.2 3.6-8.8z" />
-                  <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.8-3c-1.1.7-2.5 1.2-4.2 1.2-3.2 0-6-2.2-7-5.1H1.1v3.1C3.1 21.3 7.2 24 12 24z" />
-                  <path fill="#FBBC05" d="M5 14.2c-.3-.7-.4-1.5-.4-2.2s.1-1.5.4-2.2V6.7H1.1C.4 8.3 0 10.1 0 12s.4 3.7 1.1 5.3l3.9-3.1z" />
-                  <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C17.9 1.2 15.2 0 12 0 7.2 0 3.1 2.7 1.1 6.7L5 9.8c1-2.9 3.8-5 7-5z" />
-                </svg>
-                <div className="min-w-0">
-                  <p className="text-xs sm:text-sm font-bold truncate">
-                    {googleBusy ? t.welcome.googleConnecting : t.welcome.googleBtn}
-                  </p>
-                  <p className="text-[10px] opacity-65 truncate">{t.welcome.googleSub}</p>
-                </div>
-              </button>
-
-              {/* Microsoft Email & Password Sync Login */}
-              <button
-                type="button"
-                onClick={() => {
-                  onHaptic();
-                  setOauthProvider('microsoft');
-                  setEmailInput('');
-                  setPasswordInput('');
-                  setShowPassword(false);
-                  setLoginError('');
-                }}
-                className="p-3.5 rounded-2xl border flex items-center gap-3 text-left cursor-pointer hover:opacity-90 transition-colors"
-                style={{
-                  background: 'var(--vico-surface-subtle)',
-                  borderColor: 'var(--vico-border)',
-                }}
-              >
-                <svg className="w-5 h-5 shrink-0" viewBox="0 0 21 21" aria-hidden="true">
-                  <rect x="1" y="1" width="9" height="9" fill="#f25022" />
-                  <rect x="11" y="1" width="9" height="9" fill="#7fba00" />
-                  <rect x="1" y="11" width="9" height="9" fill="#00a4ef" />
-                  <rect x="11" y="11" width="9" height="9" fill="#ffb900" />
-                </svg>
-                <div className="min-w-0">
-                  <p className="text-xs sm:text-sm font-bold truncate">{t.welcome.msBtn}</p>
-                  <p className="text-[10px] opacity-65 truncate">{t.welcome.msSub}</p>
-                </div>
-              </button>
-            </div>
+            {/* Real Firebase Google Sign-In & Cloud Sync */}
+            <button
+              type="button"
+              disabled={googleBusy}
+              data-testid="welcome-google-btn"
+              onClick={() => {
+                void handleGoogleLogin();
+              }}
+              className="w-full p-3.5 rounded-2xl border flex items-center gap-3 text-left cursor-pointer hover:opacity-90 transition-colors disabled:opacity-60"
+              style={{
+                background: 'var(--vico-surface-subtle)',
+                borderColor: 'var(--vico-border)',
+              }}
+            >
+              <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.7-2.4 3.6v3h3.8c2.3-2.1 3.6-5.2 3.6-8.8z" />
+                <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.8-3c-1.1.7-2.5 1.2-4.2 1.2-3.2 0-6-2.2-7-5.1H1.1v3.1C3.1 21.3 7.2 24 12 24z" />
+                <path fill="#FBBC05" d="M5 14.2c-.3-.7-.4-1.5-.4-2.2s.1-1.5.4-2.2V6.7H1.1C.4 8.3 0 10.1 0 12s.4 3.7 1.1 5.3l3.9-3.1z" />
+                <path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C17.9 1.2 15.2 0 12 0 7.2 0 3.1 2.7 1.1 6.7L5 9.8c1-2.9 3.8-5 7-5z" />
+              </svg>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs sm:text-sm font-bold truncate">
+                  {googleBusy ? t.welcome.googleConnecting : t.welcome.googleBtn}
+                </p>
+                <p className="text-[10px] opacity-65 truncate">{t.welcome.googleSub}</p>
+              </div>
+              <ArrowRight className="w-4 h-4 shrink-0 opacity-50" />
+            </button>
 
             {googleError && (
               <p className="text-xs font-medium text-rose-500 pt-1">{googleError}</p>
@@ -429,99 +362,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         </a>
       </footer>
 
-      {/* Microsoft Email & Password Sync Login Modal */}
-      {oauthProvider && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form onSubmit={handleOAuthConfirm} className="vico-glass-strong w-full max-w-md rounded-2xl p-6 space-y-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="font-display font-bold text-lg">
-                  {t.welcome.msModalTitle}
-                </h2>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
-                  {t.welcome.oauthConfigTitle}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setOauthProvider(null)}
-                aria-label={t.close}
-                className="cursor-pointer p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--vico-text-muted)' }}>
-              {t.welcome.oauthConfigDesc}
-            </p>
-
-            <div className="space-y-2.5">
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                value={emailInput}
-                onChange={(e) => {
-                  setEmailInput(e.target.value);
-                  setLoginError('');
-                }}
-                placeholder="example@outlook.com"
-                aria-label={t.welcome.emailLabel}
-                className="w-full px-3.5 py-2.5 rounded-xl text-sm border"
-                style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
-              />
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  autoComplete="current-password"
-                  value={passwordInput}
-                  onChange={(e) => {
-                    setPasswordInput(e.target.value);
-                    setLoginError('');
-                  }}
-                  placeholder={t.welcome.passwordPlaceholder}
-                  aria-label={t.welcome.passwordLabel}
-                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl text-sm border"
-                  style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? t.welcome.hidePassword : t.welcome.showPassword}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 opacity-65 hover:opacity-100 cursor-pointer"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              {loginError && <p className="text-xs font-medium text-rose-500">{loginError}</p>}
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setOauthProvider(null)}
-                className="px-4 py-2 rounded-xl text-sm border cursor-pointer"
-                style={{ borderColor: 'var(--vico-border)' }}
-              >
-                {t.cancel}
-              </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-xl text-sm font-semibold cursor-pointer"
-                style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
-              >
-                {t.welcome.continueLocalSync}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {/* Install Modal with Instant Install CTA + Optional Browser Menu Steps */}
       {showIosGuide && (

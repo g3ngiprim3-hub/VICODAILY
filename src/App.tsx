@@ -164,6 +164,7 @@ function AppWorkspace() {
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [redirectErrorCode, setRedirectErrorCode] = useState<string | undefined>(undefined);
 
   const [newsBatchFlag, setNewsBatchFlag] = useState(false);
   const [readerArticle, setReaderArticle] = useState<ReadableArticle | null>(null);
@@ -284,9 +285,26 @@ function AppWorkspace() {
       storedSettings = { ...DEFAULT_SETTINGS };
       await dbPut('settings', storedSettings);
     } else {
-      // Pick a distinct dynamic sublema on every launch
+      // Pick a distinct dynamic sublema on every launch & normalize legacy auth modes
       const nextIdx = pickNextSublemaIndex(storedSettings.lastSublemaIndex ?? 0);
-      storedSettings = { ...DEFAULT_SETTINGS, ...storedSettings, lastSublemaIndex: nextIdx };
+      const rawAuth = storedSettings.auth as { mode?: string } | undefined;
+      const safeAuth: AuthSession =
+        rawAuth && rawAuth.mode === 'google'
+          ? {
+              mode: 'google',
+              displayName: storedSettings.auth.displayName,
+              email: storedSettings.auth.email,
+              uid: storedSettings.auth.uid,
+              photoURL: storedSettings.auth.photoURL,
+              syncedAt: storedSettings.auth.syncedAt,
+            }
+          : { ...DEFAULT_SETTINGS.auth };
+      storedSettings = {
+        ...DEFAULT_SETTINGS,
+        ...storedSettings,
+        auth: safeAuth,
+        lastSublemaIndex: nextIdx,
+      };
       await dbPut('settings', storedSettings);
     }
 
@@ -372,11 +390,16 @@ function AppWorkspace() {
     if (!ready || entered) return;
     let active = true;
     checkGoogleRedirectResult()
-      .then((session) => {
-        if (!active || !session) return;
-        updateSettings({ auth: session });
-        sessionStorage.setItem('vico_entered', '1');
-        setEntered(true);
+      .then(({ session, errorCode }) => {
+        if (!active) return;
+        if (session) {
+          setRedirectErrorCode(undefined);
+          updateSettings({ auth: session });
+          sessionStorage.setItem('vico_entered', '1');
+          setEntered(true);
+        } else if (errorCode) {
+          setRedirectErrorCode(errorCode);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -773,6 +796,12 @@ function AppWorkspace() {
 
   const updateSettings = useCallback(
     (patch: Partial<AppSettings>) => {
+      if (patch.airGap !== undefined) {
+        setAirGapEnabled(patch.airGap);
+        if (patch.airGap) {
+          cancelAllPendingCloudTimers();
+        }
+      }
       setSettings((prev) => {
         const next = { ...prev, ...patch };
         if (patch.theme && !patch.bannerPreset && prev.bannerPreset !== 'custom') {
@@ -782,12 +811,6 @@ function AppWorkspace() {
               : patch.theme === 'oled'
               ? 'oled'
               : 'console';
-        }
-        if (patch.airGap !== undefined) {
-          setAirGapEnabled(patch.airGap);
-          if (patch.airGap) {
-            cancelAllPendingCloudTimers();
-          }
         }
         dbPut('settings', next).catch(() => undefined);
         const hasSyncableChange =
@@ -1351,6 +1374,7 @@ function AppWorkspace() {
         lang={settings.lang}
         airGap={settings.airGap}
         sublemaIndex={sublemaIndex}
+        redirectErrorCode={redirectErrorCode}
         onShuffleSublema={() => {
           const next = pickNextSublemaIndex(sublemaIndex);
           setSublemaIndex(next);

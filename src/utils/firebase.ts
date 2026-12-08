@@ -36,7 +36,8 @@ import {
 } from './sync';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const configuredDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+export const db = configuredDbId ? getFirestore(app, configuredDbId) : getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -118,15 +119,19 @@ export function userToAuthSession(user: User): AuthSession {
   };
 }
 
-export async function checkGoogleRedirectResult(): Promise<AuthSession | null> {
+export async function checkGoogleRedirectResult(): Promise<{
+  session: AuthSession | null;
+  errorCode?: string;
+}> {
   try {
     const result = await getRedirectResult(auth);
     if (result?.user) {
-      return userToAuthSession(result.user);
+      return { session: userToAuthSession(result.user) };
     }
-    return null;
-  } catch {
-    return null;
+    return { session: null };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || 'unknown';
+    return { session: null, errorCode: code };
   }
 }
 

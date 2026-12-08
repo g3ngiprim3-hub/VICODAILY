@@ -145,15 +145,12 @@ export interface CustomHapticSound {
 }
 
 export interface AuthSession {
-  mode: 'guest' | 'google' | 'microsoft';
+  mode: 'guest' | 'google';
   displayName: string;
   email: string;
   uid?: string;
   photoURL?: string;
-  passwordDigest?: string;
   syncedAt?: number;
-  googleClientId?: string;
-  microsoftClientId?: string;
 }
 
 export interface PreSyncRestorePoint {
