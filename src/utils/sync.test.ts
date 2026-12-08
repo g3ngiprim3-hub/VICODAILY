@@ -46,6 +46,8 @@ function makeEmptySnapshot(): DatabaseSnapshot {
       voice_logs: [],
       settings: [{ ...baseSettings }],
       collaborators: [],
+      spreadsheets: [],
+      mindmaps: [],
     },
   };
 }

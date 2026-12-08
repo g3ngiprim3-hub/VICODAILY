@@ -327,7 +327,7 @@
 }
 
 .animate-blur-reveal {
-  animation: vico-blur-reveal 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: vico-blur-reveal 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 /* iOS 3D Wheel Picker scrollbars hidden */
@@ -355,21 +355,103 @@
   background: rgba(148, 163, 184, 0.6);
 }
 
-/* Print clean styling for News & RSS Reader */
+/* Interactive VICO Diamond Logo + Staggered Colored Dots */
+@keyframes vico-dot-bounce {
+  0%, 70%, 100% {
+    transform: translateY(0) scale(1);
+    opacity: 0.92;
+  }
+  35% {
+    transform: translateY(-2.4px) scale(1.22);
+    opacity: 1;
+  }
+}
+
+.vico-dot-load {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vico-dot-bounce 1.8s ease-in-out infinite;
+}
+
+.vico-logo-interactive {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 420ms cubic-bezier(0.22, 1.45, 0.36, 1), filter 320ms ease;
+}
+
+.vico-logo-interactive:hover {
+  transform: rotate(12deg) scale(1.08);
+  filter: drop-shadow(0 0 12px rgba(56, 189, 248, 0.55));
+}
+
+@keyframes vico-shimmer-sweep {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+/* Admin-Only Camera Video Chat Button (purple-blue, gradient gray rim, shimmer + hover halo) */
+.btn-admin-camera {
+  position: relative;
+  overflow: hidden;
+  background:
+    linear-gradient(135deg, #7c3aed, #2563eb) padding-box,
+    linear-gradient(135deg, #cbd5e1, #64748b, #94a3b8) border-box;
+  border: 1.5px solid transparent;
+  color: #ffffff;
+  box-shadow: 0 6px 18px -4px rgba(99, 102, 241, 0.45);
+  transition: transform 200ms ease, box-shadow 260ms ease;
+}
+
+.btn-admin-camera::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: 0;
+  width: 45%;
+  height: 140%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.36), transparent);
+  animation: vico-shimmer-sweep 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.btn-admin-camera:hover {
+  transform: translateY(-1px) scale(1.02);
+  box-shadow:
+    0 0 22px rgba(124, 58, 237, 0.65),
+    0 0 36px rgba(37, 99, 235, 0.45);
+}
+
+.pull-refresh-indicator {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease;
+}
+
+/* Print clean styling for News & RSS Reader, Spreadsheets, and Mind Maps */
 @media print {
   body * {
     visibility: hidden !important;
   }
   #vico-printable-article,
-  #vico-printable-article * {
+  #vico-printable-article *,
+  #vico-printable-sheet,
+  #vico-printable-sheet *,
+  #vico-printable-mindmap,
+  #vico-printable-mindmap * {
     visibility: visible !important;
   }
-  #vico-printable-article {
+  #vico-printable-article,
+  #vico-printable-sheet,
+  #vico-printable-mindmap {
     position: fixed !important;
     inset: 0 !important;
     background: #ffffff !important;
     color: #000000 !important;
-    padding: 32px !important;
+    padding: 24px !important;
     box-shadow: none !important;
     border: none !important;
     overflow: visible !important;
@@ -385,7 +467,9 @@
   .holo-iridescent-rim,
   .holo-sound-wave,
   .btn-new-pulse,
-  .animate-blur-reveal {
+  .animate-blur-reveal,
+  .vico-dot-load,
+  .btn-admin-camera::after {
     animation: none !important;
   }
 }

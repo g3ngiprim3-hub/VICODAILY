@@ -245,6 +245,47 @@ function normalizeStr(s: string): string {
     .trim();
 }
 
+const ZH_DIGIT_MAP: Record<string, number> = {
+  '零': 0,
+  '〇': 0,
+  '一': 1,
+  '二': 2,
+  '两': 2,
+  '三': 3,
+  '四': 4,
+  '五': 5,
+  '六': 6,
+  '七': 7,
+  '八': 8,
+  '九': 9,
+  '十': 10,
+};
+
+function chineseNumToInt(token: string): number | null {
+  const clean = token.trim();
+  if (!clean) return null;
+  if (/^\d+$/.test(clean)) return parseInt(clean, 10);
+  if (clean.length === 1 && clean in ZH_DIGIT_MAP) return ZH_DIGIT_MAP[clean];
+
+  // Forms like 十一 (11), 二十 (20), 二十三 (23), 三十五 (35)
+  const tenIdx = clean.indexOf('十');
+  if (tenIdx !== -1) {
+    const tensChar = clean.slice(0, tenIdx);
+    const onesChar = clean.slice(tenIdx + 1);
+    const tens = tensChar ? ZH_DIGIT_MAP[tensChar] ?? 1 : 1;
+    const ones = onesChar ? ZH_DIGIT_MAP[onesChar] ?? 0 : 0;
+    return tens * 10 + ones;
+  }
+
+  // Spoken digit-by-digit like 二四 -> 24
+  let val = 0;
+  for (const ch of clean) {
+    if (!(ch in ZH_DIGIT_MAP)) return null;
+    val = val * 10 + ZH_DIGIT_MAP[ch];
+  }
+  return val;
+}
+
 export function extractDateTimeFromText(
   text: string,
   now = new Date()
@@ -254,77 +295,152 @@ export function extractDateTimeFromText(
   target.setSeconds(0, 0);
   let found = false;
 
-  // Relative minutes: "en 15 minutos", "in 20 minutes", "15分钟后"
-  const relMin =
-    working.match(/\b(?:en|in)\s+(\d{1,3})\s*(?:min(?:ut[eo])?s?|m)\b/i) ||
-    working.match(/(\d{1,3})\s*分钟(?:后|之后|以后)?/);
-  if (relMin) {
-    const mins = parseInt(relMin[1], 10);
+  // Relative minutes: "en 15 minutos", "in 20 minutes", "15分钟后", "十五分钟后"
+  const relMinNum = working.match(/\b(?:en|in|for)\s+(\d{1,3})\s*(?:min(?:ut[eo])?s?|m)\b/i);
+  const relMinZh = working.match(/([零〇一二两三四五六七八九十\d]{1,3})\s*分钟(?:后|之后|以后)?/);
+  if (relMinNum) {
+    const mins = parseInt(relMinNum[1], 10);
     if (!Number.isNaN(mins)) {
       target.setMinutes(target.getMinutes() + mins);
-      working = working.replace(relMin[0], ' ');
+      working = working.replace(relMinNum[0], ' ');
+      found = true;
+    }
+  } else if (relMinZh) {
+    const mins = chineseNumToInt(relMinZh[1]);
+    if (mins !== null && !Number.isNaN(mins)) {
+      target.setMinutes(target.getMinutes() + mins);
+      working = working.replace(relMinZh[0], ' ');
       found = true;
     }
   }
 
-  // Relative hours: "en 2 horas", "in 2 hours", "2小时后"
-  const relHour =
-    working.match(/\b(?:en|in)\s+(\d{1,2})\s*(?:hora?s?|hours?|hrs?|h)\b/i) ||
-    working.match(/(\d{1,2})\s*(?:个)?小时(?:后|之后|以后)?/);
-  if (relHour && !found) {
-    const hrs = parseInt(relHour[1], 10);
+  // Relative hours: "en 2 horas", "in 2 hours", "2小时后", "两小时后"
+  const relHourNum = working.match(/\b(?:en|in|for)\s+(\d{1,2})\s*(?:hora?s?|hours?|hrs?|h)\b/i);
+  const relHourZh = working.match(/([零〇一二两三四五六七八九十\d]{1,2})\s*(?:个)?小时(?:后|之后|以后)?/);
+  if (!found && relHourNum) {
+    const hrs = parseInt(relHourNum[1], 10);
     if (!Number.isNaN(hrs)) {
       target.setHours(target.getHours() + hrs);
-      working = working.replace(relHour[0], ' ');
+      working = working.replace(relHourNum[0], ' ');
+      found = true;
+    }
+  } else if (!found && relHourZh) {
+    const hrs = chineseNumToInt(relHourZh[1]);
+    if (hrs !== null && !Number.isNaN(hrs)) {
+      target.setHours(target.getHours() + hrs);
+      working = working.replace(relHourZh[0], ' ');
       found = true;
     }
   }
 
-  // Day shift keywords: mañana / tomorrow / 明天 / pasado mañana / 后天
+  // Day shift keywords: mañana / tomorrow / 明天 / pasado mañana / 后天 / 大后天
   if (/\bpasado\s+ma[ñn]ana\b/i.test(working) || /后天/.test(working)) {
     target.setDate(target.getDate() + 2);
     working = working.replace(/\bpasado\s+ma[ñn]ana\b/gi, ' ').replace(/后天/g, ' ');
     found = true;
-  } else if (/\bma[ñn]ana\b/i.test(working) || /\btomorrow\b/i.test(working) || /明天/.test(working)) {
+  } else if (/\bma[ñn]ana\b/i.test(working) || /\btomorrow\b/i.test(working) || /明天|明早/.test(working)) {
     target.setDate(target.getDate() + 1);
     working = working
       .replace(/\bma[ñn]ana\b/gi, ' ')
       .replace(/\btomorrow\b/gi, ' ')
-      .replace(/明天/g, ' ');
+      .replace(/明天|明早/g, ' ');
     found = true;
-  } else if (/\bhoy\b/i.test(working) || /\btoday\b/i.test(working) || /今天/.test(working)) {
+  } else if (/\bhoy\b/i.test(working) || /\btoday\b/i.test(working) || /今天|今晚/.test(working)) {
     working = working
       .replace(/\bhoy\b/gi, ' ')
       .replace(/\btoday\b/gi, ' ')
       .replace(/今天/g, ' ');
   }
 
-  // Explicit Chinese time: 早上7点半 / 下午3点15 / 晚上8点 / 18点
-  const zhTime = working.match(/(早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*点\s*(半|\d{1,2}分?)?/);
+  // Explicit Chinese time: 早上7点半 / 下午一点 / 下午1点 / 中午1点 / 晚上八点一刻 / 十三点二十分 / 1点钟
+  const zhTime = working.match(
+    /(凌晨|早上|早晨|早|上午|中午|下午|傍晚|晚上|今晚|夜里|半夜)?\s*([零〇一二两三四五六七八九十\d]{1,3})\s*[点时]钟?\s*(半|一刻|三刻|[零〇一二两三四五六七八九十\d]{1,3}分?)?/
+  );
   if (zhTime) {
     const period = zhTime[1] || '';
-    let h = parseInt(zhTime[2], 10);
-    let m = 0;
-    if (zhTime[3] === '半') m = 30;
-    else if (zhTime[3]) m = parseInt(zhTime[3].replace('分', ''), 10) || 0;
-    if ((period === '下午' || period === '晚上') && h < 12) h += 12;
-    if (period === '中午' && h < 11) h += 12;
-    target.setHours(Math.min(23, h), Math.min(59, m), 0, 0);
-    working = working.replace(zhTime[0], ' ');
-    found = true;
+    const parsedH = chineseNumToInt(zhTime[2]);
+    if (parsedH !== null) {
+      let h = parsedH;
+      let m = 0;
+      const minToken = (zhTime[3] || '').trim();
+      if (minToken === '半') m = 30;
+      else if (minToken === '一刻') m = 15;
+      else if (minToken === '三刻') m = 45;
+      else if (minToken) {
+        const parsedM = chineseNumToInt(minToken.replace(/分$/, ''));
+        if (parsedM !== null) m = parsedM;
+      }
+
+      if (period === '下午' || period === '傍晚' || period === '晚上' || period === '今晚' || period === '夜里') {
+        if (h < 12) h += 12;
+        else if (h === 12 && (period === '晚上' || period === '夜里')) h = 0;
+      } else if (period === '中午') {
+        if (h >= 1 && h <= 10) h += 12;
+      } else if (period === '半夜' || period === '凌晨') {
+        if (h === 12) h = 0;
+      }
+
+      if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+        target.setHours(h, m, 0, 0);
+        working = working.replace(zhTime[0], ' ');
+        found = true;
+      }
+    }
   }
 
-  // Explicit ES/EN clock time: "a las 7:30", "at 9am", "at 15:30", "a las 18", "6pm"
+  // English special keywords: noon / midnight / half past X / quarter past X
+  if (!zhTime) {
+    if (/\b(?:noon|mediod[ií]a)\b/i.test(working)) {
+      target.setHours(12, 0, 0, 0);
+      working = working.replace(/\b(?:at\s+|al?\s+)?(?:noon|mediod[ií]a)\b/gi, ' ');
+      found = true;
+    } else if (/\b(?:midnight|medianoche)\b/i.test(working)) {
+      target.setHours(0, 0, 0, 0);
+      working = working.replace(/\b(?:at\s+|al?\s+)?(?:midnight|medianoche)\b/gi, ' ');
+      found = true;
+    }
+  }
+
+  // Explicit ES/EN/international clock time:
+  // "a las 7:30", "at 1 p.m.", "for 1pm", "at 15:30", "a la 1 de la tarde", "1 pm", "6pm"
   if (!zhTime) {
     const clockMatch = working.match(
-      /(?:\b(?:a\s+las?|at)\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\b/i
+      /(?:\b(?:a\s+las?|at|for)\s+)?(\d{1,2})(?::(\d{2}))?\s*(?:(am|pm|a\.m\.|p\.m\.)(?=\s|$|[,;.!?])|(y\s+media|y\s+cuarto))?(?:\s*(?:de\s+la\s+(ma[ñn]ana|tarde|noche)|in\s+the\s+(morning|afternoon|evening)|tonight))?/i
     );
-    if (clockMatch && (clockMatch[2] !== undefined || clockMatch[3] !== undefined || /\b(?:a\s+las?|at)\b/i.test(clockMatch[0]))) {
+    const hasPrefixOrMeridiem =
+      clockMatch &&
+      (clockMatch[2] !== undefined ||
+        clockMatch[3] !== undefined ||
+        clockMatch[4] !== undefined ||
+        clockMatch[5] !== undefined ||
+        clockMatch[6] !== undefined ||
+        /\b(?:a\s+las?|at|for)\b/i.test(clockMatch[0]));
+
+    if (clockMatch && hasPrefixOrMeridiem) {
       let h = parseInt(clockMatch[1], 10);
-      const m = clockMatch[2] ? parseInt(clockMatch[2], 10) : 0;
+      let m = clockMatch[2] ? parseInt(clockMatch[2], 10) : 0;
+      const esFrac = (clockMatch[4] || '').toLowerCase();
+      if (esFrac.includes('media')) m = 30;
+      else if (esFrac.includes('cuarto')) m = 15;
+
       const meridiem = (clockMatch[3] || '').toLowerCase().replace(/\./g, '');
-      if (meridiem === 'pm' && h < 12) h += 12;
-      if (meridiem === 'am' && h === 12) h = 0;
+      const esPeriod = (clockMatch[5] || '').toLowerCase();
+      const enPeriod = (clockMatch[6] || '').toLowerCase();
+      const isPmPeriod =
+        meridiem === 'pm' ||
+        esPeriod === 'tarde' ||
+        esPeriod === 'noche' ||
+        enPeriod === 'afternoon' ||
+        enPeriod === 'evening' ||
+        /\btonight\b/i.test(clockMatch[0]);
+      const isAmPeriod =
+        meridiem === 'am' ||
+        esPeriod.startsWith('ma') ||
+        enPeriod === 'morning';
+
+      if (isPmPeriod && h < 12) h += 12;
+      if (isAmPeriod && h === 12) h = 0;
+
       if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
         target.setHours(h, m, 0, 0);
         working = working.replace(clockMatch[0], ' ');
@@ -334,8 +450,8 @@ export function extractDateTimeFromText(
   }
 
   const cleanedText = working
-    .replace(/^[\s,:：\-–]+/, '')
-    .replace(/^(?:to|de|para)\s+/i, '')
+    .replace(/^[\s,:：\-–的]+/, '')
+    .replace(/^(?:to|de|para|for)\s+/i, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 
@@ -368,16 +484,17 @@ export function parseVoiceCommand(
     const normPhrase = normalizeStr(cmd.phrase);
     if (cmd.lang === 'zh') {
       const idx = raw.indexOf(cmd.phrase);
-      if (idx === 0 || (idx > 0 && idx <= 4)) {
+      if (idx !== -1 && (idx <= 8 || cmd.phrase.length >= 2)) {
         matched = cmd;
-        remainder = raw.slice(idx + cmd.phrase.length).trim();
+        remainder = (raw.slice(0, idx) + ' ' + raw.slice(idx + cmd.phrase.length))
+          .replace(/^[\s,:：;.!?的-]+/, '')
+          .trim();
         break;
       }
     } else {
       const re = new RegExp(`^${normPhrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\b|[\\s,:;.!?-]|$)`, 'i');
       if (re.test(normRaw)) {
         matched = cmd;
-        // Slice approximately same length from raw while trimming punctuation
         remainder = raw.slice(cmd.phrase.length).replace(/^[\s,:;.!?-]+/, '').trim();
         break;
       }
@@ -393,7 +510,7 @@ export function parseVoiceCommand(
   if (intent === 'unknown' && raw.length > 0) {
     if (
       /\b(alarma|despertador|despi[eé]rtame|alarm|wake\s*me)\b/i.test(normRaw) ||
-      /闹钟|叫醒/.test(raw)
+      /闹钟|叫醒|起床/.test(raw)
     ) {
       intent = 'alarm';
     } else if (

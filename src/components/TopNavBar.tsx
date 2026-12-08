@@ -22,6 +22,9 @@ interface TopNavBarProps {
   airGap: boolean;
   blockedCount: number;
   news: NewsArticleItem[];
+  isGoogleSignedIn?: boolean;
+  isSyncing?: boolean;
+  onSyncNow?: () => void;
   onToggleAirGap: () => void;
   onToggleDarkOled: () => void;
   onChangeLang: (lang: LangCode) => void;
@@ -38,6 +41,9 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   airGap,
   blockedCount,
   news,
+  isGoogleSignedIn = false,
+  isSyncing = false,
+  onSyncNow,
   onToggleAirGap,
   onToggleDarkOled,
   onChangeLang,
@@ -95,7 +101,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
       <header className="sticky top-0 z-40 safe-top w-full">
         {/* Main Bar */}
         <div
-          className="w-full border-b px-2.5 sm:px-5 h-14 flex items-center justify-between gap-1.5 sm:gap-4"
+          className="w-full border-b px-2 sm:px-5 h-14 flex items-center justify-between gap-1 sm:gap-4"
           style={{
             background: 'var(--vico-surface-strong)',
             backdropFilter: 'blur(20px)',
@@ -113,8 +119,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             className="flex items-center gap-1.5 sm:gap-2.5 text-left whitespace-nowrap shrink-0 rounded-lg focus-visible:outline-2 cursor-pointer"
             aria-label="VICO DAILY"
           >
-            <VicoLogo size={28} className="sm:w-8 sm:h-8" />
-            <span className="font-display font-bold tracking-tight text-sm sm:text-lg" style={{ color: 'var(--vico-text)' }}>
+            <VicoLogo size={26} className="sm:w-8 sm:h-8" />
+            <span className="font-display font-bold tracking-tight text-[13px] sm:text-lg" style={{ color: 'var(--vico-text)' }}>
               {t.brand}
             </span>
           </button>
@@ -129,7 +135,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             title={t.airGapTooltip}
             aria-pressed={airGap}
             data-testid="airgap-toggle"
-            className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-1.5 rounded-xl text-[11px] sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer border ${
+            className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-4 py-1.5 rounded-xl text-[11px] sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer border ${
               airGap
                 ? 'bg-emerald-600 text-white border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.45)] hover:bg-emerald-500'
                 : 'hover:opacity-90'
@@ -225,7 +231,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                 onToggleDarkOled();
               }}
               aria-label={isDark ? 'Switch to Crystal Light theme' : 'Switch to Dark OLED theme'}
-              className="h-8 w-8 rounded-lg flex items-center justify-center border cursor-pointer transition-colors shrink-0 hover:opacity-85"
+              className="h-8 w-7 sm:w-8 rounded-lg flex items-center justify-center border cursor-pointer transition-colors shrink-0 hover:opacity-85"
               style={{
                 background: 'var(--vico-surface-subtle)',
                 color: 'var(--vico-text)',
@@ -235,6 +241,29 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
+            {/* Google Cloud Sync Now ("Sinc") Button beside Dark Mode toggle */}
+            {onSyncNow && (
+              <button
+                type="button"
+                onClick={() => {
+                  onHaptic();
+                  onSyncNow();
+                }}
+                disabled={isSyncing}
+                data-testid="topbar-sinc-btn"
+                title={isGoogleSignedIn ? 'Sync with active Google account' : t.sincRequiresGoogle}
+                className="h-8 px-1.5 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-bold border flex items-center gap-1 cursor-pointer transition-all shrink-0 hover:opacity-85 disabled:opacity-60"
+                style={{
+                  background: isGoogleSignedIn ? 'var(--vico-accent-soft)' : 'var(--vico-surface-subtle)',
+                  color: isGoogleSignedIn ? 'var(--vico-accent)' : 'var(--vico-text)',
+                  borderColor: isGoogleSignedIn ? 'var(--vico-border-strong)' : 'var(--vico-border)',
+                }}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? t.sincSyncing : t.sincBtn}</span>
+              </button>
+            )}
+
             {/* Native Install App Button (always visible on mobile & desktop) */}
             {!isInstalled && (
               <button
@@ -243,7 +272,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                 aria-label={isIOS ? t.installIOS : t.installApp}
                 title={isIOS ? t.installIOS : t.installApp}
                 data-testid="topbar-install-btn"
-                className="h-8 w-8 sm:w-auto sm:px-3.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-transform active:scale-95"
+                className="h-8 w-7 sm:w-auto sm:px-3.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-transform active:scale-95"
                 style={{
                   background: 'var(--vico-accent)',
                   color: 'var(--vico-accent-fg)',

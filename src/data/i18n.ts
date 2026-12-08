@@ -35,6 +35,10 @@ export interface Translations {
   newsUpdated: string;
   newsBlockedByAirGap: string;
   viewerReadOnlyBanner: string;
+  sincBtn: string;
+  sincSyncing: string;
+  sincRequiresGoogle: string;
+  pullToRefreshHint: string;
   nav: {
     dashboard: string;
     notes: string;
@@ -345,11 +349,15 @@ export const I18N: Record<LangCode, Translations> = {
     newsUpdated: 'Tendencias actualizadas al instante',
     newsBlockedByAirGap: 'Modo Aislado activo: mostrando caché local cifrada',
     viewerReadOnlyBanner: 'Rol Solo Ver activo: puedes inspeccionar todo en vivo, pero la edición está desactivada.',
+    sincBtn: 'Sinc',
+    sincSyncing: 'Sinc...',
+    sincRequiresGoogle: 'Inicia sesión con Google para sincronizar datos entre PC y Móvil.',
+    pullToRefreshHint: 'Suelta para actualizar datos desde Google',
     nav: {
       dashboard: 'Inicio',
       notes: 'Notas',
       alarms: 'Alarmas',
-      voice: 'Voz AI',
+      voice: 'Brain',
       links: 'Links & RSS',
       sandbox: 'Sandbox',
       collab: 'Equipo',
@@ -653,11 +661,15 @@ export const I18N: Record<LangCode, Translations> = {
     newsUpdated: 'Trends refreshed immediately',
     newsBlockedByAirGap: 'Air-Gap active: serving local offline cache',
     viewerReadOnlyBanner: 'Viewer role active: live read-only access, editing is disabled.',
+    sincBtn: 'Sinc',
+    sincSyncing: 'Sync...',
+    sincRequiresGoogle: 'Sign in with Google to sync notes, calendars, and alarms across PC & Mobile.',
+    pullToRefreshHint: 'Release to sync latest updates from Google',
     nav: {
       dashboard: 'Home',
       notes: 'Notes',
       alarms: 'Alarms',
-      voice: 'Voice AI',
+      voice: 'Brain',
       links: 'Links & RSS',
       sandbox: 'Sandbox',
       collab: 'Team',
@@ -961,11 +973,15 @@ export const I18N: Record<LangCode, Translations> = {
     newsUpdated: '趋势资讯已即时刷新',
     newsBlockedByAirGap: '隔离模式已开启：正在显示本地离线缓存',
     viewerReadOnlyBanner: '当前为只读访客角色：可实时浏览，编辑功能已禁用。',
+    sincBtn: 'Sinc',
+    sincSyncing: '同步中',
+    sincRequiresGoogle: '使用 Google 登录后即可在电脑与手机之间自动同步数据。',
+    pullToRefreshHint: '松开立即从 Google 同步最新数据',
     nav: {
       dashboard: '首页',
       notes: '笔记',
       alarms: '闹钟',
-      voice: '语音 AI',
+      voice: 'Brain',
       links: '链接 RSS',
       sandbox: '沙盒',
       collab: '协作',

@@ -7,9 +7,23 @@ import {
 } from '../types';
 import { trimRestorePoints } from './sync';
 
+import type { TeamChatAttachmentKind } from '../types';
+
 const DB_NAME = 'vico_daily_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const RESTORE_STORE = 'restore_points';
+const CHAT_BLOB_STORE = 'team_chat_blobs';
+
+export interface StoredChatBlob {
+  id: string;
+  roomId: string;
+  kind: TeamChatAttachmentKind;
+  name: string;
+  mimeType: string;
+  size: number;
+  blob: Blob;
+  createdAt: number;
+}
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -26,6 +40,9 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(RESTORE_STORE)) {
         db.createObjectStore(RESTORE_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(CHAT_BLOB_STORE)) {
+        db.createObjectStore(CHAT_BLOB_STORE, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -113,6 +130,8 @@ export async function dbExportSnapshot(): Promise<DatabaseSnapshot> {
     voice_logs,
     settings,
     collaborators,
+    spreadsheets,
+    mindmaps,
   ] = await Promise.all(STORE_NAMES.map((name) => dbGetAll(name)));
 
   return {
@@ -129,6 +148,8 @@ export async function dbExportSnapshot(): Promise<DatabaseSnapshot> {
       voice_logs: voice_logs as DatabaseSnapshot['stores']['voice_logs'],
       settings: settings as AppSettings[],
       collaborators: collaborators as DatabaseSnapshot['stores']['collaborators'],
+      spreadsheets: spreadsheets as DatabaseSnapshot['stores']['spreadsheets'],
+      mindmaps: mindmaps as DatabaseSnapshot['stores']['mindmaps'],
     },
   };
 }
@@ -227,14 +248,59 @@ export async function dbDeleteRestorePoint(pointId: string): Promise<void> {
   });
 }
 
+export async function dbSaveChatBlob(entry: StoredChatBlob): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(CHAT_BLOB_STORE, 'readwrite');
+    tx.objectStore(CHAT_BLOB_STORE).put(entry);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function dbGetChatBlob(id: string): Promise<StoredChatBlob | undefined> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(CHAT_BLOB_STORE, 'readonly');
+    const req = tx.objectStore(CHAT_BLOB_STORE).get(id);
+    req.onsuccess = () => resolve(req.result as StoredChatBlob | undefined);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function dbClearChatBlobs(roomId: string, kinds?: TeamChatAttachmentKind[]): Promise<number> {
+  const db = await openDB();
+  const all = await new Promise<StoredChatBlob[]>((resolve, reject) => {
+    const tx = db.transaction(CHAT_BLOB_STORE, 'readonly');
+    const req = tx.objectStore(CHAT_BLOB_STORE).getAll();
+    req.onsuccess = () => resolve((req.result as StoredChatBlob[]) || []);
+    req.onerror = () => reject(req.error);
+  });
+  const toRemove = all.filter(
+    (b) => b.roomId === roomId && (!kinds || kinds.includes(b.kind))
+  );
+  if (toRemove.length === 0) return 0;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(CHAT_BLOB_STORE, 'readwrite');
+    const os = tx.objectStore(CHAT_BLOB_STORE);
+    for (const item of toRemove) {
+      os.delete(item.id);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+  return toRemove.length;
+}
+
 export async function dbWipeAllAndCaches(): Promise<void> {
   for (const name of STORE_NAMES) {
     await dbClearStore(name);
   }
   const db = await openDB();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(RESTORE_STORE, 'readwrite');
+    const tx = db.transaction([RESTORE_STORE, CHAT_BLOB_STORE], 'readwrite');
     tx.objectStore(RESTORE_STORE).clear();
+    tx.objectStore(CHAT_BLOB_STORE).clear();
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

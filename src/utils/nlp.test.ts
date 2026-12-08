@@ -89,3 +89,36 @@ test('parseVoiceCommand handles free-form spoken tasks without exact prefixes', 
   const freeNote = parseVoiceCommand('architectural ideas for quarterly security review', 'en', ref);
   assert.equal(freeNote.intent, 'note');
 });
+
+test('parseVoiceCommand accurately resolves 1pm across Chinese, English, and Spanish without +1h drift', () => {
+  const ref = new Date(2026, 11, 6, 10, 0, 0);
+
+  const zh1 = parseVoiceCommand('设置闹钟 下午一点 午休', 'zh', ref);
+  assert.equal(zh1.intent, 'alarm');
+  assert.equal(zh1.dateTime, '2026-12-06T13:00');
+
+  const zh2 = parseVoiceCommand('提醒我 中午1点 开会', 'zh', ref);
+  assert.equal(zh2.intent, 'reminder');
+  assert.equal(zh2.dateTime, '2026-12-06T13:00');
+
+  const zh3 = parseVoiceCommand('定闹钟 晚上八点一刻 复盘', 'zh', ref);
+  assert.equal(zh3.intent, 'alarm');
+  assert.equal(zh3.dateTime, '2026-12-06T20:15');
+
+  const zh4 = parseVoiceCommand('闹钟 1pm 午餐', 'zh', ref);
+  assert.equal(zh4.intent, 'alarm');
+  assert.equal(zh4.dateTime, '2026-12-06T13:00');
+
+  const en1 = parseVoiceCommand('set an alarm at 1 p.m. call client', 'en', ref);
+  assert.equal(en1.intent, 'alarm');
+  assert.equal(en1.dateTime, '2026-12-06T13:00');
+
+  const en2 = parseVoiceCommand('remind me for 1pm standup', 'en', ref);
+  assert.equal(en2.intent, 'reminder');
+  assert.equal(en2.dateTime, '2026-12-06T13:00');
+
+  const es1 = parseVoiceCommand('pon una alarma a la 1 de la tarde almuerzo', 'es', ref);
+  assert.equal(es1.intent, 'alarm');
+  assert.equal(es1.dateTime, '2026-12-06T13:00');
+});
+

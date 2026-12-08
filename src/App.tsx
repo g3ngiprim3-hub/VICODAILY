@@ -1,5 +1,5 @@
 import React, { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
-import { Eye } from 'lucide-react';
+import { Eye, RefreshCw } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
   ActiveAlarmPopupData,
@@ -7,18 +7,25 @@ import type {
   AppSection,
   AppSettings,
   AuthSession,
+  CollabRoom,
   Collaborator,
   DatabaseSnapshot,
   LinkItem,
+  MindMapDoc,
   NoteItem,
   PreSyncRestorePoint,
   ReminderItem,
   RoleType,
+  RoomLiveScreenState,
   RssFeed,
   SandboxApp,
   SandboxCheckpoint,
+  SavedContact,
   ShareTargetDraft,
+  SpreadsheetDoc,
   StoreName,
+  TeamChatCheckpoint,
+  TeamChatMessage,
   VoiceLog,
 } from './types';
 import { I18N } from './data/i18n';
@@ -53,13 +60,27 @@ import { installRealOfflinePack } from './utils/packs';
 import {
   checkGoogleRedirectResult,
   deleteCloudWorkspaceItem,
+  deleteCollabRoomCloud,
+  deleteRoomMemberCloud,
+  deleteSavedContactCloud,
   ensureUserProfile,
+  publishRoomLiveStateCloud,
   pullCloudWorkspace,
+  saveCollabRoomCloud,
+  sendTeamChatMessageCloud,
   signOutFirebase,
   subscribeCloudWorkspace,
   subscribeFirebaseAuth,
+  subscribeOwnedRoomsCloud,
+  subscribeRoomDocCloud,
+  subscribeRoomLiveStateCloud,
+  subscribeRoomMembersCloud,
+  subscribeSavedContactsCloud,
+  subscribeTeamChatCloud,
   testConnection,
   upsertCloudWorkspaceItem,
+  upsertRoomMemberCloud,
+  upsertSavedContactCloud,
   type RemoteWorkspaceChange,
 } from './utils/firebase';
 import {
@@ -84,6 +105,9 @@ import { CollaborationView } from './components/CollaborationView';
 import { GuideView } from './components/GuideView';
 import { SettingsView } from './components/SettingsView';
 import { NewsReaderModal, type ReadableArticle } from './components/NewsReaderModal';
+import { createStarterSpreadsheet } from './components/BrainSpreadsheets';
+import { createStarterMindMap } from './components/BrainMindMap';
+import { FloatingVideoCallOverlay } from './components/TeamChatFloatingWidget';
 
 const VALID_SECTIONS: AppSection[] = [
   'dashboard',
@@ -160,6 +184,18 @@ function AppWorkspace() {
   const [sandboxLibrary, setSandboxLibrary] = useState<SandboxApp[]>([]);
   const [voiceLogs, setVoiceLogs] = useState<VoiceLog[]>([]);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+  const [spreadsheets, setSpreadsheets] = useState<SpreadsheetDoc[]>([]);
+  const [mindmaps, setMindmaps] = useState<MindMapDoc[]>([]);
+  const [collabRooms, setCollabRooms] = useState<CollabRoom[]>([]);
+  const [savedContacts, setSavedContacts] = useState<SavedContact[]>([]);
+  const [teamMessages, setTeamMessages] = useState<TeamChatMessage[]>([]);
+  const [teamCheckpoints, setTeamCheckpoints] = useState<TeamChatCheckpoint[]>([]);
+  const [roomLiveState, setRoomLiveState] = useState<RoomLiveScreenState | null>(null);
+  const [joinedViaLink, setJoinedViaLink] = useState(false);
+  const [teamCallOpen, setTeamCallOpen] = useState(false);
+  const [isManualSyncing, setIsManualSyncing] = useState(false);
+  const [pullOffset, setPullOffset] = useState(0);
+  const pullStartYRef = useRef<number | null>(null);
   const [restorePoints, setRestorePoints] = useState<PreSyncRestorePoint[]>([]);
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -251,6 +287,8 @@ function AppWorkspace() {
     setSandboxLibrary(snap.stores.sandbox_library || []);
     setVoiceLogs([...(snap.stores.voice_logs || [])].sort((x, y) => y.timestamp - x.timestamp));
     setCollaborators(snap.stores.collaborators || []);
+    if (snap.stores.spreadsheets?.length) setSpreadsheets(snap.stores.spreadsheets);
+    if (snap.stores.mindmaps?.length) setMindmaps(snap.stores.mindmaps);
 
     const nextSettings = preservedSettings || snap.stores.settings?.[0];
     if (nextSettings) {
@@ -308,7 +346,7 @@ function AppWorkspace() {
       await dbPut('settings', storedSettings);
     }
 
-    const [n, r, a, l, f, cp, lib, vl, col, rp] = await Promise.all([
+    const [n, r, a, l, f, cp, lib, vl, col, rp, xls, mmaps] = await Promise.all([
       dbGetAll<NoteItem>('notes'),
       dbGetAll<ReminderItem>('reminders'),
       dbGetAll<AlarmItem>('alarms'),
@@ -319,7 +357,23 @@ function AppWorkspace() {
       dbGetAll<VoiceLog>('voice_logs'),
       dbGetAll<Collaborator>('collaborators'),
       dbGetRestorePoints(),
+      dbGetAll<SpreadsheetDoc>('spreadsheets'),
+      dbGetAll<MindMapDoc>('mindmaps'),
     ]);
+
+    let finalSheets = xls;
+    if (finalSheets.length === 0) {
+      const starterSheet = createStarterSpreadsheet(storedSettings.lang);
+      starterSheet.activeSheetId = starterSheet.sheets[0].id;
+      finalSheets = [starterSheet];
+      await dbPut('spreadsheets', starterSheet).catch(() => undefined);
+    }
+    let finalMaps = mmaps;
+    if (finalMaps.length === 0) {
+      const starterMap = createStarterMindMap(storedSettings.lang);
+      finalMaps = [starterMap];
+      await dbPut('mindmaps', starterMap).catch(() => undefined);
+    }
 
     setSettings(storedSettings);
     setSublemaIndex(storedSettings.lastSublemaIndex);
@@ -333,6 +387,8 @@ function AppWorkspace() {
     setSandboxLibrary(lib);
     setVoiceLogs(vl.sort((x, y) => y.timestamp - x.timestamp));
     setCollaborators(col);
+    setSpreadsheets(finalSheets);
+    setMindmaps(finalMaps);
     setRestorePoints(rp);
 
     if (!storedSettings.airGap && !connectionTestedRef.current) {
@@ -348,7 +404,12 @@ function AppWorkspace() {
     }
     if (params.get('room')) {
       const room = params.get('room')!;
-      const updated = { ...storedSettings, collabSessionId: room };
+      setJoinedViaLink(true);
+      const updated: AppSettings = {
+        ...storedSettings,
+        collabSessionId: room,
+        activeRole: 'viewer',
+      };
       setSettings(updated);
       await dbPut('settings', updated);
     }
@@ -466,6 +527,12 @@ function AppWorkspace() {
           case 'collaborators':
             setCollaborators((prev) => prev.filter((x) => x.id !== record.itemId));
             break;
+          case 'spreadsheets':
+            setSpreadsheets((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
+          case 'mindmaps':
+            setMindmaps((prev) => prev.filter((x) => x.id !== record.itemId));
+            break;
         }
         continue;
       }
@@ -561,9 +628,110 @@ function AppWorkspace() {
             return res.nextList;
           });
           break;
+        case 'spreadsheets':
+          setSpreadsheets((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as SpreadsheetDoc);
+            if (res.changed && res.mergedItem) dbPut('spreadsheets', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
+        case 'mindmaps':
+          setMindmaps((prev) => {
+            const res = upsertByNewerTs(prev, incoming as unknown as MindMapDoc);
+            if (res.changed && res.mergedItem) dbPut('mindmaps', res.mergedItem).catch(() => undefined);
+            return res.nextList;
+          });
+          break;
       }
     }
   }, []);
+
+  const executeBidirectionalCloudSync = useCallback(
+    async (user: User, silent = false) => {
+      if (cloudSyncInProgressRef.current) return;
+      cloudSyncInProgressRef.current = true;
+      setIsManualSyncing(true);
+      try {
+        await dbCreateRestorePoint('pre_google_sync', user.email || settingsRef.current.auth.email);
+        const freshPoints = await dbGetRestorePoints();
+        setRestorePoints(freshPoints);
+
+        await ensureUserProfile(user);
+        const { records, existingDocIds } = await pullCloudWorkspace(user.uid);
+        knownCloudDocIdsRef.current = existingDocIds;
+
+        const localSnap = await dbExportSnapshot();
+        const { mergedSnapshot, itemsToPush } = mergeLocalAndCloudSnapshots(
+          localSnap,
+          records,
+          settingsRef.current.auth.syncedAt || 0
+        );
+
+        const baseSettings = mergedSnapshot.stores.settings[0] || settingsRef.current;
+        const syncedNow = Date.now();
+        const finalSettings: AppSettings = {
+          ...baseSettings,
+          airGap: settingsRef.current.airGap,
+          auth: {
+            ...baseSettings.auth,
+            mode: 'google',
+            uid: user.uid,
+            email: user.email || baseSettings.auth.email,
+            displayName: user.displayName || baseSettings.auth.displayName,
+            photoURL: user.photoURL || baseSettings.auth.photoURL,
+            syncedAt: syncedNow,
+          },
+        };
+        mergedSnapshot.stores.settings = [finalSettings];
+
+        await dbImportSnapshot(mergedSnapshot, 'replace');
+        applySnapshotCollections(mergedSnapshot, finalSettings);
+
+        for (const entry of itemsToPush) {
+          if (settingsRef.current.airGap) break;
+          await upsertCloudWorkspaceItem(
+            user.uid,
+            entry.store,
+            entry.item,
+            knownCloudDocIdsRef.current
+          );
+        }
+
+        initialCloudSyncedUidRef.current = user.uid;
+        if (!silent) {
+          const l = finalSettings.lang;
+          notify(
+            l === 'zh'
+              ? 'Google 云端已同步，同步前恢复点已保存。'
+              : l === 'es'
+              ? 'Sincronización con Google completada · Punto de restauración guardado.'
+              : 'Google cloud sync complete · Pre-sync restore point saved.'
+          );
+        }
+      } catch (err) {
+        console.warn('Google Cloud sync deferred cleanly:', err);
+      } finally {
+        cloudSyncInProgressRef.current = false;
+        setIsManualSyncing(false);
+      }
+    },
+    [applySnapshotCollections, notify]
+  );
+
+  const handleManualSync = useCallback(() => {
+    const curSettings = settingsRef.current;
+    const curUser = firebaseUserRef.current;
+    const curT = I18N[curSettings.lang];
+    if (curSettings.airGap) {
+      notify(curT.newsBlockedByAirGap);
+      return;
+    }
+    if (!curUser || curSettings.auth.mode !== 'google') {
+      notify(curT.sincRequiresGoogle);
+      return;
+    }
+    void executeBidirectionalCloudSync(curUser, false);
+  }, [executeBidirectionalCloudSync, notify]);
 
   // Automatic Google Cloud Sync (creates Pre-Sync Restore Point first) + Live Multi-Device Subscription
   useEffect(() => {
@@ -575,74 +743,9 @@ function AppWorkspace() {
     let unsubscribeLive: (() => void) | null = null;
 
     const runSyncAndListen = async () => {
-      if (initialCloudSyncedUidRef.current !== firebaseUser.uid && !cloudSyncInProgressRef.current) {
-        cloudSyncInProgressRef.current = true;
-        try {
-          await dbCreateRestorePoint('pre_google_sync', firebaseUser.email || settingsRef.current.auth.email);
-          const freshPoints = await dbGetRestorePoints();
-          if (!cancelled) setRestorePoints(freshPoints);
-
-          await ensureUserProfile(firebaseUser);
-          const { records, existingDocIds } = await pullCloudWorkspace(firebaseUser.uid);
-          if (cancelled) return;
-          knownCloudDocIdsRef.current = existingDocIds;
-
-          const localSnap = await dbExportSnapshot();
-          const { mergedSnapshot, itemsToPush } = mergeLocalAndCloudSnapshots(
-            localSnap,
-            records,
-            settingsRef.current.auth.syncedAt || 0
-          );
-
-          const baseSettings = mergedSnapshot.stores.settings[0] || settingsRef.current;
-          const syncedNow = Date.now();
-          const finalSettings: AppSettings = {
-            ...baseSettings,
-            airGap: settingsRef.current.airGap,
-            auth: {
-              ...baseSettings.auth,
-              mode: 'google',
-              uid: firebaseUser.uid,
-              email: firebaseUser.email || baseSettings.auth.email,
-              displayName: firebaseUser.displayName || baseSettings.auth.displayName,
-              photoURL: firebaseUser.photoURL || baseSettings.auth.photoURL,
-              syncedAt: syncedNow,
-            },
-          };
-          mergedSnapshot.stores.settings = [finalSettings];
-
-          await dbImportSnapshot(mergedSnapshot, 'replace');
-          if (cancelled) return;
-          applySnapshotCollections(mergedSnapshot, finalSettings);
-
-          for (const entry of itemsToPush) {
-            if (cancelled || settingsRef.current.airGap) break;
-            await upsertCloudWorkspaceItem(
-              firebaseUser.uid,
-              entry.store,
-              entry.item,
-              knownCloudDocIdsRef.current
-            );
-          }
-
-          if (!cancelled) {
-            initialCloudSyncedUidRef.current = firebaseUser.uid;
-            const l = finalSettings.lang;
-            notify(
-              l === 'zh'
-                ? 'Google 云端已同步，同步前恢复点已保存。'
-                : l === 'es'
-                ? 'Sincronización con Google completada · Punto de restauración guardado.'
-                : 'Google cloud sync complete · Pre-sync restore point saved.'
-            );
-          }
-        } catch (err) {
-          console.warn('Google Cloud initial sync failed cleanly (local mode stays active):', err);
-        } finally {
-          cloudSyncInProgressRef.current = false;
-        }
+      if (initialCloudSyncedUidRef.current !== firebaseUser.uid) {
+        await executeBidirectionalCloudSync(firebaseUser, false);
       }
-
       if (cancelled || settingsRef.current.airGap) return;
 
       unsubscribeLive = subscribeCloudWorkspace(
@@ -669,10 +772,86 @@ function AppWorkspace() {
     firebaseUser,
     settings.auth.mode,
     settings.airGap,
-    applySnapshotCollections,
+    executeBidirectionalCloudSync,
     applyRemoteWorkspaceChanges,
-    notify,
   ]);
+
+  // Subscribe to Owned Rooms, Saved Contacts, Active Room Members, Team Chat & Live Mirror when Google connected
+  useEffect(() => {
+    if (!ready || !authReady || !firebaseUser || settings.auth.mode !== 'google' || settings.airGap) {
+      return;
+    }
+    const roomId = settings.collabSessionId || 'VICO-ROOM-1001';
+    const unsubs: Array<() => void> = [];
+
+    unsubs.push(subscribeOwnedRoomsCloud(firebaseUser.uid, setCollabRooms));
+    unsubs.push(subscribeSavedContactsCloud(firebaseUser.uid, setSavedContacts));
+    unsubs.push(
+      subscribeRoomDocCloud(roomId, (room) => {
+        if (room) {
+          setCollabRooms((prev) =>
+            prev.some((x) => x.id === room.id)
+              ? prev.map((x) => (x.id === room.id ? room : x))
+              : [room, ...prev]
+          );
+          if (joinedViaLink && room.ownerUid === firebaseUser.uid) {
+            setJoinedViaLink(false);
+          }
+        }
+      })
+    );
+    unsubs.push(
+      subscribeRoomMembersCloud(roomId, (members) => {
+        if (members.length > 0) {
+          setCollaborators(members);
+          const me = members.find((m) => m.uid === firebaseUser.uid);
+          if (me && joinedViaLink && me.role !== settingsRef.current.activeRole) {
+            setSettings((prev) => ({ ...prev, activeRole: me.role }));
+          }
+        }
+      })
+    );
+    unsubs.push(
+      subscribeTeamChatCloud(roomId, (msgs) => {
+        setTeamMessages(msgs);
+      })
+    );
+    unsubs.push(subscribeRoomLiveStateCloud(roomId, setRoomLiveState));
+
+    if (joinedViaLink) {
+      void upsertRoomMemberCloud(roomId, {
+        id: firebaseUser.uid,
+        uid: firebaseUser.uid,
+        name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Invitado',
+        email: firebaseUser.email || '',
+        channel: 'google',
+        role: 'viewer',
+        status: 'online',
+        joinedAt: Date.now(),
+        color: '#0284c7',
+      }).catch(() => undefined);
+    }
+
+    return () => unsubs.forEach((u) => u());
+  }, [authReady, firebaseUser, joinedViaLink, ready, settings.airGap, settings.auth.mode, settings.collabSessionId]);
+
+  // Broadcast live Admin screen state when active room owner moves around
+  useEffect(() => {
+    if (!firebaseUser || settings.auth.mode !== 'google' || settings.airGap) return;
+    if (settings.activeRole !== 'guest_admin' || joinedViaLink) return;
+    const timer = window.setTimeout(() => {
+      void publishRoomLiveStateCloud({
+        roomId: settings.collabSessionId || 'VICO-ROOM-1001',
+        adminUid: firebaseUser.uid,
+        adminName: firebaseUser.displayName || settings.auth.displayName || 'Admin',
+        activeSection: section,
+        activeSummary: I18N[settings.lang].nav[section],
+        boardCards: roomLiveState?.boardCards || [],
+        updatedAt: Date.now(),
+      }).catch(() => undefined);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [firebaseUser, joinedViaLink, roomLiveState?.boardCards, section, settings.activeRole, settings.airGap, settings.auth.displayName, settings.auth.mode, settings.collabSessionId, settings.lang]);
 
   // Sync theme + dark class + html lang attribute cleanly (no split-brain contrast)
   useEffect(() => {
@@ -1138,6 +1317,9 @@ function AppWorkspace() {
       );
       dbPut('collaborators', normalized).catch(() => undefined);
       scheduleCloudUpsert('collaborators', normalized as unknown as Record<string, unknown> & { id: string });
+      if (firebaseUserRef.current && !settingsRef.current.airGap) {
+        void upsertRoomMemberCloud(settingsRef.current.collabSessionId, normalized).catch(() => undefined);
+      }
     },
     [scheduleCloudUpsert]
   );
@@ -1147,9 +1329,106 @@ function AppWorkspace() {
       setCollaborators((prev) => prev.filter((x) => x.id !== id));
       dbDelete('collaborators', id).catch(() => undefined);
       scheduleCloudDelete('collaborators', id);
+      if (firebaseUserRef.current && !settingsRef.current.airGap) {
+        void deleteRoomMemberCloud(settingsRef.current.collabSessionId, id).catch(() => undefined);
+      }
     },
     [scheduleCloudDelete]
   );
+
+  // Spreadsheets & 4K Mind Maps CRUD
+  const saveSpreadsheet = useCallback(
+    (doc: SpreadsheetDoc) => {
+      const normalized = { ...doc, updatedAt: Date.now() };
+      setSpreadsheets((prev) =>
+        prev.some((x) => x.id === normalized.id)
+          ? prev.map((x) => (x.id === normalized.id ? normalized : x))
+          : [normalized, ...prev]
+      );
+      dbPut('spreadsheets', normalized).catch(() => undefined);
+      scheduleCloudUpsert('spreadsheets', normalized as unknown as Record<string, unknown> & { id: string }, 1200);
+    },
+    [scheduleCloudUpsert]
+  );
+
+  const deleteSpreadsheet = useCallback(
+    (id: string) => {
+      setSpreadsheets((prev) => prev.filter((x) => x.id !== id));
+      dbDelete('spreadsheets', id).catch(() => undefined);
+      scheduleCloudDelete('spreadsheets', id);
+    },
+    [scheduleCloudDelete]
+  );
+
+  const saveMindMap = useCallback(
+    (doc: MindMapDoc) => {
+      const normalized = { ...doc, updatedAt: Date.now() };
+      setMindmaps((prev) =>
+        prev.some((x) => x.id === normalized.id)
+          ? prev.map((x) => (x.id === normalized.id ? normalized : x))
+          : [normalized, ...prev]
+      );
+      dbPut('mindmaps', normalized).catch(() => undefined);
+      scheduleCloudUpsert('mindmaps', normalized as unknown as Record<string, unknown> & { id: string }, 1200);
+    },
+    [scheduleCloudUpsert]
+  );
+
+  const deleteMindMap = useCallback(
+    (id: string) => {
+      setMindmaps((prev) => prev.filter((x) => x.id !== id));
+      dbDelete('mindmaps', id).catch(() => undefined);
+      scheduleCloudDelete('mindmaps', id);
+    },
+    [scheduleCloudDelete]
+  );
+
+  // Rooms, Saved Contacts, & Team Chat
+  const saveRoom = useCallback((room: CollabRoom) => {
+    setCollabRooms((prev) =>
+      prev.some((r) => r.id === room.id) ? prev.map((r) => (r.id === room.id ? room : r)) : [room, ...prev]
+    );
+    if (firebaseUserRef.current && !settingsRef.current.airGap) {
+      void saveCollabRoomCloud(room).catch(() => undefined);
+    }
+  }, []);
+
+  const deleteRoom = useCallback(
+    (roomId: string) => {
+      setCollabRooms((prev) => prev.filter((r) => r.id !== roomId));
+      if (firebaseUserRef.current && !settingsRef.current.airGap) {
+        void deleteCollabRoomCloud(roomId).catch(() => undefined);
+      }
+      if (settingsRef.current.collabSessionId === roomId) {
+        const nextCode = `VICO-ROOM-${Math.floor(1000 + Math.random() * 9000)}`;
+        updateSettings({ collabSessionId: nextCode });
+      }
+    },
+    [updateSettings]
+  );
+
+  const saveContact = useCallback((ct: SavedContact) => {
+    setSavedContacts((prev) =>
+      prev.some((x) => x.id === ct.id) ? prev.map((x) => (x.id === ct.id ? ct : x)) : [ct, ...prev]
+    );
+    if (firebaseUserRef.current && !settingsRef.current.airGap) {
+      void upsertSavedContactCloud(firebaseUserRef.current.uid, ct).catch(() => undefined);
+    }
+  }, []);
+
+  const deleteContact = useCallback((id: string) => {
+    setSavedContacts((prev) => prev.filter((x) => x.id !== id));
+    if (firebaseUserRef.current && !settingsRef.current.airGap) {
+      void deleteSavedContactCloud(firebaseUserRef.current.uid, id).catch(() => undefined);
+    }
+  }, []);
+
+  const sendTeamMessage = useCallback((msg: TeamChatMessage) => {
+    setTeamMessages((prev) => [...prev, msg]);
+    if (firebaseUserRef.current && !settingsRef.current.airGap) {
+      void sendTeamChatMessageCloud(msg.roomId, msg).catch(() => undefined);
+    }
+  }, []);
 
   // Real Offline Resource Packs installer (stores serialized JSON / binary assets in Cache Storage)
   const handleDownloadPack = useCallback(
@@ -1389,7 +1668,40 @@ function AppWorkspace() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div
+      className="min-h-screen flex flex-col"
+      onTouchStart={(e) => {
+        if (window.scrollY <= 2 && e.touches.length === 1) {
+          pullStartYRef.current = e.touches[0].clientY;
+        }
+      }}
+      onTouchMove={(e) => {
+        if (pullStartYRef.current === null || window.scrollY > 2) {
+          pullStartYRef.current = null;
+          setPullOffset(0);
+          return;
+        }
+        const delta = e.touches[0].clientY - pullStartYRef.current;
+        if (delta > 12) {
+          setPullOffset(Math.min(96, delta * 0.65));
+        }
+      }}
+      onTouchEnd={() => {
+        if (pullOffset >= 52) {
+          haptic();
+          handleManualSync();
+        }
+        pullStartYRef.current = null;
+        setPullOffset(0);
+      }}
+    >
+      {pullOffset > 16 && (
+        <div className="pull-refresh-indicator fixed top-16 left-1/2 -translate-x-1/2 z-[96] px-4 py-1.5 rounded-full vico-glass-strong text-xs font-semibold flex items-center gap-2 shadow-xl border" style={{ borderColor: 'var(--vico-border-strong)' }}>
+          <RefreshCw className={`w-3.5 h-3.5 text-sky-500 ${pullOffset >= 52 ? 'animate-spin' : ''}`} />
+          <span>{t.pullToRefreshHint}</span>
+        </div>
+      )}
+
       <TopNavBar
         t={t}
         lang={settings.lang}
@@ -1397,6 +1709,9 @@ function AppWorkspace() {
         airGap={settings.airGap}
         blockedCount={blockedCount}
         news={news}
+        isGoogleSignedIn={settings.auth.mode === 'google'}
+        isSyncing={isManualSyncing}
+        onSyncNow={handleManualSync}
         onToggleAirGap={() => {
           const next = !settings.airGap;
           updateSettings({ airGap: next });
@@ -1532,10 +1847,33 @@ function AppWorkspace() {
             floatingDiamond={settings.floatingDiamond}
             canEdit={canEdit}
             lastResult={lastVoiceResult}
+            roomId={settings.collabSessionId}
+            userUid={firebaseUser?.uid || settings.auth.uid || 'local_host'}
+            userName={firebaseUser?.displayName || settings.auth.displayName || 'Anfitrión'}
+            userEmail={firebaseUser?.email || settings.auth.email || 'host@vico.local'}
+            activeRole={settings.activeRole}
+            isRoomAdmin={settings.activeRole === 'guest_admin' && !joinedViaLink}
+            teamMessages={teamMessages}
+            teamCheckpoints={teamCheckpoints}
+            callActive={teamCallOpen}
+            spreadsheets={spreadsheets}
+            mindmaps={mindmaps}
             onExecuteTranscript={executeVoiceTranscript}
             onToggleFloatingDiamond={() =>
               updateSettings({ floatingDiamond: !settings.floatingDiamond })
             }
+            onSendTeamMessage={sendTeamMessage}
+            onDeleteTeamMessage={(id) =>
+              setTeamMessages((prev) => prev.filter((m) => m.id !== id))
+            }
+            onClearLocalTeamMessages={() => setTeamMessages([])}
+            onSaveTeamCheckpoint={(cp) => setTeamCheckpoints((prev) => [cp, ...prev])}
+            onRestoreTeamCheckpoint={(cp) => setTeamMessages(cp.messages)}
+            onOpenVideoCall={() => setTeamCallOpen(true)}
+            onSaveSpreadsheet={saveSpreadsheet}
+            onDeleteSpreadsheet={deleteSpreadsheet}
+            onSaveMindMap={saveMindMap}
+            onDeleteMindMap={deleteMindMap}
             onHaptic={haptic}
             onNotify={notify}
           />
@@ -1595,14 +1933,37 @@ function AppWorkspace() {
           <CollaborationView
             t={t}
             lang={settings.lang}
+            auth={settings.auth}
+            airGap={settings.airGap}
             sessionId={settings.collabSessionId}
             activeRole={settings.activeRole}
             collaborators={collaborators}
+            rooms={collabRooms}
+            savedContacts={savedContacts}
+            liveState={roomLiveState}
+            joinedViaLink={joinedViaLink}
             canEdit={canEdit}
             onChangeSessionId={(collabSessionId) => updateSettings({ collabSessionId })}
             onChangeActiveRole={(activeRole: RoleType) => updateSettings({ activeRole })}
+            onSaveRoom={saveRoom}
+            onDeleteRoom={deleteRoom}
             onSaveCollaborator={saveCollaborator}
             onDeleteCollaborator={deleteCollaborator}
+            onSaveContact={saveContact}
+            onDeleteContact={deleteContact}
+            onPublishBoardCards={(boardCards) => {
+              if (!firebaseUser || settings.airGap) return;
+              void publishRoomLiveStateCloud({
+                roomId: settings.collabSessionId || 'VICO-ROOM-1001',
+                adminUid: firebaseUser.uid,
+                adminName: firebaseUser.displayName || settings.auth.displayName || 'Admin',
+                activeSection: section,
+                activeSummary: I18N[settings.lang].nav[section],
+                boardCards,
+                updatedAt: Date.now(),
+              }).catch(() => undefined);
+            }}
+            onUpgradeToGoogle={(session) => updateSettings({ auth: session })}
             onNotify={notify}
             onHaptic={haptic}
           />
@@ -1681,6 +2042,21 @@ function AppWorkspace() {
         onOpenVoiceSection={() => setSection('voice')}
         onNotify={notify}
         onClose={() => updateSettings({ floatingDiamond: false })}
+        onHaptic={haptic}
+      />
+
+      {/* Floating Over-Everything Team Video Call + Chat Overlay */}
+      <FloatingVideoCallOverlay
+        visible={teamCallOpen}
+        cloudEnabled={Boolean(firebaseUser && settings.auth.mode === 'google' && !settings.airGap)}
+        lang={settings.lang}
+        roomId={settings.collabSessionId}
+        userUid={firebaseUser?.uid || settings.auth.uid || 'local_host'}
+        userName={firebaseUser?.displayName || settings.auth.displayName || 'Anfitrión'}
+        messages={teamMessages}
+        onSendMessage={sendTeamMessage}
+        onClose={() => setTeamCallOpen(false)}
+        onNotify={notify}
         onHaptic={haptic}
       />
 

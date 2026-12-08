@@ -140,6 +140,8 @@ test('trimRestorePoints caps stored points at 5 most recent and returns pruned I
       voice_logs: [],
       settings: [TEST_SETTINGS],
       collaborators: [],
+      spreadsheets: [],
+      mindmaps: [],
     },
   };
   const points: PreSyncRestorePoint[] = Array.from({ length: 7 }, (_, i) => ({
@@ -216,6 +218,8 @@ test('mergeLocalAndCloudSnapshots merges PC and Mobile updates without losing of
       voice_logs: [],
       settings: [{ ...TEST_SETTINGS, airGap: true }],
       collaborators: [],
+      spreadsheets: [],
+      mindmaps: [],
     },
   };
 

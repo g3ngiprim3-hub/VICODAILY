@@ -6,46 +6,61 @@ interface VicoLogoProps {
 }
 
 export const VicoLogo: React.FC<VicoLogoProps> = ({ size = 34, className = '' }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 64 64"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    className={`shrink-0 ${className}`}
-    aria-hidden="true"
-  >
-    <defs>
-      <linearGradient id="vicoBg" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#0f172a" />
-        <stop offset="55%" stopColor="#1e3a8a" />
-        <stop offset="100%" stopColor="#0891b2" />
-      </linearGradient>
-      <linearGradient id="vicoTop" x1="16" y1="12" x2="48" y2="28" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#a5f3fc" />
-        <stop offset="100%" stopColor="#818cf8" />
-      </linearGradient>
-      <linearGradient id="vicoLeft" x1="14" y1="26" x2="32" y2="54" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#22d3ee" />
-        <stop offset="100%" stopColor="#4f46e5" />
-      </linearGradient>
-      <linearGradient id="vicoRight" x1="32" y1="26" x2="50" y2="54" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#38bdf8" />
-        <stop offset="100%" stopColor="#312e81" />
-      </linearGradient>
-    </defs>
-    <rect width="64" height="64" rx="16" fill="url(#vicoBg)" />
-    <rect x="2" y="2" width="60" height="60" rx="14" stroke="#67e8f9" strokeOpacity="0.28" strokeWidth="1.2" />
-    <polygon points="32,10 51,25 32,29 13,25" fill="url(#vicoTop)" />
-    <polygon points="13,25 32,29 32,54" fill="url(#vicoLeft)" />
-    <polygon points="51,25 32,29 32,54" fill="url(#vicoRight)" />
-    <polygon points="32,14 44,24 32,27 20,24" fill="#ffffff" fillOpacity="0.34" />
-    <rect x="24" y="32" width="16" height="11" rx="2.5" fill="#0f172a" fillOpacity="0.58" stroke="#cffafe" strokeWidth="1.2" />
-    <line x1="24" y1="35.8" x2="40" y2="35.8" stroke="#cffafe" strokeWidth="1" />
-    <circle cx="28" cy="39.2" r="1.1" fill="#67e8f9" />
-    <circle cx="32" cy="39.2" r="1.1" fill="#ffffff" />
-    <circle cx="36" cy="39.2" r="1.1" fill="#a5b4fc" />
-  </svg>
+  <span className={`vico-logo-interactive shrink-0 ${className}`}>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="vicoBg" x1="4" y1="4" x2="60" y2="60" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#0f172a" />
+          <stop offset="55%" stopColor="#1e3a8a" />
+          <stop offset="100%" stopColor="#0891b2" />
+        </linearGradient>
+        <linearGradient id="vicoTop" x1="16" y1="12" x2="48" y2="28" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#a5f3fc" />
+          <stop offset="100%" stopColor="#818cf8" />
+        </linearGradient>
+        <linearGradient id="vicoLeft" x1="14" y1="26" x2="32" y2="54" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#22d3ee" />
+          <stop offset="100%" stopColor="#4f46e5" />
+        </linearGradient>
+        <linearGradient id="vicoRight" x1="32" y1="26" x2="50" y2="54" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#38bdf8" />
+          <stop offset="100%" stopColor="#312e81" />
+        </linearGradient>
+        <linearGradient id="vicoShimmer" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#ffffff" stopOpacity="0" />
+          <stop offset="45%" stopColor="#ffffff" stopOpacity="0.48" />
+          <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+          <animateTransform
+            attributeName="gradientTransform"
+            type="translate"
+            from="-1 0"
+            to="2 0"
+            dur="3.6s"
+            repeatCount="indefinite"
+          />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" rx="16" fill="url(#vicoBg)" />
+      <rect x="2" y="2" width="60" height="60" rx="14" stroke="#67e8f9" strokeOpacity="0.34" strokeWidth="1.2" />
+      <polygon points="32,10 51,25 32,29 13,25" fill="url(#vicoTop)" />
+      <polygon points="13,25 32,29 32,54" fill="url(#vicoLeft)" />
+      <polygon points="51,25 32,29 32,54" fill="url(#vicoRight)" />
+      <polygon points="32,10 51,25 32,54 13,25" fill="url(#vicoShimmer)" opacity="0.55" />
+      <polygon points="32,14 44,24 32,27 20,24" fill="#ffffff" fillOpacity="0.34" />
+      <rect x="24" y="32" width="16" height="11" rx="2.5" fill="#0f172a" fillOpacity="0.64" stroke="#cffafe" strokeWidth="1.2" />
+      <line x1="24" y1="35.8" x2="40" y2="35.8" stroke="#cffafe" strokeWidth="1" />
+      <circle cx="28" cy="39.2" r="1.35" fill="#34d399" className="vico-dot-load" style={{ animationDelay: '0s' }} />
+      <circle cx="32" cy="39.2" r="1.35" fill="#facc15" className="vico-dot-load" style={{ animationDelay: '0.24s' }} />
+      <circle cx="36" cy="39.2" r="1.35" fill="#c084fc" className="vico-dot-load" style={{ animationDelay: '0.48s' }} />
+    </svg>
+  </span>
 );
 
 interface DiamondCrystalSvgProps {

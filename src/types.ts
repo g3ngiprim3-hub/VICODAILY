@@ -191,11 +191,140 @@ export interface Collaborator {
   id: string;
   name: string;
   email: string;
+  phone?: string;
+  channel?: 'email' | 'whatsapp' | 'google';
   role: RoleType;
-  status: 'online' | 'invited' | 'offline';
+  status: 'online' | 'invited' | 'pending' | 'offline';
   joinedAt: number;
   color: string;
+  verifyCode?: string;
+  uid?: string;
   updatedAt?: number;
+}
+
+export interface SavedContact {
+  id: string;
+  name: string;
+  email?: string;
+  phone?: string;
+  preferredRole: RoleType;
+  channel: 'email' | 'whatsapp' | 'google';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CollabRoom {
+  id: string;
+  name: string;
+  topic?: string;
+  ownerUid: string;
+  ownerEmail: string;
+  ownerName: string;
+  maxParticipants: number;
+  requireLogin: boolean;
+  defaultRole: RoleType;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RoomLiveScreenState {
+  roomId: string;
+  adminUid: string;
+  adminName: string;
+  activeSection: AppSection;
+  activeSummary: string;
+  pointerX?: number;
+  pointerY?: number;
+  boardCards: Array<{ id: string; author: string; text: string; time: string }>;
+  updatedAt: number;
+}
+
+export type TeamChatAttachmentKind = 'image' | 'code' | 'document';
+
+export interface TeamChatAttachmentMeta {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: TeamChatAttachmentKind;
+  inlinePreview?: string; // optional tiny thumbnail or metadata
+}
+
+export interface TeamChatMessage {
+  id: string;
+  roomId: string;
+  senderUid: string;
+  senderName: string;
+  senderEmail?: string;
+  senderRole: RoleType;
+  text: string;
+  attachments?: TeamChatAttachmentMeta[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TeamChatCheckpoint {
+  id: string;
+  roomId: string;
+  label: string;
+  messageCount: number;
+  messages: TeamChatMessage[];
+  createdAt: number;
+}
+
+export interface SpreadsheetCellStyle {
+  bold?: boolean;
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  bg?: string;
+  color?: string;
+}
+
+export interface SpreadsheetSheet {
+  id: string;
+  name: string;
+  rows: number;
+  cols: number;
+  cells: Record<string, string>;
+  styles: Record<string, SpreadsheetCellStyle>;
+}
+
+export interface SpreadsheetDoc {
+  id: string;
+  title: string;
+  sheets: SpreadsheetSheet[];
+  activeSheetId: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MindMapNodeShape = 'pill' | 'card' | 'diamond' | 'hexagon';
+export type MindMapBranchStyle = 'bezier' | 'orthogonal' | 'straight';
+
+export interface MindMapNode {
+  id: string;
+  parentId: string | null;
+  text: string;
+  note?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number;
+  color: string;
+  shape: MindMapNodeShape;
+  fontSize?: number;
+  collapsed?: boolean;
+}
+
+export interface MindMapDoc {
+  id: string;
+  title: string;
+  templateId: string;
+  branchStyle: MindMapBranchStyle;
+  nodes: MindMapNode[];
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface CalendarCellEntry {
@@ -238,6 +367,8 @@ export interface DatabaseSnapshot {
     voice_logs: VoiceLog[];
     settings: AppSettings[];
     collaborators: Collaborator[];
+    spreadsheets: SpreadsheetDoc[];
+    mindmaps: MindMapDoc[];
   };
 }
 
@@ -252,6 +383,8 @@ export const STORE_NAMES = [
   'voice_logs',
   'settings',
   'collaborators',
+  'spreadsheets',
+  'mindmaps',
 ] as const;
 
 export type StoreName = (typeof STORE_NAMES)[number];

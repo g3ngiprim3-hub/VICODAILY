@@ -19,6 +19,7 @@ import {
   getFirestore,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -27,7 +28,16 @@ import {
   type DocumentChange,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { AuthSession, StoreName } from '../types';
+import type {
+  AuthSession,
+  CollabRoom,
+  Collaborator,
+  RoleType,
+  RoomLiveScreenState,
+  SavedContact,
+  StoreName,
+  TeamChatMessage,
+} from '../types';
 import {
   getRecordTimestamp,
   sanitizeForFirestorePayload,
@@ -345,3 +355,420 @@ export function subscribeCloudWorkspace(
     }
   );
 }
+
+// ---------- Saved Team Contacts (Owner-isolated) ----------
+
+export async function upsertSavedContactCloud(uid: string, contact: SavedContact): Promise<void> {
+  const safeId = contact.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `users/${uid}/contacts/${safeId}`;
+  const ref = doc(db, 'users', uid, 'contacts', safeId);
+  try {
+    const snap = await getDoc(ref);
+    const payload: Record<string, unknown> = {
+      ownerId: uid,
+      id: safeId,
+      name: contact.name.slice(0, 160),
+      preferredRole: contact.preferredRole,
+      channel: contact.channel,
+      updatedAt: serverTimestamp(),
+    };
+    if (contact.email) payload.email = contact.email.slice(0, 320);
+    if (contact.phone) payload.phone = contact.phone.slice(0, 40);
+    if (!snap.exists()) {
+      payload.createdAt = serverTimestamp();
+      await setDoc(ref, payload);
+    } else {
+      payload.createdAt = snap.data().createdAt || serverTimestamp();
+      await updateDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteSavedContactCloud(uid: string, contactId: string): Promise<void> {
+  const safeId = contactId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `users/${uid}/contacts/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'contacts', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeSavedContactsCloud(
+  uid: string,
+  onContacts: (list: SavedContact[]) => void
+): () => void {
+  if (!auth.currentUser) return () => {};
+  const q = query(collection(db, 'users', uid, 'contacts'), where('ownerId', '==', uid), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: SavedContact[] = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        list.push({
+          id: d.id,
+          name: String(data.name || ''),
+          email: data.email ? String(data.email) : undefined,
+          phone: data.phone ? String(data.phone) : undefined,
+          preferredRole: (data.preferredRole || 'viewer') as RoleType,
+          channel: (data.channel || 'email') as 'email' | 'whatsapp' | 'google',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+      });
+      onContacts(list);
+    },
+    (err) => console.warn('Saved contacts listener paused:', err)
+  );
+}
+
+// ---------- Collaborative Rooms & RBAC Governance ----------
+
+export async function saveCollabRoomCloud(room: CollabRoom): Promise<void> {
+  const safeId = room.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeId}`;
+  const ref = doc(db, 'rooms', safeId);
+  try {
+    const snap = await getDoc(ref);
+    const payload: Record<string, unknown> = {
+      id: safeId,
+      name: room.name.slice(0, 120),
+      ownerUid: room.ownerUid,
+      ownerEmail: room.ownerEmail.slice(0, 320),
+      ownerName: room.ownerName.slice(0, 160),
+      maxParticipants: Math.max(2, Math.min(50, Math.round(room.maxParticipants || 10))),
+      requireLogin: room.requireLogin,
+      defaultRole: room.defaultRole,
+      updatedAt: serverTimestamp(),
+    };
+    if (room.topic) payload.topic = room.topic.slice(0, 300);
+    if (!snap.exists()) {
+      payload.createdAt = serverTimestamp();
+      await setDoc(ref, payload);
+    } else {
+      payload.createdAt = snap.data().createdAt || serverTimestamp();
+      await updateDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCollabRoomCloud(roomId: string): Promise<void> {
+  const safeId = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeOwnedRoomsCloud(
+  ownerUid: string,
+  onRooms: (rooms: CollabRoom[]) => void
+): () => void {
+  if (!auth.currentUser) return () => {};
+  const q = query(collection(db, 'rooms'), where('ownerUid', '==', ownerUid), limit(40));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const out: CollabRoom[] = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        out.push({
+          id: d.id,
+          name: String(data.name || d.id),
+          topic: data.topic ? String(data.topic) : undefined,
+          ownerUid: String(data.ownerUid || ownerUid),
+          ownerEmail: String(data.ownerEmail || ''),
+          ownerName: String(data.ownerName || ''),
+          maxParticipants: Number(data.maxParticipants || 10),
+          requireLogin: data.requireLogin !== false,
+          defaultRole: (data.defaultRole || 'viewer') as RoleType,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+      });
+      onRooms(out);
+    },
+    (err) => console.warn('Rooms listener paused:', err)
+  );
+}
+
+export function subscribeRoomDocCloud(
+  roomId: string,
+  onRoom: (room: CollabRoom | null) => void
+): () => void {
+  if (!auth.currentUser) return () => {};
+  const safeId = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return onSnapshot(
+    doc(db, 'rooms', safeId),
+    (snap) => {
+      if (!snap.exists()) {
+        onRoom(null);
+        return;
+      }
+      const data = snap.data();
+      onRoom({
+        id: snap.id,
+        name: String(data.name || snap.id),
+        topic: data.topic ? String(data.topic) : undefined,
+        ownerUid: String(data.ownerUid || ''),
+        ownerEmail: String(data.ownerEmail || ''),
+        ownerName: String(data.ownerName || ''),
+        maxParticipants: Number(data.maxParticipants || 10),
+        requireLogin: data.requireLogin !== false,
+        defaultRole: (data.defaultRole || 'viewer') as RoleType,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    },
+    (err) => console.warn('Active room doc listener paused:', err)
+  );
+}
+
+export async function upsertRoomMemberCloud(roomId: string, member: Collaborator): Promise<void> {
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeMember = (member.uid || member.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeRoom}/members/${safeMember}`;
+  const ref = doc(db, 'rooms', safeRoom, 'members', safeMember);
+  try {
+    const payload: Record<string, unknown> = {
+      uid: safeMember,
+      name: member.name.slice(0, 160),
+      email: (member.email || '').slice(0, 320),
+      role: member.role,
+      status: member.status,
+      color: member.color || '#0284c7',
+      joinedAt: member.joinedAt || Date.now(),
+      updatedAt: serverTimestamp(),
+    };
+    if (member.phone) payload.phone = member.phone.slice(0, 40);
+    if (member.channel) payload.channel = member.channel;
+    if (member.verifyCode) payload.verifyCode = member.verifyCode.slice(0, 24);
+    await setDoc(ref, payload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteRoomMemberCloud(roomId: string, memberId: string): Promise<void> {
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeMember = memberId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeRoom}/members/${safeMember}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', safeRoom, 'members', safeMember));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeRoomMembersCloud(
+  roomId: string,
+  onMembers: (list: Collaborator[]) => void
+): () => void {
+  if (!auth.currentUser) return () => {};
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const q = query(collection(db, 'rooms', safeRoom, 'members'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: Collaborator[] = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        list.push({
+          id: d.id,
+          uid: String(data.uid || d.id),
+          name: String(data.name || 'Guest'),
+          email: String(data.email || ''),
+          phone: data.phone ? String(data.phone) : undefined,
+          channel: (data.channel || 'google') as 'email' | 'whatsapp' | 'google',
+          role: (data.role || 'viewer') as RoleType,
+          status: (data.status || 'pending') as Collaborator['status'],
+          verifyCode: data.verifyCode ? String(data.verifyCode) : undefined,
+          color: String(data.color || '#0284c7'),
+          joinedAt: Number(data.joinedAt || Date.now()),
+        });
+      });
+      onMembers(list);
+    },
+    (err) => console.warn('Room members listener paused:', err)
+  );
+}
+
+// ---------- Team Chat & Live Admin Screen Mirror ----------
+
+export async function sendTeamChatMessageCloud(roomId: string, msg: TeamChatMessage): Promise<void> {
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeMsgId = msg.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeRoom}/messages/${safeMsgId}`;
+  try {
+    const cleanAttachments = (msg.attachments || []).map((a) => ({
+      id: a.id,
+      name: a.name.slice(0, 160),
+      mimeType: a.mimeType.slice(0, 100),
+      size: a.size,
+      kind: a.kind,
+      inlinePreview: a.inlinePreview ? a.inlinePreview.slice(0, 32000) : '',
+    }));
+    await setDoc(doc(db, 'rooms', safeRoom, 'messages', safeMsgId), {
+      id: safeMsgId,
+      roomId: safeRoom,
+      senderUid: msg.senderUid,
+      senderName: msg.senderName.slice(0, 120),
+      senderEmail: (msg.senderEmail || '').slice(0, 320),
+      senderRole: msg.senderRole,
+      text: msg.text.slice(0, 16000),
+      attachments: cleanAttachments,
+      clientCreatedAt: msg.createdAt,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeTeamChatCloud(
+  roomId: string,
+  onMessages: (msgs: TeamChatMessage[]) => void
+): () => void {
+  if (!auth.currentUser) return () => {};
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const q = query(
+    collection(db, 'rooms', safeRoom, 'messages'),
+    orderBy('clientCreatedAt', 'asc'),
+    limit(150)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const out: TeamChatMessage[] = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        out.push({
+          id: d.id,
+          roomId: String(data.roomId || safeRoom),
+          senderUid: String(data.senderUid || ''),
+          senderName: String(data.senderName || 'User'),
+          senderEmail: data.senderEmail ? String(data.senderEmail) : undefined,
+          senderRole: (data.senderRole || 'viewer') as RoleType,
+          text: String(data.text || ''),
+          attachments: Array.isArray(data.attachments) ? data.attachments : [],
+          createdAt: Number(data.clientCreatedAt || Date.now()),
+          updatedAt: Number(data.clientCreatedAt || Date.now()),
+        });
+      });
+      onMessages(out);
+    },
+    (err) => console.warn('Team chat listener paused:', err)
+  );
+}
+
+export async function publishRoomLiveStateCloud(state: RoomLiveScreenState): Promise<void> {
+  const safeRoom = state.roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeRoom}/live_state/current`;
+  try {
+    await setDoc(doc(db, 'rooms', safeRoom, 'live_state', 'current'), {
+      roomId: safeRoom,
+      adminUid: state.adminUid,
+      adminName: state.adminName.slice(0, 120),
+      activeSection: state.activeSection,
+      activeSummary: state.activeSummary.slice(0, 300),
+      boardCards: state.boardCards.slice(0, 40),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeRoomLiveStateCloud(
+  roomId: string,
+  onState: (state: RoomLiveScreenState | null) => void
+): () => void {
+  if (!auth.currentUser) return () => {};
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  return onSnapshot(
+    doc(db, 'rooms', safeRoom, 'live_state', 'current'),
+    (snap) => {
+      if (!snap.exists()) {
+        onState(null);
+        return;
+      }
+      const data = snap.data();
+      onState({
+        roomId: safeRoom,
+        adminUid: String(data.adminUid || ''),
+        adminName: String(data.adminName || ''),
+        activeSection: (data.activeSection || 'collab') as RoomLiveScreenState['activeSection'],
+        activeSummary: String(data.activeSummary || ''),
+        boardCards: Array.isArray(data.boardCards) ? data.boardCards : [],
+        updatedAt: Date.now(),
+      });
+    },
+    (err) => console.warn('Room live state listener paused:', err)
+  );
+}
+
+// ---------- Ephemeral WebRTC Video/Audio Signaling ----------
+
+export async function sendRoomSignalCloud(
+  roomId: string,
+  signalId: string,
+  senderUid: string,
+  senderName: string,
+  kind: 'offer' | 'answer' | 'ice' | 'hangup',
+  payload: Record<string, unknown>
+): Promise<void> {
+  if (!auth.currentUser) return;
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeSig = signalId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  try {
+    await setDoc(doc(db, 'rooms', safeRoom, 'signals', safeSig), {
+      senderUid,
+      senderName: senderName.slice(0, 120),
+      kind,
+      payload,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('WebRTC signal skipped:', err);
+  }
+}
+
+export function subscribeRoomSignalsCloud(
+  roomId: string,
+  onSignal: (sig: {
+    id: string;
+    senderUid: string;
+    senderName: string;
+    kind: 'offer' | 'answer' | 'ice' | 'hangup';
+    payload: Record<string, unknown>;
+  }) => void
+): () => void {
+  if (!auth.currentUser) return () => {};
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const q = query(collection(db, 'rooms', safeRoom, 'signals'), limit(40));
+  return onSnapshot(
+    q,
+    (snap) => {
+      snap.docChanges().forEach((ch) => {
+        if (ch.type !== 'added') return;
+        const data = ch.doc.data();
+        onSignal({
+          id: ch.doc.id,
+          senderUid: String(data.senderUid || ''),
+          senderName: String(data.senderName || ''),
+          kind: data.kind as 'offer' | 'answer' | 'ice' | 'hangup',
+          payload: (data.payload || {}) as Record<string, unknown>,
+        });
+      });
+    },
+    (err) => console.warn('WebRTC signals listener paused:', err)
+  );
+}
+

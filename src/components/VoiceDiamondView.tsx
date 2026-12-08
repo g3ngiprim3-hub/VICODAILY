@@ -1,16 +1,27 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  FileSpreadsheet,
+  GitBranch,
   Layers,
   Mic,
   PictureInPicture2,
   Play,
   Search,
   Send,
+  Users,
   Volume2,
   X,
 } from 'lucide-react';
-import type { LangCode, VoiceLog } from '../types';
+import type {
+  LangCode,
+  MindMapDoc,
+  RoleType,
+  SpreadsheetDoc,
+  TeamChatCheckpoint,
+  TeamChatMessage,
+  VoiceLog,
+} from '../types';
 import type { Translations } from '../data/i18n';
 import {
   VOICE_COMMANDS_150,
@@ -19,6 +30,9 @@ import {
   type VoiceIntent,
 } from '../utils/nlp';
 import { DiamondCrystalSvg } from './VicoLogo';
+import { BrainSpreadsheets } from './BrainSpreadsheets';
+import { BrainMindMap } from './BrainMindMap';
+import { BrainTeamBlock } from './TeamChatFloatingWidget';
 
 interface SpeechRecognitionLike {
   lang: string;
@@ -359,8 +373,29 @@ interface VoiceDiamondViewProps {
   floatingDiamond: boolean;
   canEdit: boolean;
   lastResult: ParsedVoiceCommand | null;
+  roomId: string;
+  userUid: string;
+  userName: string;
+  userEmail: string;
+  activeRole: RoleType;
+  isRoomAdmin: boolean;
+  teamMessages: TeamChatMessage[];
+  teamCheckpoints: TeamChatCheckpoint[];
+  callActive: boolean;
+  spreadsheets: SpreadsheetDoc[];
+  mindmaps: MindMapDoc[];
   onExecuteTranscript: (transcript: string) => void;
   onToggleFloatingDiamond: () => void;
+  onSendTeamMessage: (msg: TeamChatMessage) => void;
+  onDeleteTeamMessage: (id: string) => void;
+  onClearLocalTeamMessages: () => void;
+  onSaveTeamCheckpoint: (cp: TeamChatCheckpoint) => void;
+  onRestoreTeamCheckpoint: (cp: TeamChatCheckpoint) => void;
+  onOpenVideoCall: () => void;
+  onSaveSpreadsheet: (doc: SpreadsheetDoc) => void;
+  onDeleteSpreadsheet: (id: string) => void;
+  onSaveMindMap: (doc: MindMapDoc) => void;
+  onDeleteMindMap: (id: string) => void;
   onHaptic: () => void;
   onNotify: (msg: string) => void;
 }
@@ -372,12 +407,33 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
   floatingDiamond,
   canEdit,
   lastResult,
+  roomId,
+  userUid,
+  userName,
+  userEmail,
+  activeRole,
+  isRoomAdmin,
+  teamMessages,
+  teamCheckpoints,
+  callActive,
+  spreadsheets,
+  mindmaps,
   onExecuteTranscript,
   onToggleFloatingDiamond,
+  onSendTeamMessage,
+  onDeleteTeamMessage,
+  onClearLocalTeamMessages,
+  onSaveTeamCheckpoint,
+  onRestoreTeamCheckpoint,
+  onOpenVideoCall,
+  onSaveSpreadsheet,
+  onDeleteSpreadsheet,
+  onSaveMindMap,
+  onDeleteMindMap,
   onHaptic,
   onNotify,
 }) => {
-  const [tab, setTab] = useState<'studio' | 'commands'>('studio');
+  const [tab, setTab] = useState<'studio' | 'commands' | 'team' | 'excel' | 'mindmap'>('studio');
   const [isListening, setIsListening] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [textInput, setTextInput] = useState('');
@@ -552,7 +608,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
           <h1 className="font-display font-bold text-2xl sm:text-3xl tracking-tight">
-            {t.voice.title}
+            Brain · {t.voice.title}
           </h1>
           <p className="text-sm mt-1" style={{ color: 'var(--vico-text-muted)' }}>
             {t.voice.subtitle}
@@ -590,9 +646,9 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
         </div>
       </div>
 
-      {/* Mode Tabs */}
+      {/* Brain Workspace Mode Tabs */}
       <div
-        className="inline-flex p-1 rounded-xl border"
+        className="inline-flex flex-wrap gap-1 p-1 rounded-xl border max-w-full"
         style={{ background: 'var(--vico-surface)', borderColor: 'var(--vico-border)' }}
       >
         <button
@@ -601,14 +657,15 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
             onHaptic();
             setTab('studio');
           }}
-          className="px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer"
+          className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center gap-1.5"
           style={
             tab === 'studio'
               ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
               : { color: 'var(--vico-text-muted)' }
           }
         >
-          {t.voice.studioTab}
+          <Mic className="w-3.5 h-3.5" />
+          <span>{t.voice.studioTab}</span>
         </button>
         <button
           type="button"
@@ -617,7 +674,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
             setTab('commands');
           }}
           data-testid="voice-commands-tab"
-          className="px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer"
+          className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer"
           style={
             tab === 'commands'
               ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
@@ -626,9 +683,105 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
         >
           {t.voice.commandsTab}
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            onHaptic();
+            setTab('team');
+          }}
+          data-testid="brain-team-tab"
+          className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center gap-1.5"
+          style={
+            tab === 'team'
+              ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+              : { color: 'var(--vico-text-muted)' }
+          }
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>Team</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onHaptic();
+            setTab('excel');
+          }}
+          data-testid="brain-excel-tab"
+          className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center gap-1.5"
+          style={
+            tab === 'excel'
+              ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+              : { color: 'var(--vico-text-muted)' }
+          }
+        >
+          <FileSpreadsheet className="w-3.5 h-3.5" />
+          <span>Excel</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onHaptic();
+            setTab('mindmap');
+          }}
+          data-testid="brain-mindmap-tab"
+          className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center gap-1.5"
+          style={
+            tab === 'mindmap'
+              ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+              : { color: 'var(--vico-text-muted)' }
+          }
+        >
+          <GitBranch className="w-3.5 h-3.5" />
+          <span>{lang === 'zh' ? '4K 脑图' : lang === 'en' ? '4K Mind Maps' : 'Mapas 4K'}</span>
+        </button>
       </div>
 
-      {tab === 'studio' ? (
+      {tab === 'team' ? (
+        <BrainTeamBlock
+          t={t}
+          lang={lang}
+          roomId={roomId}
+          userUid={userUid}
+          userName={userName}
+          userEmail={userEmail}
+          activeRole={activeRole}
+          isRoomAdmin={isRoomAdmin}
+          canSendChat={activeRole !== 'viewer' || isRoomAdmin}
+          messages={teamMessages}
+          checkpoints={teamCheckpoints}
+          callActive={callActive}
+          onSendMessage={onSendTeamMessage}
+          onDeleteMessage={onDeleteTeamMessage}
+          onClearLocalMessages={onClearLocalTeamMessages}
+          onSaveCheckpoint={onSaveTeamCheckpoint}
+          onRestoreCheckpoint={onRestoreTeamCheckpoint}
+          onOpenVideoCall={onOpenVideoCall}
+          onNotify={onNotify}
+          onHaptic={onHaptic}
+        />
+      ) : tab === 'excel' ? (
+        <BrainSpreadsheets
+          t={t}
+          lang={lang}
+          docs={spreadsheets}
+          canEdit={canEdit}
+          onSaveDoc={onSaveSpreadsheet}
+          onDeleteDoc={onDeleteSpreadsheet}
+          onNotify={onNotify}
+          onHaptic={onHaptic}
+        />
+      ) : tab === 'mindmap' ? (
+        <BrainMindMap
+          t={t}
+          lang={lang}
+          maps={mindmaps}
+          canEdit={canEdit}
+          onSaveMap={onSaveMindMap}
+          onDeleteMap={onDeleteMindMap}
+          onNotify={onNotify}
+          onHaptic={onHaptic}
+        />
+      ) : tab === 'studio' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Interactive 3D Diamond Walkie-Talkie Stage */}
           <section className="lg:col-span-6 vico-glass rounded-2xl p-6 sm:p-8 flex flex-col items-center text-center space-y-5">

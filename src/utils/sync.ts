@@ -167,6 +167,8 @@ export function mergeLocalAndCloudSnapshots(
     voice_logs: [],
     settings: [],
     collaborators: [],
+    spreadsheets: [],
+    mindmaps: [],
   };
 
   const itemsToPush: Array<{ store: StoreName; item: Record<string, unknown> & { id: string } }> = [];
