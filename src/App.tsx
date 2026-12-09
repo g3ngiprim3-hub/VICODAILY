@@ -7,6 +7,7 @@ import type {
   AppSection,
   AppSettings,
   AuthSession,
+  BrainAgentCheckpoint,
   CollabRoom,
   Collaborator,
   DatabaseSnapshot,
@@ -40,6 +41,7 @@ import {
 import { pickNextSublemaIndex } from './data/sublemas';
 import {
   dbBulkPut,
+  dbClearStore,
   dbCreateRestorePoint,
   dbDelete,
   dbDeleteRestorePoint,
@@ -57,6 +59,11 @@ import { playHapticClick } from './utils/audio';
 import { formatLocalDateKey, formatLocalDateTimeInput, generateId, isRoleAllowed } from './utils/core';
 import { parseVoiceCommand, speakConfirmation, type ParsedVoiceCommand } from './utils/nlp';
 import { installRealOfflinePack } from './utils/packs';
+import {
+  dispatchLockScreenNotification,
+  parseLocalDateTimeMs,
+  syncAlarmsToServiceWorker,
+} from './utils/notifications';
 import {
   checkGoogleRedirectResult,
   deleteCloudWorkspaceItem,
@@ -913,23 +920,47 @@ function AppWorkspace() {
     syncChannelRef.current?.postMessage({ type: 'REFRESH_STORE' });
   };
 
-  // Real-time background scheduler for Alarms & Reminders (checks every 2s)
+  // Sync upcoming Alarms & Reminders with Service Worker & OS triggers for mobile lock-screen delivery
   useEffect(() => {
     if (!ready) return;
-    const id = window.setInterval(() => {
+    void syncAlarmsToServiceWorker(alarms, reminders, settings.lang);
+  }, [ready, alarms, reminders, settings.lang]);
+
+  // Real-time background scheduler + wake/visibility catch-up for Alarms & Reminders
+  useEffect(() => {
+    if (!ready) return;
+    const checkDueAlerts = () => {
       if (activeAlarmPopup) return;
       const now = new Date();
       const nowMs = now.getTime();
       const nowKey = formatLocalDateTimeInput(now);
+      const wakeGraceMs = 5 * 60 * 1000;
 
       for (const a of alarms) {
         if (!a.enabled) continue;
-        const snoozeDue = a.snoozedUntil && nowMs >= a.snoozedUntil;
+        const snoozeDue = Boolean(a.snoozedUntil && nowMs >= a.snoozedUntil);
         const exactDue = a.dateTime === nowKey && a.lastTriggeredKey !== nowKey;
-        if (snoozeDue || exactDue) {
+        const targetMs = parseLocalDateTimeMs(a.dateTime);
+        const missedWhileLocked =
+          Boolean(
+            targetMs &&
+              nowMs >= targetMs &&
+              nowMs - targetMs <= wakeGraceMs &&
+              !a.lastTriggeredKey
+          );
+
+        if (snoozeDue || exactDue || missedWhileLocked) {
           const updated: AlarmItem = { ...a, lastTriggeredKey: nowKey, snoozedUntil: undefined };
           setAlarms((prev) => prev.map((x) => (x.id === a.id ? updated : x)));
           dbPut('alarms', updated).catch(() => undefined);
+          void dispatchLockScreenNotification({
+            id: a.id,
+            kind: 'alarm',
+            title: a.title,
+            body: `${nowKey.replace('T', ' ')} — ${a.description || a.title}`,
+            tag: `vico-alarm-${a.id}`,
+            turnOffLabel: I18N[settings.lang].alarms.turnOff,
+          });
           setActiveAlarmPopup({
             id: a.id,
             kind: 'alarm',
@@ -944,12 +975,24 @@ function AppWorkspace() {
 
       for (const r of reminders) {
         if (r.completed) continue;
-        const snoozeDue = r.snoozedUntil && nowMs >= r.snoozedUntil;
+        const snoozeDue = Boolean(r.snoozedUntil && nowMs >= r.snoozedUntil);
         const exactDue = r.dateTime === nowKey && !r.triggered;
-        if (snoozeDue || exactDue) {
+        const targetMs = parseLocalDateTimeMs(r.dateTime);
+        const missedWhileLocked =
+          Boolean(targetMs && nowMs >= targetMs && nowMs - targetMs <= wakeGraceMs && !r.triggered);
+
+        if (snoozeDue || exactDue || missedWhileLocked) {
           const updated: ReminderItem = { ...r, triggered: true, snoozedUntil: undefined };
           setReminders((prev) => prev.map((x) => (x.id === r.id ? updated : x)));
           dbPut('reminders', updated).catch(() => undefined);
+          void dispatchLockScreenNotification({
+            id: r.id,
+            kind: 'reminder',
+            title: r.title,
+            body: `${nowKey.replace('T', ' ')} — ${r.description || r.title}`,
+            tag: `vico-reminder-${r.id}`,
+            turnOffLabel: I18N[settings.lang].alarms.turnOff,
+          });
           setActiveAlarmPopup({
             id: r.id,
             kind: 'reminder',
@@ -961,9 +1004,22 @@ function AppWorkspace() {
           return;
         }
       }
-    }, 2000);
-    return () => window.clearInterval(id);
-  }, [ready, alarms, reminders, activeAlarmPopup]);
+    };
+
+    checkDueAlerts();
+    const id = window.setInterval(checkDueAlerts, 2000);
+    const onWake = () => {
+      if (document.visibilityState === 'visible') checkDueAlerts();
+    };
+    window.addEventListener('focus', checkDueAlerts);
+    document.addEventListener('visibilitychange', onWake);
+
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', checkDueAlerts);
+      document.removeEventListener('visibilitychange', onWake);
+    };
+  }, [ready, alarms, reminders, activeAlarmPopup, settings.lang]);
 
   const t = I18N[settings.lang];
   const canEdit = isRoleAllowed(settings.activeRole, 'edit_workspace');
@@ -1381,6 +1437,30 @@ function AppWorkspace() {
       scheduleCloudDelete('mindmaps', id);
     },
     [scheduleCloudDelete]
+  );
+
+  const restoreBrainCheckpoint = useCallback(
+    (cp: BrainAgentCheckpoint) => {
+      if (cp.spreadsheetsSnapshot) {
+        setSpreadsheets(cp.spreadsheetsSnapshot);
+        void dbClearStore('spreadsheets')
+          .then(() => dbBulkPut('spreadsheets', cp.spreadsheetsSnapshot!))
+          .catch(() => undefined);
+        cp.spreadsheetsSnapshot.forEach((doc) =>
+          scheduleCloudUpsert('spreadsheets', doc as unknown as Record<string, unknown> & { id: string }, 1200)
+        );
+      }
+      if (cp.mindmapsSnapshot) {
+        setMindmaps(cp.mindmapsSnapshot);
+        void dbClearStore('mindmaps')
+          .then(() => dbBulkPut('mindmaps', cp.mindmapsSnapshot!))
+          .catch(() => undefined);
+        cp.mindmapsSnapshot.forEach((doc) =>
+          scheduleCloudUpsert('mindmaps', doc as unknown as Record<string, unknown> & { id: string }, 1200)
+        );
+      }
+    },
+    [scheduleCloudUpsert]
   );
 
   // Rooms, Saved Contacts, & Team Chat
@@ -1843,6 +1923,9 @@ function AppWorkspace() {
           <VoiceDiamondView
             t={t}
             lang={settings.lang}
+            airGap={settings.airGap}
+            multiApiConfig={settings.multiApi}
+            localAiConfig={settings.localAi}
             logs={voiceLogs}
             floatingDiamond={settings.floatingDiamond}
             canEdit={canEdit}
@@ -1858,6 +1941,7 @@ function AppWorkspace() {
             callActive={teamCallOpen}
             spreadsheets={spreadsheets}
             mindmaps={mindmaps}
+            customMindMapTemplates={settings.customMindMapTemplates || []}
             onExecuteTranscript={executeVoiceTranscript}
             onToggleFloatingDiamond={() =>
               updateSettings({ floatingDiamond: !settings.floatingDiamond })
@@ -1874,6 +1958,22 @@ function AppWorkspace() {
             onDeleteSpreadsheet={deleteSpreadsheet}
             onSaveMindMap={saveMindMap}
             onDeleteMindMap={deleteMindMap}
+            onUpdateMultiApi={(multiApi) => updateSettings({ multiApi })}
+            onUpdateLocalAi={(localAi) => updateSettings({ localAi })}
+            onRestoreBrainCheckpoint={restoreBrainCheckpoint}
+            onSaveCustomMindMapTemplate={(tpl) =>
+              updateSettings({
+                customMindMapTemplates: [
+                  tpl,
+                  ...(settings.customMindMapTemplates || []).filter((x) => x.id !== tpl.id),
+                ],
+              })
+            }
+            onDeleteCustomMindMapTemplate={(id) =>
+              updateSettings({
+                customMindMapTemplates: (settings.customMindMapTemplates || []).filter((x) => x.id !== id),
+              })
+            }
             onHaptic={haptic}
             onNotify={notify}
           />

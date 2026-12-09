@@ -13,6 +13,7 @@ import type {
   SandboxCheckpoint,
 } from '../types';
 import { formatLocalDateKey } from '../utils/core';
+import { DEFAULT_LOCAL_AI_CONFIG } from '../utils/localAi';
 
 import crystalBannerUrl from '../assets/images/vico_banner_crystal_1796629724869.jpg';
 import oledBannerUrl from '../assets/images/vico_banner_oled_1796629724913.jpg';
@@ -45,6 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   activeRole: 'guest_admin',
   collabSessionId: 'VICO-ROOM-7492',
+  localAi: DEFAULT_LOCAL_AI_CONFIG,
 };
 
 export interface NewsArticleItem {

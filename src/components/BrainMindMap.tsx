@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  BookmarkPlus,
+  Bot,
   Download,
   GitBranch,
   LayoutTemplate,
@@ -17,6 +19,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type {
+  CustomMindMapTemplate,
   LangCode,
   MindMapBranchStyle,
   MindMapDoc,
@@ -31,9 +34,14 @@ interface BrainMindMapProps {
   t: Translations;
   lang: LangCode;
   maps: MindMapDoc[];
+  customTemplates?: CustomMindMapTemplate[];
   canEdit: boolean;
+  agentOpen?: boolean;
+  onToggleAgentDrawer?: () => void;
   onSaveMap: (doc: MindMapDoc) => void;
   onDeleteMap: (id: string) => void;
+  onSaveCustomTemplate?: (tpl: CustomMindMapTemplate) => void;
+  onDeleteCustomTemplate?: (id: string) => void;
   onNotify: (msg: string) => void;
   onHaptic: () => void;
 }
@@ -126,9 +134,14 @@ export function createStarterMindMap(lang: LangCode): MindMapDoc {
 export const BrainMindMap: React.FC<BrainMindMapProps> = ({
   lang,
   maps,
+  customTemplates = [],
   canEdit,
+  agentOpen,
+  onToggleAgentDrawer,
   onSaveMap,
   onDeleteMap,
+  onSaveCustomTemplate,
+  onDeleteCustomTemplate,
   onNotify,
   onHaptic,
 }) => {
@@ -150,6 +163,7 @@ export const BrainMindMap: React.FC<BrainMindMapProps> = ({
   const [pan, setPan] = useState({ x: 40, y: 20 });
   const [fullscreen, setFullscreen] = useState(false);
   const [showTemplatesModal, setShowTemplatesModal] = useState(false);
+  const [customTplName, setCustomTplName] = useState('');
 
   const historyRef = useRef<MindMapNode[][]>([]);
   const dragRef = useRef<{
@@ -194,6 +208,35 @@ export const BrainMindMap: React.FC<BrainMindMapProps> = ({
   }, [currentMap.nodes]);
 
   const handleApplyTemplate = (tplId: string) => {
+    const customTpl = customTemplates.find((t) => t.id === tplId);
+    if (customTpl && canEdit) {
+      onHaptic();
+      const now = Date.now();
+      const fresh: MindMapDoc = {
+        id: generateId('mmap'),
+        title: customTpl.name,
+        templateId: customTpl.id,
+        branchStyle: customTpl.branchStyle,
+        nodes: customTpl.nodes.map((n) => ({ ...n })),
+        createdAt: now,
+        updatedAt: now,
+      };
+      onSaveMap(fresh);
+      setSelectedMapId(fresh.id);
+      setSelectedNodeId(fresh.nodes[0]?.id || '');
+      setShowTemplatesModal(false);
+      setPan({ x: 30, y: 15 });
+      setZoom(0.92);
+      onNotify(
+        L(
+          `Plantilla "${customTpl.name}" cargada.`,
+          `Loaded "${customTpl.name}".`,
+          `已加载自定义模板「${customTpl.name}」。`
+        )
+      );
+      return;
+    }
+
     const tpl = templates.find((t) => t.id === tplId);
     if (!tpl || !canEdit) return;
     onHaptic();
@@ -214,6 +257,32 @@ export const BrainMindMap: React.FC<BrainMindMapProps> = ({
     setPan({ x: 30, y: 15 });
     setZoom(0.92);
     onNotify(L(`Plantilla "${tpl.name}" cargada.`, `Loaded "${tpl.name}".`, `已加载模板「${tpl.name}」。`));
+  };
+
+  const handleSaveAsCustomTemplate = (explicitName?: string) => {
+    if (!canEdit || !onSaveCustomTemplate) return;
+    onHaptic();
+    const name =
+      (explicitName || customTplName || currentMap.title).trim() ||
+      L('Mi Plantilla', 'My Template', '我的模板');
+    const custom: CustomMindMapTemplate = {
+      id: generateId('mmtpl'),
+      name,
+      category: L('Personalizada', 'Custom', '自定义'),
+      accent: currentMap.nodes[0]?.color || '#7c3aed',
+      branchStyle: currentMap.branchStyle,
+      nodes: currentMap.nodes.map((n) => ({ ...n })),
+      createdAt: Date.now(),
+    };
+    onSaveCustomTemplate(custom);
+    setCustomTplName('');
+    onNotify(
+      L(
+        `Plantilla "${name}" guardada en Plantillas.`,
+        `Saved "${name}" to Templates.`,
+        `已将「${name}」保存到模板库。`
+      )
+    );
   };
 
   const handleAddChildNode = () => {
@@ -471,18 +540,54 @@ export const BrainMindMap: React.FC<BrainMindMapProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
+          {onToggleAgentDrawer && (
+            <button
+              type="button"
+              onClick={() => {
+                onHaptic();
+                onToggleAgentDrawer();
+              }}
+              data-testid="mindmap-toggle-agent-btn"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer"
+              style={
+                agentOpen
+                  ? { background: '#7c3aed', color: '#ffffff', borderColor: 'transparent' }
+                  : { background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }
+              }
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span>{L('Agente AI', 'AI Agent', 'AI 助手')}</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
               onHaptic();
               setShowTemplatesModal(true);
             }}
+            data-testid="mindmap-templates-btn"
             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer"
             style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
           >
             <LayoutTemplate className="w-3.5 h-3.5 text-violet-500" />
-            <span>{L('20 Plantillas', '20 Templates', '20 预设模板')}</span>
+            <span>{L('Plantillas', 'Templates', '模板库')}</span>
           </button>
+
+          {onSaveCustomTemplate && (
+            <button
+              type="button"
+              disabled={!canEdit}
+              onClick={() => handleSaveAsCustomTemplate()}
+              data-testid="mindmap-save-template-btn"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer disabled:opacity-45"
+              style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+              title={L('Guardar mapa actual como plantilla reutilizable', 'Save current map as template', '将当前导图保存为模板')}
+            >
+              <BookmarkPlus className="w-3.5 h-3.5 text-sky-500" />
+              <span>{L('Guardar plantilla', 'Save template', '存为模板')}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -901,7 +1006,7 @@ export const BrainMindMap: React.FC<BrainMindMapProps> = ({
         </span>
       </div>
 
-      {/* 20 Predefined Templates Picker Modal (Portaled to body above SwitchDock) */}
+      {/* Predefined + Custom User Templates Picker Modal (Portaled to body above SwitchDock) */}
       {showTemplatesModal &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -912,9 +1017,18 @@ export const BrainMindMap: React.FC<BrainMindMapProps> = ({
           >
             <div className="vico-glass-strong w-full max-w-3xl max-h-[85vh] rounded-2xl p-5 flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-display font-bold text-lg">
-                  {L('20 Plantillas de Mapas Mentales', '20 Mind Map Templates', '20 套预设思维导图模板')}
-                </h3>
+                <div>
+                  <h3 className="font-display font-bold text-lg">
+                    {L('Plantillas de Mapas Mentales', 'Mind Map Templates', '思维导图模板库')}
+                  </h3>
+                  <p className="text-[11px] opacity-70">
+                    {L(
+                      `${templates.length} predefinidas · ${customTemplates.length} guardadas por ti`,
+                      `${templates.length} presets · ${customTemplates.length} saved by you`,
+                      `${templates.length} 套预设 · ${customTemplates.length} 套自定义保存`
+                    )}
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => setShowTemplatesModal(false)}
@@ -925,27 +1039,103 @@ export const BrainMindMap: React.FC<BrainMindMapProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 overflow-y-auto pr-1">
-                {templates.map((tpl, idx) => (
+              {/* Save Current Map as New User Template */}
+              {onSaveCustomTemplate && canEdit && (
+                <div
+                  className="flex items-center gap-2 flex-wrap p-2.5 rounded-xl border"
+                  style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+                >
+                  <input
+                    type="text"
+                    value={customTplName}
+                    onChange={(e) => setCustomTplName(e.target.value)}
+                    placeholder={L(
+                      'Nombre para guardar este mapa como plantilla...',
+                      'Name to save current map as a template...',
+                      '输入名称将当前导图存为新模板...'
+                    )}
+                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg text-xs border"
+                    style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
+                  />
                   <button
-                    key={tpl.id}
                     type="button"
-                    onClick={() => handleApplyTemplate(tpl.id)}
-                    className="p-3 rounded-xl border text-left hover:scale-[1.01] transition-transform cursor-pointer"
-                    style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+                    onClick={() => handleSaveAsCustomTemplate(customTplName)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
+                    style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono-code text-[10px] opacity-65">#{idx + 1}</span>
-                      <span
-                        className="text-[10px] px-2 py-0.5 rounded-full text-white font-semibold"
-                        style={{ background: tpl.accent }}
-                      >
-                        {tpl.category}
-                      </span>
-                    </div>
-                    <p className="font-display font-bold text-sm mt-1">{tpl.name}</p>
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                    <span>{L('Guardar actual como plantilla', 'Save as template', '保存为模板')}</span>
                   </button>
-                ))}
+                </div>
+              )}
+
+              <div className="overflow-y-auto pr-1 space-y-4">
+                {customTemplates.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-sky-500">
+                      {L('Tus Plantillas Guardadas', 'Your Saved Templates', '我保存的模板')}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {customTemplates.map((ctpl) => (
+                        <div
+                          key={ctpl.id}
+                          className="p-3 rounded-xl border flex items-start justify-between gap-2"
+                          style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border-strong)' }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleApplyTemplate(ctpl.id)}
+                            className="flex-1 text-left cursor-pointer min-w-0"
+                          >
+                            <span
+                              className="text-[10px] px-2 py-0.5 rounded-full text-white font-semibold"
+                              style={{ background: ctpl.accent || '#0284c7' }}
+                            >
+                              {ctpl.category}
+                            </span>
+                            <p className="font-display font-bold text-sm mt-1 truncate">{ctpl.name}</p>
+                            <p className="text-[10px] opacity-65">
+                              {ctpl.nodes.length} {L('nodos', 'nodes', '节点')}
+                            </p>
+                          </button>
+                          {onDeleteCustomTemplate && canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => onDeleteCustomTemplate(ctpl.id)}
+                              aria-label={L('Borrar plantilla', 'Delete template', '删除模板')}
+                              className="p-1 rounded text-rose-500 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {templates.map((tpl, idx) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => handleApplyTemplate(tpl.id)}
+                      className="p-3 rounded-xl border text-left hover:scale-[1.01] transition-transform cursor-pointer"
+                      style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono-code text-[10px] opacity-65">#{idx + 1}</span>
+                        <span
+                          className="text-[10px] px-2 py-0.5 rounded-full text-white font-semibold"
+                          style={{ background: tpl.accent }}
+                        >
+                          {tpl.category}
+                        </span>
+                      </div>
+                      <p className="font-display font-bold text-sm mt-1">{tpl.name}</p>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>,

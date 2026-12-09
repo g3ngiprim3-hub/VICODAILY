@@ -445,7 +445,6 @@
     visibility: visible !important;
   }
   #vico-printable-article,
-  #vico-printable-sheet,
   #vico-printable-mindmap {
     position: fixed !important;
     inset: 0 !important;
@@ -456,9 +455,58 @@
     border: none !important;
     overflow: visible !important;
   }
+  #vico-printable-sheet {
+    position: static !important;
+    width: 100% !important;
+    max-height: none !important;
+    height: auto !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 12px !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+  }
   .no-print {
     display: none !important;
   }
+}
+
+/* Holographic Guide Book dynamic 3D page-turn transitions */
+@keyframes holo-page-next {
+  0% {
+    opacity: 0;
+    transform: perspective(1200px) rotateY(-9deg) translateX(28px) scale(0.985);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1200px) rotateY(0deg) translateX(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes holo-page-prev {
+  0% {
+    opacity: 0;
+    transform: perspective(1200px) rotateY(9deg) translateX(-28px) scale(0.985);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1200px) rotateY(0deg) translateX(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+.holo-page-turn-next {
+  animation: holo-page-next 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: left center;
+}
+
+.holo-page-turn-prev {
+  animation: holo-page-prev 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: right center;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -469,7 +517,10 @@
   .btn-new-pulse,
   .animate-blur-reveal,
   .vico-dot-load,
-  .btn-admin-camera::after {
+  .btn-admin-camera::after,
+  .holo-page-turn-next,
+  .holo-page-turn-prev {
     animation: none !important;
   }
 }
+

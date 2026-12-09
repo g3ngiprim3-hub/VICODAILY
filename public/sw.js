@@ -1,6 +1,6 @@
 /* VICO DAILY Service Worker — Scope-Relative Cache-First Assets (100% Offline App Shell), Stale-While-Revalidate Feeds, Air-Gap Privacy & Lock-Screen Notifications */
-const CACHE_ASSETS = 'vico-daily-assets-v3';
-const CACHE_FEEDS = 'vico-daily-feeds-v3';
+const CACHE_ASSETS = 'vico-daily-assets-v4';
+const CACHE_FEEDS = 'vico-daily-feeds-v4';
 const CACHE_PACKS = 'vico-daily-packs-v1';
 
 const SCOPE_URL = new URL('./', self.registration ? self.registration.scope : self.location.href);
@@ -107,6 +107,49 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+const scheduledAlarmTimers = new Map();
+
+function syncScheduledAlarmTimers(entries, turnOffLabel) {
+  for (const timerId of scheduledAlarmTimers.values()) {
+    clearTimeout(timerId);
+  }
+  scheduledAlarmTimers.clear();
+
+  if (!Array.isArray(entries)) return;
+  const now = Date.now();
+  const iconUrl = new URL('pwa-192x192.png', SCOPE_URL).href;
+  const maxDelay = 24 * 60 * 60 * 1000;
+
+  for (const entry of entries) {
+    if (!entry || !entry.id || typeof entry.fireAtMs !== 'number') continue;
+    const delayMs = entry.fireAtMs - now;
+    if (delayMs <= 0 || delayMs > maxDelay) continue;
+    const timerId = setTimeout(() => {
+      scheduledAlarmTimers.delete(entry.id);
+      if (!self.registration || !self.registration.showNotification) return;
+      self.registration
+        .showNotification(entry.title || 'VICO DAILY', {
+          body: entry.body || '',
+          icon: iconUrl,
+          badge: iconUrl,
+          tag: entry.tag || `vico-${entry.kind || 'alarm'}-${entry.id}`,
+          renotify: true,
+          requireInteraction: true,
+          silent: false,
+          vibrate: [240, 120, 240, 120, 360],
+          data: { alarmId: entry.id, kind: entry.kind || 'alarm' },
+          actions: [
+            { action: 'snooze-5', title: '+5 min' },
+            { action: 'snooze-10', title: '+10 min' },
+            { action: 'dismiss', title: turnOffLabel || 'Off' },
+          ],
+        })
+        .catch(() => undefined);
+    }, delayMs);
+    scheduledAlarmTimers.set(entry.id, timerId);
+  }
+}
+
 self.addEventListener('message', (event) => {
   const data = event.data;
   if (!data || typeof data !== 'object') return;
@@ -118,6 +161,9 @@ self.addEventListener('message', (event) => {
     event.waitUntil(
       caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
     );
+  }
+  if (data.type === 'SYNC_SCHEDULED_ALARMS') {
+    syncScheduledAlarmTimers(data.entries, data.turnOffLabel);
   }
 });
 
@@ -188,8 +234,25 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static same-origin assets (including JS/CSS/images/JSON): Cache-First for 100% offline startup
+  // Static same-origin assets (including JS/CSS/images/JSON): Cache-First for hashed assets, Network-First for manifest.json
   if (isSameOrigin) {
+    if (url.pathname.endsWith('manifest.json')) {
+      event.respondWith(
+        caches.open(CACHE_ASSETS).then(async (cache) => {
+          try {
+            const netRes = await fetch(req, { cache: 'no-cache' });
+            if (netRes && netRes.status === 200) {
+              cache.put(req, netRes.clone()).catch(() => undefined);
+            }
+            return netRes;
+          } catch {
+            return (await cache.match(req)) || new Response('{}', { status: 404 });
+          }
+        })
+      );
+      return;
+    }
+
     const isStaticAsset =
       /\.(js|mjs|css|png|jpg|jpeg|svg|webp|ico|woff2?|webmanifest|json)$/i.test(url.pathname) ||
       url.pathname.includes('/assets/');

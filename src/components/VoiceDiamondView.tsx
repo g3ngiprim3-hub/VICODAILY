@@ -1,8 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Bot,
   CheckCircle2,
   FileSpreadsheet,
   GitBranch,
+  KeyRound,
   Layers,
   Mic,
   PictureInPicture2,
@@ -14,8 +16,13 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  BrainAgentCheckpoint,
+  BrainAgentMessage,
+  CustomMindMapTemplate,
   LangCode,
+  LocalAiConfig,
   MindMapDoc,
+  MultiApiConfig,
   RoleType,
   SpreadsheetDoc,
   TeamChatCheckpoint,
@@ -33,6 +40,8 @@ import { DiamondCrystalSvg } from './VicoLogo';
 import { BrainSpreadsheets } from './BrainSpreadsheets';
 import { BrainMindMap } from './BrainMindMap';
 import { BrainTeamBlock } from './TeamChatFloatingWidget';
+import { BrainMultiApiPanel } from './BrainMultiApiPanel';
+import { BrainAgentChat } from './BrainAgentChat';
 
 interface SpeechRecognitionLike {
   lang: string;
@@ -369,6 +378,9 @@ export async function launchDesktopVoicePiP(
 interface VoiceDiamondViewProps {
   t: Translations;
   lang: LangCode;
+  airGap?: boolean;
+  multiApiConfig?: MultiApiConfig;
+  localAiConfig?: LocalAiConfig;
   logs: VoiceLog[];
   floatingDiamond: boolean;
   canEdit: boolean;
@@ -384,6 +396,7 @@ interface VoiceDiamondViewProps {
   callActive: boolean;
   spreadsheets: SpreadsheetDoc[];
   mindmaps: MindMapDoc[];
+  customMindMapTemplates?: CustomMindMapTemplate[];
   onExecuteTranscript: (transcript: string) => void;
   onToggleFloatingDiamond: () => void;
   onSendTeamMessage: (msg: TeamChatMessage) => void;
@@ -396,6 +409,11 @@ interface VoiceDiamondViewProps {
   onDeleteSpreadsheet: (id: string) => void;
   onSaveMindMap: (doc: MindMapDoc) => void;
   onDeleteMindMap: (id: string) => void;
+  onSaveCustomMindMapTemplate?: (tpl: CustomMindMapTemplate) => void;
+  onDeleteCustomMindMapTemplate?: (id: string) => void;
+  onUpdateMultiApi?: (next: MultiApiConfig) => void;
+  onUpdateLocalAi?: (next: LocalAiConfig) => void;
+  onRestoreBrainCheckpoint?: (cp: BrainAgentCheckpoint) => void;
   onHaptic: () => void;
   onNotify: (msg: string) => void;
 }
@@ -403,6 +421,9 @@ interface VoiceDiamondViewProps {
 export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
   t,
   lang,
+  airGap = false,
+  multiApiConfig,
+  localAiConfig,
   logs,
   floatingDiamond,
   canEdit,
@@ -418,6 +439,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
   callActive,
   spreadsheets,
   mindmaps,
+  customMindMapTemplates = [],
   onExecuteTranscript,
   onToggleFloatingDiamond,
   onSendTeamMessage,
@@ -430,10 +452,20 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
   onDeleteSpreadsheet,
   onSaveMindMap,
   onDeleteMindMap,
+  onSaveCustomMindMapTemplate,
+  onDeleteCustomMindMapTemplate,
+  onUpdateMultiApi,
+  onUpdateLocalAi,
+  onRestoreBrainCheckpoint,
   onHaptic,
   onNotify,
 }) => {
-  const [tab, setTab] = useState<'studio' | 'commands' | 'team' | 'excel' | 'mindmap'>('studio');
+  const [tab, setTab] = useState<
+    'studio' | 'commands' | 'team' | 'excel' | 'mindmap' | 'agent' | 'multiapi'
+  >('studio');
+  const [agentDrawerOpen, setAgentDrawerOpen] = useState(false);
+  const [agentMessages, setAgentMessages] = useState<BrainAgentMessage[]>([]);
+  const [agentCheckpoints, setAgentCheckpoints] = useState<BrainAgentCheckpoint[]>([]);
   const [isListening, setIsListening] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [textInput, setTextInput] = useState('');
@@ -715,7 +747,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
           }
         >
           <FileSpreadsheet className="w-3.5 h-3.5" />
-          <span>Excel</span>
+          <span>{lang === 'zh' ? '电子表格' : lang === 'en' ? 'Spreadsheet' : 'Hoja de cálculo'}</span>
         </button>
         <button
           type="button"
@@ -733,6 +765,40 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
         >
           <GitBranch className="w-3.5 h-3.5" />
           <span>{lang === 'zh' ? '4K 脑图' : lang === 'en' ? '4K Mind Maps' : 'Mapas 4K'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onHaptic();
+            setTab('agent');
+          }}
+          data-testid="brain-agent-tab"
+          className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center gap-1.5"
+          style={
+            tab === 'agent'
+              ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+              : { color: 'var(--vico-text-muted)' }
+          }
+        >
+          <Bot className="w-3.5 h-3.5" />
+          <span>{lang === 'zh' ? 'AI 专家助手' : lang === 'en' ? 'AI Agent' : 'Agente AI'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onHaptic();
+            setTab('multiapi');
+          }}
+          data-testid="brain-multiapi-tab"
+          className="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer inline-flex items-center gap-1.5"
+          style={
+            tab === 'multiapi'
+              ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+              : { color: 'var(--vico-text-muted)' }
+          }
+        >
+          <KeyRound className="w-3.5 h-3.5" />
+          <span>Multi-API</span>
         </button>
       </div>
 
@@ -759,28 +825,131 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
           onNotify={onNotify}
           onHaptic={onHaptic}
         />
+      ) : tab === 'multiapi' ? (
+        <BrainMultiApiPanel
+          lang={lang}
+          config={multiApiConfig}
+          airGap={airGap}
+          onUpdateConfig={(next) => onUpdateMultiApi?.(next)}
+          onNotify={onNotify}
+          onHaptic={onHaptic}
+        />
+      ) : tab === 'agent' ? (
+        <BrainAgentChat
+          lang={lang}
+          multiApiConfig={multiApiConfig}
+          localAiConfig={localAiConfig}
+          airGap={airGap}
+          canEdit={canEdit}
+          activeSpreadsheet={spreadsheets[0]}
+          activeMindMap={mindmaps[0]}
+          allSpreadsheets={spreadsheets}
+          allMindMaps={mindmaps}
+          messages={agentMessages}
+          checkpoints={agentCheckpoints}
+          preferredContext="auto"
+          onMessagesChange={setAgentMessages}
+          onAddCheckpoint={(cp) => setAgentCheckpoints((prev) => [cp, ...prev.slice(0, 14)])}
+          onRestoreCheckpoint={(cp) => onRestoreBrainCheckpoint?.(cp)}
+          onUpdateMultiApiConfig={(next) => onUpdateMultiApi?.(next)}
+          onUpdateLocalAiConfig={onUpdateLocalAi}
+          onSaveSpreadsheet={onSaveSpreadsheet}
+          onSaveMindMap={onSaveMindMap}
+          onOpenMultiApiTab={() => setTab('multiapi')}
+          onNotify={onNotify}
+          onHaptic={onHaptic}
+        />
       ) : tab === 'excel' ? (
-        <BrainSpreadsheets
-          t={t}
-          lang={lang}
-          docs={spreadsheets}
-          canEdit={canEdit}
-          onSaveDoc={onSaveSpreadsheet}
-          onDeleteDoc={onDeleteSpreadsheet}
-          onNotify={onNotify}
-          onHaptic={onHaptic}
-        />
+        <div className="space-y-3">
+          {agentDrawerOpen && (
+            <BrainAgentChat
+              lang={lang}
+              multiApiConfig={multiApiConfig}
+              localAiConfig={localAiConfig}
+              airGap={airGap}
+              canEdit={canEdit}
+              activeSpreadsheet={spreadsheets[0]}
+              activeMindMap={mindmaps[0]}
+              allSpreadsheets={spreadsheets}
+              allMindMaps={mindmaps}
+              messages={agentMessages}
+              checkpoints={agentCheckpoints}
+              compact
+              preferredContext="spreadsheet"
+              onMessagesChange={setAgentMessages}
+              onAddCheckpoint={(cp) => setAgentCheckpoints((prev) => [cp, ...prev.slice(0, 14)])}
+              onRestoreCheckpoint={(cp) => onRestoreBrainCheckpoint?.(cp)}
+              onUpdateMultiApiConfig={(next) => onUpdateMultiApi?.(next)}
+              onUpdateLocalAiConfig={onUpdateLocalAi}
+              onSaveSpreadsheet={onSaveSpreadsheet}
+              onSaveMindMap={onSaveMindMap}
+              onOpenMultiApiTab={() => setTab('multiapi')}
+              onNotify={onNotify}
+              onHaptic={onHaptic}
+            />
+          )}
+          <BrainSpreadsheets
+            t={t}
+            lang={lang}
+            docs={spreadsheets}
+            mindmaps={mindmaps}
+            canEdit={canEdit}
+            multiApiConfig={multiApiConfig}
+            localAiConfig={localAiConfig}
+            airGap={airGap}
+            agentOpen={agentDrawerOpen}
+            onToggleAgentDrawer={() => setAgentDrawerOpen((v) => !v)}
+            onSaveDoc={onSaveSpreadsheet}
+            onDeleteDoc={onDeleteSpreadsheet}
+            onNotify={onNotify}
+            onHaptic={onHaptic}
+          />
+        </div>
       ) : tab === 'mindmap' ? (
-        <BrainMindMap
-          t={t}
-          lang={lang}
-          maps={mindmaps}
-          canEdit={canEdit}
-          onSaveMap={onSaveMindMap}
-          onDeleteMap={onDeleteMindMap}
-          onNotify={onNotify}
-          onHaptic={onHaptic}
-        />
+        <div className="space-y-3">
+          {agentDrawerOpen && (
+            <BrainAgentChat
+              lang={lang}
+              multiApiConfig={multiApiConfig}
+              localAiConfig={localAiConfig}
+              airGap={airGap}
+              canEdit={canEdit}
+              activeSpreadsheet={spreadsheets[0]}
+              activeMindMap={mindmaps[0]}
+              allSpreadsheets={spreadsheets}
+              allMindMaps={mindmaps}
+              messages={agentMessages}
+              checkpoints={agentCheckpoints}
+              compact
+              preferredContext="mindmap"
+              onMessagesChange={setAgentMessages}
+              onAddCheckpoint={(cp) => setAgentCheckpoints((prev) => [cp, ...prev.slice(0, 14)])}
+              onRestoreCheckpoint={(cp) => onRestoreBrainCheckpoint?.(cp)}
+              onUpdateMultiApiConfig={(next) => onUpdateMultiApi?.(next)}
+              onUpdateLocalAiConfig={onUpdateLocalAi}
+              onSaveSpreadsheet={onSaveSpreadsheet}
+              onSaveMindMap={onSaveMindMap}
+              onOpenMultiApiTab={() => setTab('multiapi')}
+              onNotify={onNotify}
+              onHaptic={onHaptic}
+            />
+          )}
+          <BrainMindMap
+            t={t}
+            lang={lang}
+            maps={mindmaps}
+            customTemplates={customMindMapTemplates}
+            canEdit={canEdit}
+            agentOpen={agentDrawerOpen}
+            onToggleAgentDrawer={() => setAgentDrawerOpen((v) => !v)}
+            onSaveMap={onSaveMindMap}
+            onDeleteMap={onDeleteMindMap}
+            onSaveCustomTemplate={onSaveCustomMindMapTemplate}
+            onDeleteCustomTemplate={onDeleteCustomMindMapTemplate}
+            onNotify={onNotify}
+            onHaptic={onHaptic}
+          />
+        </div>
       ) : tab === 'studio' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Interactive 3D Diamond Walkie-Talkie Stage */}

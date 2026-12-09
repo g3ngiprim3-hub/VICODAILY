@@ -185,6 +185,101 @@ export interface AppSettings {
   auth: AuthSession;
   activeRole: RoleType;
   collabSessionId: string;
+  customMindMapTemplates?: CustomMindMapTemplate[];
+  multiApi?: MultiApiConfig;
+  localAi?: LocalAiConfig;
+}
+
+export type LocalAiDeviceProfile = 'desktop' | 'mobile';
+export type LocalAiPreferredProfile = 'auto' | 'desktop' | 'mobile';
+export type LocalAiDownloadStatus =
+  | 'idle'
+  | 'downloading'
+  | 'paused_user'
+  | 'paused_network'
+  | 'paused_background'
+  | 'ready'
+  | 'error';
+
+export interface LocalAiModelState {
+  modelId: string;
+  status: LocalAiDownloadStatus;
+  downloadedBytes: number;
+  totalBytes: number;
+  speedBytesPerSec: number;
+  etaSeconds: number;
+  updatedAt: number;
+  errorMessage?: string;
+}
+
+export interface LocalAiConfig {
+  preferredProfile: LocalAiPreferredProfile;
+  activeModelId?: string;
+  preferLocalOverApi: boolean;
+  completionSoundMuted: boolean;
+  completionSoundVolume: number; // 0..1
+  models: Record<string, LocalAiModelState>;
+}
+
+export type AiProviderId =
+  | 'gemini'
+  | 'openai'
+  | 'claude'
+  | 'deepseek'
+  | 'groq'
+  | 'openrouter'
+  | 'mammouth';
+
+export type ApiKeyTestStatus =
+  | 'untested'
+  | 'valid'
+  | 'invalid'
+  | 'quota_exceeded'
+  | 'duplicate';
+
+export interface ApiKeySlot {
+  id: string;
+  key: string;
+  status: ApiKeyTestStatus;
+  detectedModel?: string;
+  detectedVersion?: string;
+  quotaDetail?: string;
+  errorReason?: string;
+  testedAt?: number;
+}
+
+export interface ProviderApiConfig {
+  providerId: AiProviderId;
+  selectedVersion: string;
+  availableVersions: string[];
+  autoDetectLatest: boolean;
+  slots: ApiKeySlot[];
+}
+
+export interface MultiApiConfig {
+  fusionEnabled: boolean;
+  providers: Record<AiProviderId, ProviderApiConfig>;
+}
+
+export interface BrainAgentMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  providerUsed?: string;
+  modelVersionUsed?: string;
+  failoverTrace?: string[];
+  actionsApplied?: string[];
+  checkpointId?: string;
+  createdAt: number;
+}
+
+export interface BrainAgentCheckpoint {
+  id: string;
+  label: string;
+  target: 'spreadsheet' | 'mindmap' | 'both';
+  spreadsheetsSnapshot?: SpreadsheetDoc[];
+  mindmapsSnapshot?: MindMapDoc[];
+  createdAt: number;
 }
 
 export interface Collaborator {
@@ -272,12 +367,86 @@ export interface TeamChatCheckpoint {
   createdAt: number;
 }
 
+export type SpreadsheetNumberFormat =
+  | 'general'
+  | 'currency_usd'
+  | 'currency_eur'
+  | 'currency_cny'
+  | 'currency_hkd'
+  | 'percent'
+  | 'date'
+  | 'thousands';
+
+export type SpreadsheetBorderStyle = 'none' | 'thin' | 'bottom' | 'all';
+
 export interface SpreadsheetCellStyle {
   bold?: boolean;
   italic?: boolean;
   align?: 'left' | 'center' | 'right';
   bg?: string;
   color?: string;
+  numberFormat?: SpreadsheetNumberFormat;
+  border?: SpreadsheetBorderStyle;
+}
+
+export interface SpreadsheetMergedRange {
+  id: string;
+  startRow: number; // 0-indexed
+  startCol: number; // 0-indexed
+  endRow: number;
+  endCol: number;
+}
+
+export interface SpreadsheetAttachedChart {
+  id: string;
+  templateId: string;
+  title: string;
+  dataRange?: string;
+  useLiveCells?: boolean;
+  placement?: 'canvas' | 'table';
+  tableX?: number;
+  tableY?: number;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  zIndex?: number;
+  createdAt: number;
+}
+
+export interface SpreadsheetAttachedMindMap {
+  id: string;
+  mindMapId: string;
+  title: string;
+  branchStyle: MindMapBranchStyle;
+  nodes: MindMapNode[];
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  zIndex?: number;
+  attachedAt: number;
+}
+
+export type QuickBlockKind =
+  | 'cashflow'
+  | 'budget'
+  | 'invoice'
+  | 'inventory'
+  | 'amortization'
+  | 'kpi';
+
+export interface SpreadsheetFloatingBlock {
+  id: string;
+  kind: QuickBlockKind;
+  title: string;
+  startCell: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  zIndex: number;
+  createdAt: number;
 }
 
 export interface SpreadsheetSheet {
@@ -287,6 +456,12 @@ export interface SpreadsheetSheet {
   cols: number;
   cells: Record<string, string>;
   styles: Record<string, SpreadsheetCellStyle>;
+  freezeTopRow?: boolean;
+  filterText?: string;
+  mergedRanges?: SpreadsheetMergedRange[];
+  attachedMindMaps?: SpreadsheetAttachedMindMap[];
+  attachedCharts?: SpreadsheetAttachedChart[];
+  floatingBlocks?: SpreadsheetFloatingBlock[];
 }
 
 export interface SpreadsheetDoc {
@@ -325,6 +500,16 @@ export interface MindMapDoc {
   nodes: MindMapNode[];
   createdAt: number;
   updatedAt: number;
+}
+
+export interface CustomMindMapTemplate {
+  id: string;
+  name: string;
+  category: string;
+  accent: string;
+  branchStyle: MindMapBranchStyle;
+  nodes: MindMapNode[];
+  createdAt: number;
 }
 
 export interface CalendarCellEntry {

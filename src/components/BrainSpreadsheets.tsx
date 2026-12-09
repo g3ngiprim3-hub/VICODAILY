@@ -1,60 +1,116 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  ArrowDownAZ,
+  ArrowDownLeft,
+  ArrowUpRight,
+  ArrowUpZA,
+  BarChart3,
   Bold,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  ClipboardCopy,
+  ClipboardPaste,
   Columns,
+  Combine,
+  CopyPlus,
   Download,
+  Eraser,
   FileSpreadsheet,
+  Filter,
   FolderOpen,
+  GitBranch,
+  Image as ImageIcon,
   Italic,
+  Lock,
   Maximize2,
   Minimize2,
+  MousePointerClick,
+  Move,
+  Paperclip,
   Plus,
   Printer,
+  Redo2,
   Rows,
   Save,
+  Scissors,
   Share2,
+  Sparkles,
+  SplitSquareHorizontal,
   Trash2,
+  Undo2,
+  X,
 } from 'lucide-react';
-import type { LangCode, SpreadsheetCellStyle, SpreadsheetDoc, SpreadsheetSheet } from '../types';
+import type {
+  LangCode,
+  LocalAiConfig,
+  MindMapDoc,
+  MultiApiConfig,
+  QuickBlockKind,
+  SpreadsheetAttachedChart,
+  SpreadsheetAttachedMindMap,
+  SpreadsheetBorderStyle,
+  SpreadsheetCellStyle,
+  SpreadsheetDoc,
+  SpreadsheetFloatingBlock,
+  SpreadsheetMergedRange,
+  SpreadsheetNumberFormat,
+  SpreadsheetSheet,
+} from '../types';
 import type { Translations } from '../data/i18n';
 import { generateId } from '../utils/core';
+import { SPREADSHEET_CHART_TEMPLATES } from '../data/spreadsheetCharts';
+import { DynamicSpreadsheetChart } from './DynamicSpreadsheetChart';
+import { EmbeddedMindMapEditor } from './EmbeddedMindMapEditor';
+import {
+  ACCOUNTING_QUICK_BLOCKS,
+  applyRangeOperation,
+  cellRefToCoords,
+  colIndexToName,
+  coordsToCellRef,
+  deleteRangeCells,
+  evaluateSheetCell,
+  findFirstEmptyRow,
+  formatCellDisplayValue,
+  formatRangeLabel,
+  getMergedLookup,
+  isCoordsInRange,
+  iterateRangeRefs,
+  normalizeSelectionRange,
+  sortSheetByColumn,
+  type NormalizedRange,
+} from '../utils/spreadsheetEngine';
+import {
+  collectAiFormulaContext,
+  executeSheetAiFormula,
+  parseAiFormula,
+} from '../utils/localAi';
+import {
+  buildRealXlsxBytes,
+  renderSpreadsheetFull4KPngBlob,
+} from '../utils/xlsxExport';
+
+export { evaluateSheetCell };
 
 interface BrainSpreadsheetsProps {
   t: Translations;
   lang: LangCode;
   docs: SpreadsheetDoc[];
+  mindmaps?: MindMapDoc[];
   canEdit: boolean;
+  agentOpen?: boolean;
+  multiApiConfig?: MultiApiConfig;
+  localAiConfig?: LocalAiConfig;
+  airGap?: boolean;
+  onToggleAgentDrawer?: () => void;
   onSaveDoc: (doc: SpreadsheetDoc) => void;
   onDeleteDoc: (id: string) => void;
   onNotify: (msg: string) => void;
   onHaptic: () => void;
-}
-
-function colIndexToName(idx: number): string {
-  let n = idx;
-  let out = '';
-  while (n >= 0) {
-    out = String.fromCharCode((n % 26) + 65) + out;
-    n = Math.floor(n / 26) - 1;
-  }
-  return out;
-}
-
-function cellRefToCoords(ref: string): { r: number; c: number } | null {
-  const m = /^([A-Z]+)(\d+)$/i.exec(ref.trim());
-  if (!m) return null;
-  const colStr = m[1].toUpperCase();
-  let c = 0;
-  for (let i = 0; i < colStr.length; i++) {
-    c = c * 26 + (colStr.charCodeAt(i) - 64);
-  }
-  const r = Number(m[2]) - 1;
-  if (r < 0 || c - 1 < 0) return null;
-  return { r, c: c - 1 };
 }
 
 function createEmptySheet(name: string, seed = false): SpreadsheetSheet {
@@ -80,23 +136,35 @@ function createEmptySheet(name: string, seed = false): SpreadsheetSheet {
     : {};
   const styles: Record<string, SpreadsheetCellStyle> = seed
     ? {
-        A1: { bold: true, bg: '#0284c7', color: '#ffffff' },
-        B1: { bold: true, bg: '#0284c7', color: '#ffffff', align: 'right' },
-        C1: { bold: true, bg: '#0284c7', color: '#ffffff', align: 'right' },
-        D1: { bold: true, bg: '#0284c7', color: '#ffffff', align: 'right' },
-        A4: { bold: true },
-        B4: { bold: true, align: 'right' },
-        C4: { bold: true, align: 'right' },
-        D4: { bold: true, align: 'right' },
+        A1: { bold: true, bg: '#0284c7', color: '#ffffff', border: 'all' },
+        B1: { bold: true, bg: '#0284c7', color: '#ffffff', align: 'right', border: 'all' },
+        C1: { bold: true, bg: '#0284c7', color: '#ffffff', align: 'right', border: 'all' },
+        D1: { bold: true, bg: '#0284c7', color: '#ffffff', align: 'right', border: 'all' },
+        B2: { numberFormat: 'currency_usd', align: 'right' },
+        C2: { numberFormat: 'currency_usd', align: 'right' },
+        D2: { numberFormat: 'currency_usd', align: 'right', bold: true },
+        B3: { numberFormat: 'currency_usd', align: 'right' },
+        C3: { numberFormat: 'currency_usd', align: 'right' },
+        D3: { numberFormat: 'currency_usd', align: 'right', bold: true },
+        A4: { bold: true, border: 'all' },
+        B4: { bold: true, align: 'right', numberFormat: 'currency_usd', border: 'all' },
+        C4: { bold: true, align: 'right', numberFormat: 'currency_usd', border: 'all' },
+        D4: { bold: true, align: 'right', numberFormat: 'currency_usd', border: 'all' },
       }
     : {};
   return {
     id: generateId('sheet'),
     name,
-    rows: 20,
+    rows: 101,
     cols: 10,
     cells,
     styles,
+    freezeTopRow: true,
+    filterText: '',
+    mergedRanges: [],
+    attachedMindMaps: [],
+    attachedCharts: [],
+    floatingBlocks: [],
   };
 }
 
@@ -116,82 +184,6 @@ export function createStarterSpreadsheet(lang: LangCode): SpreadsheetDoc {
     createdAt: now,
     updatedAt: now,
   };
-}
-
-export function evaluateSheetCell(
-  raw: string | undefined,
-  cells: Record<string, string>,
-  visited = new Set<string>()
-): string {
-  if (!raw) return '';
-  if (!raw.startsWith('=')) return raw;
-  const expr = raw.slice(1).trim();
-
-  const expandRange = (startRef: string, endRef: string): number[] => {
-    const s = cellRefToCoords(startRef);
-    const e = cellRefToCoords(endRef);
-    if (!s || !e) return [];
-    const rMin = Math.min(s.r, e.r);
-    const rMax = Math.max(s.r, e.r);
-    const cMin = Math.min(s.c, e.c);
-    const cMax = Math.max(s.c, e.c);
-    const vals: number[] = [];
-    for (let r = rMin; r <= rMax; r++) {
-      for (let c = cMin; c <= cMax; c++) {
-        const key = `${colIndexToName(c)}${r + 1}`;
-        if (visited.has(key)) continue;
-        visited.add(key);
-        const resolved = evaluateSheetCell(cells[key], cells, visited);
-        const num = Number(resolved);
-        if (Number.isFinite(num) && resolved.trim() !== '') vals.push(num);
-      }
-    }
-    return vals;
-  };
-
-  try {
-    let transformed = expr.replace(
-      /\b(SUM|AVERAGE|AVG|MIN|MAX|COUNT)\s*\(\s*([A-Z]+\d+)\s*:\s*([A-Z]+\d+)\s*\)/gi,
-      (_m, fn: string, a: string, b: string) => {
-        const nums = expandRange(a, b);
-        const upper = fn.toUpperCase();
-        if (upper === 'COUNT') return String(nums.length);
-        if (nums.length === 0) return '0';
-        if (upper === 'SUM') return String(nums.reduce((acc, x) => acc + x, 0));
-        if (upper === 'AVERAGE' || upper === 'AVG')
-          return String(nums.reduce((acc, x) => acc + x, 0) / nums.length);
-        if (upper === 'MIN') return String(Math.min(...nums));
-        if (upper === 'MAX') return String(Math.max(...nums));
-        return '0';
-      }
-    );
-
-    transformed = transformed.replace(/\b([A-Z]+\d+)\b/gi, (_m, ref: string) => {
-      const upper = ref.toUpperCase();
-      if (visited.has(upper)) return '0';
-      visited.add(upper);
-      const val = evaluateSheetCell(cells[upper], cells, visited);
-      const n = Number(val);
-      return Number.isFinite(n) && val.trim() !== '' ? String(n) : '0';
-    });
-
-    if (!/^[0-9+\-*/().\s]+$/.test(transformed)) return '#ERR';
-    const result = Function(`"use strict"; return (${transformed})`)();
-    if (typeof result === 'number' && Number.isFinite(result)) {
-      return Number.isInteger(result) ? String(result) : result.toFixed(2);
-    }
-    return '#ERR';
-  } catch {
-    return '#ERR';
-  }
-}
-
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 async function saveBlobWithPicker(
@@ -231,10 +223,33 @@ async function saveBlobWithPicker(
   return 'download';
 }
 
+const FORMULA_CHIPS = [
+  'SUM',
+  'AVERAGE',
+  'COUNT',
+  'IF',
+  'ROUND',
+  'MIN',
+  'MAX',
+  'MARGIN',
+  'TAX',
+  'AI',
+] as const;
+
+function cloneSheetState(sheet: SpreadsheetSheet): SpreadsheetSheet {
+  return JSON.parse(JSON.stringify(sheet)) as SpreadsheetSheet;
+}
+
 export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
   lang,
   docs,
+  mindmaps = [],
   canEdit,
+  agentOpen,
+  multiApiConfig,
+  localAiConfig,
+  airGap = false,
+  onToggleAgentDrawer,
   onSaveDoc,
   onDeleteDoc,
   onNotify,
@@ -267,21 +282,220 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     [currentDoc]
   );
 
-  const [selectedCell, setSelectedCell] = useState<string>('A1');
+  const effectiveRows = Math.max(101, activeSheet.rows || 101);
+
+  // Selection state (supports drag multi-cell, Shift+click, border-drag move)
+  const [anchorCell, setAnchorCell] = useState<string>('A1');
+  const [focusCell, setFocusCell] = useState<string>('A1');
+  const [editingCell, setEditingCell] = useState<string | null>(null);
+  const isSelectingRef = useRef(false);
+
+  // Range border drag move state
+  const [isMovingRange, setIsMovingRange] = useState(false);
+  const moveRangeSourceRef = useRef<NormalizedRange | null>(null);
+  const [dropTargetCell, setDropTargetCell] = useState<string | null>(null);
+
+  // Internal clipboard buffer
+  const [clipboardRange, setClipboardRange] = useState<{
+    range: NormalizedRange;
+    mode: 'copy' | 'cut';
+    sheetSnapshot: SpreadsheetSheet;
+  } | null>(null);
+
   const [fullscreen, setFullscreen] = useState(false);
+  const [cascadeOpen, setCascadeOpen] = useState(false);
+  const [cascadeGroup, setCascadeGroup] = useState<'mindmaps' | 'prod_charts' | 'acc_charts'>('mindmaps');
+  const [actionsPopupOpen, setActionsPopupOpen] = useState(false);
+  const [aiOverrides, setAiOverrides] = useState<Record<string, string>>({});
+  const aiLastSigRef = useRef<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Infinite per-sheet Undo & Redo stacks
+  const undoStacksRef = useRef<Record<string, SpreadsheetSheet[]>>({});
+  const redoStacksRef = useRef<Record<string, SpreadsheetSheet[]>>({});
+  const [historyTick, setHistoryTick] = useState(0);
+
+  // Floating canvas / grid-overlay interaction state
+  const [selectedFloatingId, setSelectedFloatingId] = useState<string | null>(null);
+  const floatingDragRef = useRef<{
+    kind: 'chart' | 'mindmap' | 'block';
+    surface: 'canvas' | 'table';
+    id: string;
+    mode: 'move' | 'resize';
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+  } | null>(null);
+
+  const selectionRange = useMemo(
+    () => normalizeSelectionRange(anchorCell, focusCell),
+    [anchorCell, focusCell]
+  );
+  const selectionLabel = useMemo(
+    () => formatRangeLabel(selectionRange),
+    [selectionRange]
+  );
+  const selectionRefs = useMemo(
+    () => iterateRangeRefs(selectionRange),
+    [selectionRange]
+  );
+
+  const mergedLookup = useMemo(
+    () => getMergedLookup(activeSheet.mergedRanges || []),
+    [activeSheet.mergedRanges]
+  );
+
+  const sheetHistoryKey = `${currentDoc.id}::${activeSheet.id}`;
+  const undoCount = useMemo(() => {
+    void historyTick;
+    return undoStacksRef.current[sheetHistoryKey]?.length || 0;
+  }, [historyTick, sheetHistoryKey]);
+  const redoCount = useMemo(() => {
+    void historyTick;
+    return redoStacksRef.current[sheetHistoryKey]?.length || 0;
+  }, [historyTick, sheetHistoryKey]);
 
   const commitDoc = (next: SpreadsheetDoc) => {
     onSaveDoc({ ...next, updatedAt: Date.now() });
   };
 
-  const updateActiveSheet = (updater: (sheet: SpreadsheetSheet) => SpreadsheetSheet) => {
+  const pushSheetUndoSnapshot = (sheetToSave: SpreadsheetSheet) => {
+    const k = `${currentDoc.id}::${sheetToSave.id}`;
+    const stack = undoStacksRef.current[k] || [];
+    stack.push(cloneSheetState(sheetToSave));
+    undoStacksRef.current[k] = stack;
+    redoStacksRef.current[k] = [];
+    setHistoryTick((t) => t + 1);
+  };
+
+  const updateActiveSheet = (
+    updater: (sheet: SpreadsheetSheet) => SpreadsheetSheet,
+    options: { recordHistory?: boolean } = { recordHistory: true }
+  ) => {
     if (!canEdit) return;
+    if (options.recordHistory !== false) {
+      pushSheetUndoSnapshot(activeSheet);
+    }
     const nextSheets = currentDoc.sheets.map((s) =>
       s.id === activeSheet.id ? updater(s) : s
     );
     commitDoc({ ...currentDoc, sheets: nextSheets });
   };
+
+  const handleUndoSheet = () => {
+    if (!canEdit) return;
+    const undoStack = undoStacksRef.current[sheetHistoryKey];
+    if (!undoStack || undoStack.length === 0) return;
+    onHaptic();
+    const prevSheet = undoStack.pop()!;
+    const redoStack = redoStacksRef.current[sheetHistoryKey] || [];
+    redoStack.push(cloneSheetState(activeSheet));
+    redoStacksRef.current[sheetHistoryKey] = redoStack;
+    setHistoryTick((t) => t + 1);
+    const nextSheets = currentDoc.sheets.map((s) =>
+      s.id === activeSheet.id ? prevSheet : s
+    );
+    commitDoc({ ...currentDoc, sheets: nextSheets });
+  };
+
+  const handleRedoSheet = () => {
+    if (!canEdit) return;
+    const redoStack = redoStacksRef.current[sheetHistoryKey];
+    if (!redoStack || redoStack.length === 0) return;
+    onHaptic();
+    const nextSheet = redoStack.pop()!;
+    const undoStack = undoStacksRef.current[sheetHistoryKey] || [];
+    undoStack.push(cloneSheetState(activeSheet));
+    undoStacksRef.current[sheetHistoryKey] = undoStack;
+    setHistoryTick((t) => t + 1);
+    const nextSheets = currentDoc.sheets.map((s) =>
+      s.id === activeSheet.id ? nextSheet : s
+    );
+    commitDoc({ ...currentDoc, sheets: nextSheets });
+  };
+
+  // Async evaluation for =AI("instruction", cell_or_range) formulas
+  useEffect(() => {
+    const aiEntries = Object.entries(activeSheet.cells).filter(
+      ([, raw]) => typeof raw === 'string' && /^=\s*AI\s*\(/i.test(raw.trim())
+    );
+    if (aiEntries.length === 0) return;
+    let cancelled = false;
+
+    const runPending = async () => {
+      for (const [cellKey, rawFormula] of aiEntries) {
+        const parsed = parseAiFormula(rawFormula);
+        if (!parsed) continue;
+        const ctxVal = collectAiFormulaContext(parsed.targetRefOrRange, activeSheet.cells);
+        const sig = `${rawFormula}::${ctxVal}::${localAiConfig?.activeModelId || ''}::${
+          localAiConfig?.preferLocalOverApi ? 'loc' : 'auto'
+        }::${airGap ? 'ag' : 'on'}::${lang}`;
+        if (aiLastSigRef.current[rawFormula] === sig && aiOverrides[rawFormula]) continue;
+        aiLastSigRef.current[rawFormula] = sig;
+
+        const res = await executeSheetAiFormula({
+          instruction: parsed.instruction,
+          refOrRange: parsed.targetRefOrRange,
+          cells: activeSheet.cells,
+          multiApiConfig,
+          localAiConfig,
+          airGap,
+          lang,
+        });
+        if (cancelled) return;
+        setAiOverrides((prev) =>
+          prev[rawFormula] === res.output ? prev : { ...prev, [rawFormula]: res.output }
+        );
+        void cellKey;
+      }
+    };
+
+    void runPending();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSheet.cells, aiOverrides, airGap, lang, localAiConfig, multiApiConfig]);
+
+  // Global mouseup to end drag-select or range-move cleanly
+  useEffect(() => {
+    const handleMouseUp = () => {
+      isSelectingRef.current = false;
+      if (moveRangeSourceRef.current && dropTargetCell) {
+        const srcRange = moveRangeSourceRef.current;
+        const targetCoords = cellRefToCoords(dropTargetCell);
+        if (
+          targetCoords &&
+          (targetCoords.r !== srcRange.startRow || targetCoords.c !== srcRange.startCol)
+        ) {
+          onHaptic();
+          updateActiveSheet((s) => {
+            const updated = applyRangeOperation(s, srcRange, dropTargetCell, 'move');
+            return { ...s, ...updated };
+          });
+          const rowSpan = srcRange.endRow - srcRange.startRow;
+          const colSpan = srcRange.endCol - srcRange.startCol;
+          setAnchorCell(dropTargetCell);
+          setFocusCell(coordsToCellRef(targetCoords.r + rowSpan, targetCoords.c + colSpan));
+          onNotify(
+            L(
+              `Rango movido a ${dropTargetCell}.`,
+              `Range moved to ${dropTargetCell}.`,
+              `已移动选区至 ${dropTargetCell}。`
+            )
+          );
+        }
+      }
+      moveRangeSourceRef.current = null;
+      setIsMovingRange(false);
+      setDropTargetCell(null);
+    };
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => window.removeEventListener('mouseup', handleMouseUp);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dropTargetCell, activeSheet, currentDoc.id]);
 
   const handleCellChange = (key: string, val: string) => {
     updateActiveSheet((s) => ({
@@ -290,14 +504,312 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     }));
   };
 
-  const toggleStyle = (patch: Partial<SpreadsheetCellStyle>) => {
+  const handleDeleteSelection = () => {
     if (!canEdit) return;
     onHaptic();
-    const cur = activeSheet.styles[selectedCell] || {};
     updateActiveSheet((s) => ({
       ...s,
-      styles: { ...s.styles, [selectedCell]: { ...cur, ...patch } },
+      ...deleteRangeCells(s, selectionRange),
     }));
+    onNotify(
+      L(
+        `Contenido eliminado en ${selectionLabel}.`,
+        `Cleared ${selectionLabel}.`,
+        `已清除 ${selectionLabel}。`
+      )
+    );
+  };
+
+  const applyStyleToSelection = (patch: Partial<SpreadsheetCellStyle>) => {
+    if (!canEdit) return;
+    onHaptic();
+    updateActiveSheet((s) => {
+      const nextStyles = { ...s.styles };
+      for (const ref of selectionRefs) {
+        const cur = nextStyles[ref] || {};
+        nextStyles[ref] = { ...cur, ...patch };
+      }
+      return { ...s, styles: nextStyles };
+    });
+  };
+
+  // Clipboard helpers
+  const copySelectionToClipboard = async (mode: 'copy' | 'cut') => {
+    onHaptic();
+    setClipboardRange({
+      range: selectionRange,
+      mode,
+      sheetSnapshot: activeSheet,
+    });
+    const tsvRows: string[] = [];
+    for (let r = selectionRange.startRow; r <= selectionRange.endRow; r++) {
+      const cols: string[] = [];
+      for (let c = selectionRange.startCol; c <= selectionRange.endCol; c++) {
+        const ref = coordsToCellRef(r, c);
+        cols.push(evaluateSheetCell(activeSheet.cells[ref], activeSheet.cells));
+      }
+      tsvRows.push(cols.join('\t'));
+    }
+    await navigator.clipboard?.writeText(tsvRows.join('\n')).catch(() => undefined);
+    onNotify(
+      mode === 'cut'
+        ? L(`Cortado ${selectionLabel}`, `Cut ${selectionLabel}`, `已剪切 ${selectionLabel}`)
+        : L(`Copiado ${selectionLabel}`, `Copied ${selectionLabel}`, `已复制 ${selectionLabel}`)
+    );
+  };
+
+  const pasteClipboardAtSelection = async () => {
+    if (!canEdit) return;
+    onHaptic();
+    if (clipboardRange) {
+      const targetCoords = cellRefToCoords(anchorCell) || { r: 0, c: 0 };
+      const opMode = clipboardRange.mode === 'cut' ? 'move' : 'copy';
+      updateActiveSheet((s) => {
+        // When source is same sheet, run applyRangeOperation directly
+        const source =
+          clipboardRange.sheetSnapshot.id === s.id
+            ? s
+            : { ...s, cells: { ...clipboardRange.sheetSnapshot.cells }, styles: { ...clipboardRange.sheetSnapshot.styles } };
+        const res = applyRangeOperation(source, clipboardRange.range, anchorCell, opMode);
+        if (clipboardRange.sheetSnapshot.id !== s.id && opMode === 'copy') {
+          return {
+            ...s,
+            cells: { ...s.cells, ...res.cells },
+            styles: { ...s.styles, ...res.styles },
+          };
+        }
+        return { ...s, ...res };
+      });
+      const rSpan = clipboardRange.range.endRow - clipboardRange.range.startRow;
+      const cSpan = clipboardRange.range.endCol - clipboardRange.range.startCol;
+      setFocusCell(coordsToCellRef(targetCoords.r + rSpan, targetCoords.c + cSpan));
+      if (clipboardRange.mode === 'cut') setClipboardRange(null);
+      return;
+    }
+
+    // Fallback: paste TSV text from system clipboard
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (!txt) return;
+      const start = cellRefToCoords(anchorCell) || { r: 0, c: 0 };
+      const lines = txt.split(/\r?\n/);
+      updateActiveSheet((s) => {
+        const nextCells = { ...s.cells };
+        lines.forEach((line, rOff) => {
+          const parts = line.split('\t');
+          parts.forEach((cellVal, cOff) => {
+            nextCells[coordsToCellRef(start.r + rOff, start.c + cOff)] = cellVal;
+          });
+        });
+        return { ...s, cells: nextCells };
+      });
+    } catch {
+      // ignore if clipboard permission blocked
+    }
+  };
+
+  const handleDuplicateRow = () => {
+    if (!canEdit) return;
+    onHaptic();
+    const rowIdx = selectionRange.startRow;
+    const targetRef = coordsToCellRef(rowIdx + 1, 0);
+    const rowRange: NormalizedRange = {
+      startRow: rowIdx,
+      endRow: rowIdx,
+      startCol: 0,
+      endCol: activeSheet.cols - 1,
+    };
+    updateActiveSheet((s) => ({
+      ...s,
+      ...applyRangeOperation(s, rowRange, targetRef, 'copy'),
+    }));
+    onNotify(L(`Fila ${rowIdx + 1} duplicada abajo.`, `Row ${rowIdx + 1} duplicated below.`, `已向下复制第 ${rowIdx + 1} 行。`));
+  };
+
+  const handleDuplicateCol = () => {
+    if (!canEdit) return;
+    onHaptic();
+    const colIdx = selectionRange.startCol;
+    const targetCol = Math.min(activeSheet.cols - 1, colIdx + 1);
+    const targetRef = coordsToCellRef(0, targetCol);
+    const colRange: NormalizedRange = {
+      startRow: 0,
+      endRow: effectiveRows - 1,
+      startCol: colIdx,
+      endCol: colIdx,
+    };
+    updateActiveSheet((s) => ({
+      ...s,
+      ...applyRangeOperation(s, colRange, targetRef, 'copy'),
+    }));
+    onNotify(
+      L(
+        `Columna ${colIndexToName(colIdx)} duplicada en ${colIndexToName(targetCol)}.`,
+        `Column ${colIndexToName(colIdx)} duplicated to ${colIndexToName(targetCol)}.`,
+        `已复制列 ${colIndexToName(colIdx)} 到 ${colIndexToName(targetCol)}。`
+      )
+    );
+  };
+
+  const handleDuplicateBlock = () => {
+    if (!canEdit) return;
+    onHaptic();
+    const targetRow = selectionRange.endRow + 1;
+    const targetRef = coordsToCellRef(targetRow, selectionRange.startCol);
+    updateActiveSheet((s) => ({
+      ...s,
+      ...applyRangeOperation(s, selectionRange, targetRef, 'copy'),
+    }));
+    const rowSpan = selectionRange.endRow - selectionRange.startRow;
+    const colSpan = selectionRange.endCol - selectionRange.startCol;
+    setAnchorCell(targetRef);
+    setFocusCell(coordsToCellRef(targetRow + rowSpan, selectionRange.startCol + colSpan));
+    onNotify(L(`Bloque duplicado en ${targetRef}.`, `Block duplicated at ${targetRef}.`, `选区已复制到 ${targetRef}。`));
+  };
+
+  const handleToggleMerge = () => {
+    if (!canEdit) return;
+    onHaptic();
+    const existingIdx = (activeSheet.mergedRanges || []).findIndex(
+      (mr) =>
+        mr.startRow === selectionRange.startRow &&
+        mr.startCol === selectionRange.startCol
+    );
+    if (existingIdx >= 0) {
+      updateActiveSheet((s) => ({
+        ...s,
+        mergedRanges: (s.mergedRanges || []).filter((_, i) => i !== existingIdx),
+      }));
+      onNotify(L('Celdas divididas.', 'Cells unmerged.', '已取消合并单元格。'));
+      return;
+    }
+    if (
+      selectionRange.startRow === selectionRange.endRow &&
+      selectionRange.startCol === selectionRange.endCol
+    ) {
+      onNotify(
+        L(
+          'Selecciona 2 o más celdas para combinar.',
+          'Select 2+ cells to merge.',
+          '请选择至少 2 个单元格进行合并。'
+        )
+      );
+      return;
+    }
+    const newMerge: SpreadsheetMergedRange = {
+      id: generateId('mrg'),
+      startRow: selectionRange.startRow,
+      startCol: selectionRange.startCol,
+      endRow: selectionRange.endRow,
+      endCol: selectionRange.endCol,
+    };
+    updateActiveSheet((s) => ({
+      ...s,
+      mergedRanges: [...(s.mergedRanges || []), newMerge],
+    }));
+    onNotify(L(`Celdas ${selectionLabel} combinadas.`, `Merged ${selectionLabel}.`, `已合并 ${selectionLabel}。`));
+  };
+
+  const handleSortColumn = (dir: 'asc' | 'desc') => {
+    if (!canEdit) return;
+    onHaptic();
+    const colIdx = selectionRange.startCol;
+    updateActiveSheet((s) => ({
+      ...s,
+      cells: sortSheetByColumn(s, colIdx, dir, 1),
+    }));
+    onNotify(
+      L(
+        `Columna ${colIndexToName(colIdx)} ordenada (${dir === 'asc' ? 'A-Z' : 'Z-A'}).`,
+        `Column ${colIndexToName(colIdx)} sorted (${dir === 'asc' ? 'A-Z' : 'Z-A'}).`,
+        `已按列 ${colIndexToName(colIdx)} 排序 (${dir === 'asc' ? '升序' : '降序'})。`
+      )
+    );
+  };
+
+  const handleInsertQuickBlock = (kind: QuickBlockKind) => {
+    if (!canEdit) return;
+    const tpl = ACCOUNTING_QUICK_BLOCKS.find((b) => b.kind === kind);
+    if (!tpl) return;
+    onHaptic();
+    const freeRow = findFirstEmptyRow(activeSheet.cells, 0);
+    const startRow = freeRow > 0 ? freeRow + 1 : 0;
+    const startCol = 0;
+    const built = tpl.buildRows(lang, startRow, startCol);
+    const startRef = coordsToCellRef(startRow, startCol);
+    const endRef = coordsToCellRef(startRow + built.rowCount - 1, startCol + built.colCount - 1);
+
+    const existingFloatingCount =
+      (activeSheet.attachedCharts?.length || 0) +
+      (activeSheet.floatingBlocks?.length || 0) +
+      (activeSheet.attachedMindMaps?.length || 0);
+    const colPos = existingFloatingCount % 2;
+    const rowPos = Math.floor(existingFloatingCount / 2);
+
+    const floatingBlk: SpreadsheetFloatingBlock = {
+      id: generateId('fblk'),
+      kind,
+      title: tpl.label[lang],
+      startCell: startRef,
+      x: 16 + colPos * 460,
+      y: 16 + rowPos * 350,
+      width: 440,
+      height: 290,
+      zIndex: existingFloatingCount + 2,
+      createdAt: Date.now(),
+    };
+
+    updateActiveSheet((s) => ({
+      ...s,
+      rows: Math.max(101, s.rows || 101, startRow + built.rowCount + 8),
+      cols: Math.max(s.cols, built.colCount + 1),
+      cells: { ...s.cells, ...built.cells },
+      styles: { ...s.styles, ...built.styles },
+      floatingBlocks: [...(s.floatingBlocks || []), floatingBlk],
+    }));
+
+    setAnchorCell(startRef);
+    setFocusCell(endRef);
+    onNotify(
+      L(
+        `Bloque "${tpl.label[lang]}" insertado en ${startRef} + tarjeta flotante.`,
+        `Block "${tpl.label[lang]}" inserted at ${startRef} + floating card.`,
+        `已在 ${startRef} 插入「${tpl.label[lang]}」模块并生成浮动看板。`
+      )
+    );
+  };
+
+  const handleInsertFormulaChip = (fn: (typeof FORMULA_CHIPS)[number]) => {
+    if (!canEdit) return;
+    onHaptic();
+    const rangeStr =
+      selectionRange.startRow === selectionRange.endRow &&
+      selectionRange.startCol === selectionRange.endCol
+        ? `B${selectionRange.startRow + 1}:C${selectionRange.startRow + 1}`
+        : selectionLabel;
+    let formula = `=${fn}(${rangeStr})`;
+    if (fn === 'IF') {
+      const firstRef = coordsToCellRef(selectionRange.startRow, selectionRange.startCol);
+      formula = `=IF(${firstRef}>0,"OK","CHECK")`;
+    } else if (fn === 'ROUND') {
+      const firstRef = coordsToCellRef(selectionRange.startRow, selectionRange.startCol);
+      formula = `=ROUND(${firstRef},2)`;
+    } else if (fn === 'MARGIN') {
+      const r = selectionRange.startRow;
+      formula = `=MARGIN(${coordsToCellRef(r, Math.max(0, selectionRange.startCol - 2))},${coordsToCellRef(r, Math.max(0, selectionRange.startCol - 1))})`;
+    } else if (fn === 'TAX') {
+      const r = selectionRange.startRow;
+      formula = `=ROUND(TAX(${coordsToCellRef(r, Math.max(0, selectionRange.startCol - 1))},21),2)`;
+    } else if (fn === 'AI') {
+      const target =
+        selectionRange.endRow > selectionRange.startRow ||
+        selectionRange.endCol > selectionRange.startCol
+          ? selectionLabel
+          : 'A1:D4';
+      const hint = L('Resume los puntos clave', 'Summarize key insights', '总结关键数据');
+      formula = `=AI("${hint}", ${target})`;
+    }
+    handleCellChange(anchorCell, formula);
   };
 
   const handleCreateDoc = () => {
@@ -307,7 +819,193 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     fresh.activeSheetId = fresh.sheets[0].id;
     onSaveDoc(fresh);
     setSelectedDocId(fresh.id);
-    onNotify(L('Nueva hoja Excel creada.', 'New spreadsheet created.', '已新建电子表格。'));
+    onNotify(
+      L(
+        'Nueva hoja de cálculo creada (101 filas).',
+        'New spreadsheet created (101 rows).',
+        '已新建电子表格（默认 101 行）。'
+      )
+    );
+  };
+
+  const nextFloatingPosition = (defaultW: number, defaultH: number) => {
+    const count =
+      (activeSheet.attachedCharts?.length || 0) +
+      (activeSheet.floatingBlocks?.length || 0) +
+      (activeSheet.attachedMindMaps?.length || 0);
+    const colSlot = count % 2;
+    const rowSlot = Math.floor(count / 2);
+    return {
+      x: 16 + colSlot * (defaultW + 24),
+      y: 16 + rowSlot * (defaultH + 24),
+      width: defaultW,
+      height: defaultH,
+      zIndex: count + 5,
+    };
+  };
+
+  const handleAttachMindMap = (mm: MindMapDoc) => {
+    if (!canEdit) return;
+    onHaptic();
+    const pos = nextFloatingPosition(560, 380);
+    const attached: SpreadsheetAttachedMindMap = {
+      id: generateId('amm'),
+      mindMapId: mm.id,
+      title: mm.title,
+      branchStyle: mm.branchStyle,
+      nodes: mm.nodes.map((n) => ({ ...n })),
+      ...pos,
+      attachedAt: Date.now(),
+    };
+    updateActiveSheet((s) => ({
+      ...s,
+      attachedMindMaps: [...(s.attachedMindMaps || []), attached],
+    }));
+    setSelectedFloatingId(attached.id);
+    setCascadeOpen(false);
+    onNotify(
+      L(
+        `Mapa mental "${mm.title}" adjuntado como canvas 4K editable.`,
+        `Mind map "${mm.title}" attached as editable 4K canvas.`,
+        `已插入可编辑 4K 思维导图「${mm.title}」。`
+      )
+    );
+  };
+
+  const handleAttachChart = (tplId: string, useSelectionRange = false) => {
+    if (!canEdit) return;
+    const tpl = SPREADSHEET_CHART_TEMPLATES.find((t) => t.id === tplId) || SPREADSHEET_CHART_TEMPLATES[0];
+    onHaptic();
+    const pos = nextFloatingPosition(450, 310);
+    const hasMulti =
+      selectionRange.endRow > selectionRange.startRow ||
+      selectionRange.endCol > selectionRange.startCol;
+    const dataRange = useSelectionRange && hasMulti ? selectionLabel : undefined;
+
+    const chart: SpreadsheetAttachedChart = {
+      id: generateId('schart'),
+      templateId: tpl.id,
+      title: useSelectionRange && dataRange ? `${L('Gráfico', 'Chart', '图表')} (${dataRange})` : tpl.name[lang],
+      dataRange,
+      useLiveCells: useSelectionRange,
+      ...pos,
+      createdAt: Date.now(),
+    };
+    updateActiveSheet((s) => ({
+      ...s,
+      attachedCharts: [...(s.attachedCharts || []), chart],
+    }));
+    setSelectedFloatingId(chart.id);
+    setCascadeOpen(false);
+    onNotify(
+      L(
+        `Gráfico dinámico "${chart.title}" agregado al lienzo flotante.`,
+        `Dynamic chart "${chart.title}" added to floating canvas.`,
+        `已添加浮动动态图表「${chart.title}」。`
+      )
+    );
+  };
+
+  const handleDuplicateFloatingItem = (
+    kind: 'chart' | 'mindmap' | 'block',
+    id: string
+  ) => {
+    if (!canEdit) return;
+    onHaptic();
+    updateActiveSheet((s) => {
+      if (kind === 'chart') {
+        const orig = (s.attachedCharts || []).find((c) => c.id === id);
+        if (!orig) return s;
+        const copy: SpreadsheetAttachedChart = {
+          ...orig,
+          id: generateId('schart'),
+          x: (orig.x ?? 16) + 28,
+          y: (orig.y ?? 16) + 28,
+          zIndex: (orig.zIndex ?? 10) + 1,
+          createdAt: Date.now(),
+        };
+        return { ...s, attachedCharts: [...(s.attachedCharts || []), copy] };
+      }
+      if (kind === 'mindmap') {
+        const orig = (s.attachedMindMaps || []).find((m) => m.id === id);
+        if (!orig) return s;
+        const copy: SpreadsheetAttachedMindMap = {
+          ...orig,
+          id: generateId('amm'),
+          nodes: orig.nodes.map((n) => ({ ...n })),
+          x: (orig.x ?? 16) + 28,
+          y: (orig.y ?? 16) + 28,
+          zIndex: (orig.zIndex ?? 10) + 1,
+          attachedAt: Date.now(),
+        };
+        return { ...s, attachedMindMaps: [...(s.attachedMindMaps || []), copy] };
+      }
+      const orig = (s.floatingBlocks || []).find((b) => b.id === id);
+      if (!orig) return s;
+      const copy: SpreadsheetFloatingBlock = {
+        ...orig,
+        id: generateId('fblk'),
+        x: orig.x + 28,
+        y: orig.y + 28,
+        zIndex: orig.zIndex + 1,
+        createdAt: Date.now(),
+      };
+      return { ...s, floatingBlocks: [...(s.floatingBlocks || []), copy] };
+    });
+  };
+
+  const handleToggleChartPlacement = (
+    chartId: string,
+    targetPlacement: 'table' | 'canvas'
+  ) => {
+    if (!canEdit) return;
+    onHaptic();
+    updateActiveSheet((s) => ({
+      ...s,
+      attachedCharts: (s.attachedCharts || []).map((c, idx) =>
+        c.id === chartId
+          ? {
+              ...c,
+              placement: targetPlacement,
+              tableX: c.tableX ?? 260 + (idx % 2) * 40,
+              tableY: c.tableY ?? 36 + (idx % 3) * 32,
+              width: c.width ?? 420,
+              height: c.height ?? 285,
+              zIndex: 35 + idx,
+            }
+          : c
+      ),
+    }));
+    onNotify(
+      targetPlacement === 'table'
+        ? L(
+            'Gráfico movido dentro de la tabla. Arrástralo o redimensiónalo al estilo Excel.',
+            'Chart moved onto the sheet grid. Drag or resize it Excel-style.',
+            '图表已移入工作表上方，可自由拖动与调整大小。'
+          )
+        : L(
+            'Gráfico devuelto al lienzo inferior.',
+            'Chart returned to the lower floating canvas.',
+            '图表已移回下方浮动区。'
+          )
+    );
+  };
+
+  const handleRemoveFloatingItem = (
+    kind: 'chart' | 'mindmap' | 'block',
+    id: string
+  ) => {
+    if (!canEdit) return;
+    onHaptic();
+    updateActiveSheet((s) => {
+      if (kind === 'chart') {
+        return { ...s, attachedCharts: (s.attachedCharts || []).filter((c) => c.id !== id) };
+      }
+      if (kind === 'mindmap') {
+        return { ...s, attachedMindMaps: (s.attachedMindMaps || []).filter((m) => m.id !== id) };
+      }
+      return { ...s, floatingBlocks: (s.floatingBlocks || []).filter((b) => b.id !== id) };
+    });
   };
 
   const handleAddTab = () => {
@@ -322,12 +1020,32 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     });
   };
 
-  const handleExport = async (format: 'xls' | 'csv' | 'json') => {
+  const handleExport = async (format: 'xlsx' | 'png4k' | 'csv' | 'json') => {
     onHaptic();
     const safeName = (currentDoc.title || 'vico-sheet').replace(/[^a-zA-Z0-9_-]+/g, '-');
+
+    if (format === 'png4k') {
+      const blob = await renderSpreadsheetFull4KPngBlob(currentDoc, activeSheet, lang);
+      if (!blob) {
+        onNotify(L('No se pudo renderizar el PNG 4K.', 'Could not render 4K PNG.', '无法生成 4K PNG。'));
+        return;
+      }
+      const res = await saveBlobWithPicker(blob, `${safeName}-4K.png`, 'PNG 4K Image', '.png');
+      if (res !== 'cancelled') {
+        onNotify(
+          L(
+            `Vista completa exportada en PNG 4K (${safeName}-4K.png).`,
+            `Full view exported as 4K PNG (${safeName}-4K.png).`,
+            `已导出完整 4K PNG 视图 (${safeName}-4K.png)。`
+          )
+        );
+      }
+      return;
+    }
+
     let blob: Blob;
-    let ext = '.xls';
-    let label = 'Excel Workbook';
+    let ext = '.xlsx';
+    let label = 'Excel Workbook (.xlsx)';
 
     if (format === 'json') {
       blob = new Blob([JSON.stringify(currentDoc, null, 2)], { type: 'application/json' });
@@ -335,11 +1053,11 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       label = 'VICO Spreadsheet JSON';
     } else if (format === 'csv') {
       const lines: string[] = [];
-      for (let r = 0; r < activeSheet.rows; r++) {
+      for (let r = 0; r < effectiveRows; r++) {
         const rowVals: string[] = [];
         for (let c = 0; c < activeSheet.cols; c++) {
           const key = `${colIndexToName(c)}${r + 1}`;
-          const val = evaluateSheetCell(activeSheet.cells[key], activeSheet.cells);
+          const val = evaluateSheetCell(activeSheet.cells[key], activeSheet.cells, undefined, aiOverrides);
           rowVals.push(`"${val.replace(/"/g, '""')}"`);
         }
         if (rowVals.some((v) => v !== '""')) lines.push(rowVals.join(','));
@@ -348,31 +1066,21 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       ext = '.csv';
       label = 'CSV File';
     } else {
-      const rowsHtml: string[] = [];
-      for (let r = 0; r < activeSheet.rows; r++) {
-        const tds: string[] = [];
-        for (let c = 0; c < activeSheet.cols; c++) {
-          const key = `${colIndexToName(c)}${r + 1}`;
-          const val = evaluateSheetCell(activeSheet.cells[key], activeSheet.cells);
-          const st = activeSheet.styles[key] || {};
-          const css = `${st.bold ? 'font-weight:bold;' : ''}${st.italic ? 'font-style:italic;' : ''}${st.bg ? `background:${st.bg};` : ''}${st.color ? `color:${st.color};` : ''}`;
-          tds.push(`<td style="${css}">${escapeHtml(val)}</td>`);
-        }
-        rowsHtml.push(`<tr>${tds.join('')}</tr>`);
-      }
-      const html = `<html><head><meta charset="utf-8" /></head><body><table border="1">${rowsHtml.join('')}</table></body></html>`;
-      blob = new Blob([html], { type: 'application/vnd.ms-excel' });
-      ext = '.xls';
-      label = 'Microsoft Excel (.xls)';
+      const bytes = buildRealXlsxBytes(currentDoc, lang);
+      blob = new Blob([bytes.buffer as ArrayBuffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      ext = '.xlsx';
+      label = 'Excel Workbook (.xlsx)';
     }
 
     const res = await saveBlobWithPicker(blob, `${safeName}${ext}`, label, ext);
     if (res !== 'cancelled') {
       onNotify(
         L(
-          `Archivo guardado en tu dispositivo (${safeName}${ext}).`,
-          `Saved to device (${safeName}${ext}).`,
-          `已保存到设备 (${safeName}${ext})。`
+          `Archivo real guardado en tu dispositivo (${safeName}${ext}).`,
+          `File saved to your device (${safeName}${ext}).`,
+          `文件已保存到设备 (${safeName}${ext})。`
         )
       );
     }
@@ -427,10 +1135,14 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       const sheet: SpreadsheetSheet = {
         id: generateId('sheet'),
         name: file.name.replace(/\.[^.]+$/, ''),
-        rows: Math.max(20, Object.keys(cells).length + 5),
+        rows: Math.max(101, Object.keys(cells).length + 5),
         cols: Math.min(26, maxCols + 2),
         cells,
         styles: {},
+        freezeTopRow: true,
+        attachedMindMaps: [],
+        attachedCharts: [],
+        floatingBlocks: [],
       };
       const nextDoc: SpreadsheetDoc = {
         id: generateId('xls'),
@@ -442,7 +1154,13 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       };
       onSaveDoc(nextDoc);
       setSelectedDocId(nextDoc.id);
-      onNotify(L('Excel / CSV importado correctamente.', 'Spreadsheet imported.', '表格导入成功。'));
+      onNotify(
+        L(
+          'Hoja de cálculo / CSV importado correctamente.',
+          'Spreadsheet / CSV imported.',
+          '电子表格 / CSV 导入成功。'
+        )
+      );
     } catch {
       onNotify(L('No se pudo leer el archivo.', 'Could not read file.', '无法读取文件。'));
     }
@@ -482,7 +1200,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
   const handleShareSheet = async () => {
     onHaptic();
     const lines: string[] = [];
-    for (let r = 0; r < activeSheet.rows; r++) {
+    for (let r = 0; r < effectiveRows; r++) {
       const row: string[] = [];
       for (let c = 0; c < activeSheet.cols; c++) {
         const k = `${colIndexToName(c)}${r + 1}`;
@@ -501,22 +1219,315 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       }
     }
     await navigator.clipboard?.writeText(text).catch(() => undefined);
-    onNotify(L('Contenido de la hoja copiado para compartir.', 'Sheet copied to share.', '表格内容已复制，可直接分享。'));
+    onNotify(
+      L(
+        'Contenido de la hoja copiado para compartir.',
+        'Sheet copied to share.',
+        '表格内容已复制，可直接分享。'
+      )
+    );
   };
 
-  const currentCellRaw = activeSheet.cells[selectedCell] || '';
-  const currentCellStyle = activeSheet.styles[selectedCell] || {};
+  // Filtered row indices (always keep Row 0 header, show all rows if no filter)
+  const visibleRowIndices = useMemo(() => {
+    const q = (activeSheet.filterText || '').trim().toLowerCase();
+    const rows: number[] = [];
+    for (let r = 0; r < effectiveRows; r++) {
+      if (!q || r === 0) {
+        rows.push(r);
+        continue;
+      }
+      let matches = false;
+      for (let c = 0; c < activeSheet.cols; c++) {
+        const ref = coordsToCellRef(r, c);
+        const raw = activeSheet.cells[ref] || '';
+        const evalStr = evaluateSheetCell(raw, activeSheet.cells);
+        if (
+          raw.toLowerCase().includes(q) ||
+          evalStr.toLowerCase().includes(q)
+        ) {
+          matches = true;
+          break;
+        }
+      }
+      if (matches) rows.push(r);
+    }
+    return rows;
+  }, [activeSheet.cells, activeSheet.cols, activeSheet.filterText, effectiveRows]);
+
+  // Compute dynamic height for the lower floating workspace (exclude charts moved into table grid)
+  const canvasCharts = useMemo(
+    () => (activeSheet.attachedCharts || []).filter((c) => c.placement !== 'table'),
+    [activeSheet.attachedCharts]
+  );
+  const tableCharts = useMemo(
+    () => (activeSheet.attachedCharts || []).filter((c) => c.placement === 'table'),
+    [activeSheet.attachedCharts]
+  );
+
+  const floatingItemsCount =
+    canvasCharts.length +
+    (activeSheet.floatingBlocks?.length || 0) +
+    (activeSheet.attachedMindMaps?.length || 0);
+
+  const floatingStageHeight = useMemo(() => {
+    let maxH = 380;
+    canvasCharts.forEach((ch, idx) => {
+      const y = ch.y ?? 16 + Math.floor(idx / 2) * 334;
+      const h = ch.height ?? 310;
+      maxH = Math.max(maxH, y + h + 32);
+    });
+    (activeSheet.floatingBlocks || []).forEach((blk) => {
+      maxH = Math.max(maxH, blk.y + blk.height + 32);
+    });
+    (activeSheet.attachedMindMaps || []).forEach((mm, idx) => {
+      const y = mm.y ?? 16 + idx * 404;
+      const h = mm.height ?? 380;
+      maxH = Math.max(maxH, y + h + 32);
+    });
+    return maxH;
+  }, [activeSheet.attachedMindMaps, activeSheet.floatingBlocks, canvasCharts]);
+
+  const beginFloatingPointer = (
+    e: React.PointerEvent,
+    kind: 'chart' | 'mindmap' | 'block',
+    id: string,
+    mode: 'move' | 'resize',
+    origX: number,
+    origY: number,
+    origW: number,
+    origH: number,
+    surface: 'canvas' | 'table' = 'canvas'
+  ) => {
+    if (!canEdit) return;
+    e.stopPropagation();
+    pushSheetUndoSnapshot(activeSheet);
+    setSelectedFloatingId(id);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    floatingDragRef.current = {
+      kind,
+      surface,
+      id,
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX,
+      origY,
+      origW,
+      origH,
+    };
+  };
+
+  const moveFloatingPointer = (e: React.PointerEvent) => {
+    const drag = floatingDragRef.current;
+    if (!drag || !canEdit) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    const nextX = Math.max(0, Math.round(drag.origX + dx));
+    const nextY = Math.max(0, Math.round(drag.origY + dy));
+    const nextW = Math.max(260, Math.round(drag.origW + dx));
+    const nextH = Math.max(200, Math.round(drag.origH + dy));
+
+    updateActiveSheet(
+      (s) => {
+        const maxZ = Math.max(
+          5,
+          ...(s.attachedCharts || []).map((c) => c.zIndex || 5),
+          ...(s.floatingBlocks || []).map((b) => b.zIndex || 5),
+          ...(s.attachedMindMaps || []).map((m) => m.zIndex || 5)
+        );
+        if (drag.kind === 'chart') {
+          return {
+            ...s,
+            attachedCharts: (s.attachedCharts || []).map((c) =>
+              c.id === drag.id
+                ? {
+                    ...c,
+                    zIndex: maxZ + 1,
+                    ...(drag.mode === 'move'
+                      ? drag.surface === 'table'
+                        ? { tableX: nextX, tableY: nextY }
+                        : { x: nextX, y: nextY }
+                      : { width: nextW, height: nextH }),
+                  }
+                : c
+            ),
+          };
+        }
+        if (drag.kind === 'mindmap') {
+          return {
+            ...s,
+            attachedMindMaps: (s.attachedMindMaps || []).map((m) =>
+              m.id === drag.id
+                ? {
+                    ...m,
+                    zIndex: maxZ + 1,
+                    ...(drag.mode === 'move' ? { x: nextX, y: nextY } : { width: nextW, height: nextH }),
+                  }
+                : m
+            ),
+          };
+        }
+        return {
+          ...s,
+          floatingBlocks: (s.floatingBlocks || []).map((b) =>
+            b.id === drag.id
+              ? {
+                  ...b,
+                  zIndex: maxZ + 1,
+                  ...(drag.mode === 'move' ? { x: nextX, y: nextY } : { width: nextW, height: nextH }),
+                }
+              : b
+          ),
+        };
+      },
+      { recordHistory: false }
+    );
+  };
+
+  const endFloatingPointer = () => {
+    floatingDragRef.current = null;
+  };
+
+  const currentCellRaw = activeSheet.cells[anchorCell] || '';
+  const currentCellStyle = activeSheet.styles[anchorCell] || {};
+  const isSelectedMerged = useMemo(
+    () =>
+      (activeSheet.mergedRanges || []).some(
+        (m) => m.startRow === selectionRange.startRow && m.startCol === selectionRange.startCol
+      ),
+    [activeSheet.mergedRanges, selectionRange]
+  );
+
+  // Cross-platform keyboard shortcuts (Windows / Linux Ctrl + Mac Cmd)
+  const handleGridKeyDown = (e: React.KeyboardEvent) => {
+    const isMod = e.ctrlKey || e.metaKey;
+    const activeEl = document.activeElement as HTMLElement | null;
+    const activeTag = activeEl?.tagName;
+    const isTextInputNotGridCell =
+      activeTag === 'INPUT' && !activeEl?.getAttribute('aria-label')?.startsWith('Cell ');
+    const selText = window.getSelection()?.toString() || '';
+
+    if (isTextInputNotGridCell) return;
+
+    if (isMod) {
+      const k = e.key.toLowerCase();
+      if (k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedoSheet();
+        else handleUndoSheet();
+        return;
+      }
+      if (k === 'y') {
+        e.preventDefault();
+        handleRedoSheet();
+        return;
+      }
+      if (k === 'c' && !selText) {
+        e.preventDefault();
+        void copySelectionToClipboard('copy');
+        return;
+      }
+      if (k === 'x' && canEdit && !selText) {
+        e.preventDefault();
+        void copySelectionToClipboard('cut');
+        return;
+      }
+      // Support BOTH Ctrl/Cmd+V and Ctrl/Cmd+B for paste; Ctrl/Cmd+Shift+B toggles Bold
+      if ((k === 'v' || (k === 'b' && !e.shiftKey)) && canEdit && !selText) {
+        e.preventDefault();
+        void pasteClipboardAtSelection();
+        return;
+      }
+      if (k === 'b' && e.shiftKey && canEdit) {
+        e.preventDefault();
+        applyStyleToSelection({ bold: !currentCellStyle.bold });
+        return;
+      }
+      if (k === 'i' && canEdit) {
+        e.preventDefault();
+        applyStyleToSelection({ italic: !currentCellStyle.italic });
+        return;
+      }
+      if (k === 'd' && canEdit) {
+        e.preventDefault();
+        handleDuplicateBlock();
+        return;
+      }
+      if (k === 'm' && canEdit) {
+        e.preventDefault();
+        handleToggleMerge();
+        return;
+      }
+    }
+
+    if (e.key === 'Escape') {
+      setEditingCell(null);
+      setActionsPopupOpen(false);
+      return;
+    }
+
+    if (e.key === 'F2' && canEdit) {
+      e.preventDefault();
+      setEditingCell(anchorCell);
+      return;
+    }
+
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !editingCell && canEdit) {
+      e.preventDefault();
+      handleDeleteSelection();
+      return;
+    }
+
+    if (!editingCell && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.key)) {
+      e.preventDefault();
+      const baseRef = e.shiftKey ? focusCell : anchorCell;
+      const cur = cellRefToCoords(baseRef) || { r: 0, c: 0 };
+      let nr = cur.r;
+      let nc = cur.c;
+      if (e.key === 'ArrowUp') nr = Math.max(0, cur.r - 1);
+      if (e.key === 'ArrowDown') nr = Math.min(effectiveRows - 1, cur.r + 1);
+      if (e.key === 'ArrowLeft') nc = Math.max(0, cur.c - 1);
+      if (e.key === 'ArrowRight' || e.key === 'Tab') nc = Math.min(activeSheet.cols - 1, cur.c + 1);
+      const nextRef = coordsToCellRef(nr, nc);
+      if (e.shiftKey && e.key !== 'Tab') {
+        setFocusCell(nextRef);
+      } else {
+        setAnchorCell(nextRef);
+        setFocusCell(nextRef);
+      }
+      return;
+    }
+
+    if (activeTag === 'INPUT' && editingCell === anchorCell) {
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        setEditingCell(null);
+        const coords = cellRefToCoords(anchorCell);
+        if (coords) {
+          const next =
+            e.key === 'Tab'
+              ? coordsToCellRef(coords.r, Math.min(activeSheet.cols - 1, coords.c + 1))
+              : coordsToCellRef(Math.min(effectiveRows - 1, coords.r + 1), coords.c);
+          setAnchorCell(next);
+          setFocusCell(next);
+        }
+      }
+      return;
+    }
+  };
 
   const sheetEl = (
     <div
+      onKeyDown={handleGridKeyDown}
       className={
         fullscreen
           ? 'fixed inset-0 z-[105] p-3 sm:p-5 overflow-auto vico-glass-strong flex flex-col gap-3'
           : 'vico-glass rounded-2xl p-4 sm:p-5 space-y-3'
       }
     >
-      {/* Top Header & Actions */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
+      {/* Top Header & Complete Exports */}
+      <div className="no-print flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
           <FileSpreadsheet className="w-5 h-5 text-emerald-500 shrink-0" />
           <input
@@ -524,7 +1535,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
             value={currentDoc.title}
             disabled={!canEdit}
             onChange={(e) => commitDoc({ ...currentDoc, title: e.target.value })}
-            aria-label={L('Título del Excel', 'Spreadsheet title', '表格标题')}
+            aria-label={L('Título de hoja de cálculo', 'Spreadsheet title', '电子表格标题')}
             className="font-display font-bold text-base sm:text-lg bg-transparent border-b border-transparent focus:border-sky-500 px-1 py-0.5 outline-none"
           />
           {docs.length > 1 && (
@@ -544,6 +1555,174 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
+          {onToggleAgentDrawer && (
+            <button
+              type="button"
+              onClick={() => {
+                onHaptic();
+                onToggleAgentDrawer();
+              }}
+              data-testid="sheet-toggle-agent-btn"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer"
+              style={
+                agentOpen
+                  ? { background: '#7c3aed', color: '#ffffff', borderColor: 'transparent' }
+                  : { background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }
+              }
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span>{L('Agente AI', 'AI Agent', 'AI 助手')}</span>
+            </button>
+          )}
+
+          {/* Cascading Menu Button: Attach 4K Mind Maps & 20 Dynamic Productivity/Accounting Charts */}
+          <div className="relative">
+            <button
+              type="button"
+              disabled={!canEdit}
+              onClick={() => {
+                onHaptic();
+                setCascadeOpen((v) => !v);
+              }}
+              data-testid="sheet-cascade-attach-btn"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer disabled:opacity-45"
+              style={{
+                background: cascadeOpen ? 'var(--vico-accent-soft)' : 'var(--vico-surface-subtle)',
+                borderColor: cascadeOpen ? 'var(--vico-border-strong)' : 'var(--vico-border)',
+                color: cascadeOpen ? 'var(--vico-accent)' : 'var(--vico-text)',
+              }}
+            >
+              <Paperclip className="w-3.5 h-3.5" />
+              <span>{L('Adjuntar', 'Attach', '插入扩展')}</span>
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            {cascadeOpen && (
+              <div
+                data-testid="sheet-cascade-menu"
+                className="vico-glass-strong absolute left-0 top-full mt-1.5 z-[70] flex flex-col sm:flex-row w-[min(86vw,310px)] sm:w-auto rounded-2xl border shadow-2xl overflow-hidden max-w-[92vw]"
+                style={{ borderColor: 'var(--vico-border-strong)' }}
+              >
+                <div
+                  className="w-full sm:w-52 p-1.5 space-y-1 border-b sm:border-b-0 sm:border-r"
+                  style={{ borderColor: 'var(--vico-border)' }}
+                >
+                  <button
+                    type="button"
+                    onMouseEnter={() => setCascadeGroup('mindmaps')}
+                    onClick={() => setCascadeGroup('mindmaps')}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                      cascadeGroup === 'mindmaps' ? 'bg-violet-500/15 text-violet-500' : ''
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <GitBranch className="w-3.5 h-3.5" />
+                      <span>{L('Mapas 4K guardados', 'Saved Mind Maps', '已存 4K 思维导图')}</span>
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onMouseEnter={() => setCascadeGroup('prod_charts')}
+                    onClick={() => setCascadeGroup('prod_charts')}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                      cascadeGroup === 'prod_charts' ? 'bg-sky-500/15 text-sky-500' : ''
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>{L('Gráficos Productividad (10)', 'Productivity Charts (10)', '效率动态图表 (10)')}</span>
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onMouseEnter={() => setCascadeGroup('acc_charts')}
+                    onClick={() => setCascadeGroup('acc_charts')}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold cursor-pointer ${
+                      cascadeGroup === 'acc_charts' ? 'bg-emerald-500/15 text-emerald-500' : ''
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <BarChart3 className="w-3.5 h-3.5" />
+                      <span>{L('Gráficos Contabilidad (10)', 'Accounting Charts (10)', '财务会计图表 (10)')}</span>
+                    </span>
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                </div>
+
+                <div className="w-full sm:w-72 max-h-72 overflow-y-auto p-2 space-y-1">
+                  {cascadeGroup === 'mindmaps' && (
+                    <>
+                      {mindmaps.length === 0 ? (
+                        <p className="text-xs p-2 opacity-70">
+                          {L(
+                            'No hay mapas guardados aún en Mapas 4K.',
+                            'No saved mind maps yet in 4K Mind Maps.',
+                            '暂无保存的 4K 思维导图。'
+                          )}
+                        </p>
+                      ) : (
+                        mindmaps.map((mm) => (
+                          <button
+                            key={mm.id}
+                            type="button"
+                            onClick={() => handleAttachMindMap(mm)}
+                            className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs hover:bg-violet-500/15 cursor-pointer transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold truncate">{mm.title}</p>
+                              <p className="text-[10px] opacity-65">
+                                {mm.nodes.length} {L('nodos', 'nodes', '个节点')} · {mm.branchStyle}
+                              </p>
+                            </div>
+                            <span className="text-[10px] font-bold text-violet-500 shrink-0">
+                              + {L('Adjuntar', 'Attach', '插入')}
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </>
+                  )}
+
+                  {cascadeGroup === 'prod_charts' &&
+                    SPREADSHEET_CHART_TEMPLATES.filter((c) => c.category === 'productivity').map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => handleAttachChart(tpl.id, false)}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs hover:bg-sky-500/15 cursor-pointer transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold truncate">{tpl.name[lang]}</p>
+                          <p className="text-[10px] opacity-65 truncate">{tpl.subtitle[lang]}</p>
+                        </div>
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: tpl.accent }} />
+                      </button>
+                    ))}
+
+                  {cascadeGroup === 'acc_charts' &&
+                    SPREADSHEET_CHART_TEMPLATES.filter((c) => c.category === 'accounting').map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => handleAttachChart(tpl.id, false)}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left text-xs hover:bg-emerald-500/15 cursor-pointer transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold truncate">{tpl.name[lang]}</p>
+                          <p className="text-[10px] opacity-65 truncate">{tpl.subtitle[lang]}</p>
+                        </div>
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: tpl.accent }} />
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             disabled={!canEdit}
@@ -579,18 +1758,30 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
 
           <button
             type="button"
-            onClick={() => void handleExport('xls')}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+            onClick={() => void handleExport('xlsx')}
+            data-testid="sheet-export-xlsx-btn"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
             style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
           >
             <Save className="w-3.5 h-3.5" />
-            <span>{L('Guardar .xls', 'Save .xls', '保存 .xls')}</span>
+            <span>{L('Guardar .xlsx', 'Save .xlsx', '导出 .xlsx')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleExport('png4k')}
+            data-testid="sheet-export-png4k-btn"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer"
+            style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+          >
+            <ImageIcon className="w-3.5 h-3.5 text-violet-500" />
+            <span>PNG 4K</span>
           </button>
 
           <button
             type="button"
             onClick={() => void handleExport('csv')}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer"
             style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
           >
             <Download className="w-3.5 h-3.5" />
@@ -613,11 +1804,13 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
               onHaptic();
               window.print();
             }}
-            className="p-1.5 rounded-lg border cursor-pointer"
+            data-testid="sheet-print-btn"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer"
             style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
-            title={L('Imprimir', 'Print', '打印')}
+            title={L('Imprimir / Guardar PDF', 'Print / Save PDF', '打印 / 导出 PDF')}
           >
             <Printer className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">PDF</span>
           </button>
 
           {docs.length > 1 && canEdit && (
@@ -647,26 +1840,359 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         </div>
       </div>
 
-      {/* Formatting + Formula Toolbar */}
-      <div className="flex items-center gap-2 flex-wrap p-2 rounded-xl border" style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}>
-        <span className="font-mono-code text-xs font-bold px-2 py-1 rounded bg-sky-500/15 text-sky-500">
-          {selectedCell}
+      {/* Quick Accounting & Productivity Blocks Ribbon */}
+      <div
+        className="no-print flex items-center gap-1.5 flex-wrap px-2.5 py-2 rounded-xl border"
+        style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+      >
+        <span className="text-[11px] font-bold uppercase tracking-wider opacity-70 mr-1">
+          {L('Bloques rápidos:', 'Quick Blocks:', '快捷会计模块:')}
         </span>
+        {ACCOUNTING_QUICK_BLOCKS.map((blk) => (
+          <button
+            key={blk.kind}
+            type="button"
+            disabled={!canEdit}
+            onClick={() => handleInsertQuickBlock(blk.kind)}
+            data-testid={`quick-block-${blk.kind}`}
+            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer hover:opacity-90 disabled:opacity-45"
+            style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
+          >
+            + {blk.label[lang]}
+          </button>
+        ))}
 
-        <input
-          type="text"
-          value={currentCellRaw}
+        <button
+          type="button"
           disabled={!canEdit}
-          onChange={(e) => handleCellChange(selectedCell, e.target.value)}
-          placeholder="fx  =SUM(B2:B3)  /  =AVERAGE(B2:C2)"
-          className="flex-1 min-w-[180px] px-3 py-1 rounded-lg text-xs font-mono-code border"
-          style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
-        />
+          onClick={() => handleAttachChart('acc_pnl_bars', true)}
+          data-testid="chart-from-selection-btn"
+          className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer disabled:opacity-45"
+        >
+          <BarChart3 className="w-3.5 h-3.5" />
+          <span>{L('Gráfico desde selección', 'Chart from Selection', '从选区生成图表')}</span>
+        </button>
+      </div>
 
-        <div className="flex items-center gap-1">
+      {/* Accounting & Analysis + Clipboard Formatting Bar */}
+      <div
+        className="no-print space-y-2 p-2.5 rounded-xl border"
+        style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+      >
+        {/* Row 1: Undo/Redo, Selection Badge, Formula Input, Clipboard, Cell Actions Popup & Structure */}
+        <div className="flex items-center gap-1.5 flex-wrap relative">
+          {/* Infinite Per-Sheet Undo / Redo Arrows */}
           <button
             type="button"
-            onClick={() => toggleStyle({ bold: !currentCellStyle.bold })}
+            disabled={!canEdit || undoCount === 0}
+            onClick={handleUndoSheet}
+            data-testid="sheet-undo-btn"
+            title={L(
+              `Deshacer (Ctrl+Z · ${undoCount})`,
+              `Undo (Ctrl+Z · ${undoCount})`,
+              `撤销 (Ctrl+Z · ${undoCount})`
+            )}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border cursor-pointer disabled:opacity-35"
+            style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            {undoCount > 0 && (
+              <span className="text-[10px] font-mono-code opacity-75 tabular-nums">{undoCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            disabled={!canEdit || redoCount === 0}
+            onClick={handleRedoSheet}
+            data-testid="sheet-redo-btn"
+            title={L(
+              `Rehacer (Ctrl+Y · ${redoCount})`,
+              `Redo (Ctrl+Y · ${redoCount})`,
+              `重做 (Ctrl+Y · ${redoCount})`
+            )}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border cursor-pointer disabled:opacity-35"
+            style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+            {redoCount > 0 && (
+              <span className="text-[10px] font-mono-code opacity-75 tabular-nums">{redoCount}</span>
+            )}
+          </button>
+
+          <span
+            data-testid="sheet-selection-badge"
+            className="font-mono-code text-xs font-bold px-2 py-1 rounded bg-sky-500/15 text-sky-500 shrink-0"
+          >
+            {selectionLabel}
+          </span>
+
+          {canEdit && (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                moveRangeSourceRef.current = selectionRange;
+                setIsMovingRange(true);
+                setDropTargetCell(anchorCell);
+              }}
+              data-testid="range-move-handle"
+              title={L(
+                'Arrastra hasta otra celda para mover el rango seleccionado',
+                'Drag onto another cell to move selected range',
+                '拖拽到目标单元格移动当前选区'
+              )}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold border cursor-grab active:cursor-grabbing ${
+                isMovingRange ? 'bg-amber-500 text-white border-transparent' : ''
+              }`}
+              style={isMovingRange ? undefined : { borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
+            >
+              <Move className="w-3 h-3" />
+              <span>{L('Mover', 'Move', '移动')}</span>
+            </button>
+          )}
+
+          <input
+            type="text"
+            value={currentCellRaw}
+            disabled={!canEdit}
+            onChange={(e) => handleCellChange(anchorCell, e.target.value)}
+            placeholder="fx  =SUM(B2:B3)  ·  =IF(B2>100,&quot;OK&quot;,&quot;LOW&quot;)  ·  =AI(&quot;Resume&quot;,A1:D4)"
+            data-testid="sheet-formula-input"
+            className="flex-1 min-w-[180px] px-3 py-1 rounded-lg text-xs font-mono-code border"
+            style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
+          />
+
+          <button
+            type="button"
+            onClick={() => void copySelectionToClipboard('copy')}
+            className="p-1.5 rounded border cursor-pointer"
+            style={{ borderColor: 'var(--vico-border)' }}
+            title={L('Copiar (Ctrl/Cmd+C)', 'Copy (Ctrl/Cmd+C)', '复制 (Ctrl/Cmd+C)')}
+          >
+            <ClipboardCopy className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={() => void copySelectionToClipboard('cut')}
+            className="p-1.5 rounded border cursor-pointer disabled:opacity-45"
+            style={{ borderColor: 'var(--vico-border)' }}
+            title={L('Cortar (Ctrl/Cmd+X)', 'Cut (Ctrl/Cmd+X)', '剪切 (Ctrl/Cmd+X)')}
+          >
+            <Scissors className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={() => void pasteClipboardAtSelection()}
+            className="p-1.5 rounded border cursor-pointer disabled:opacity-45"
+            style={{ borderColor: 'var(--vico-border)' }}
+            title={L('Pegar (Ctrl/Cmd+V o Ctrl/Cmd+B)', 'Paste (Ctrl/Cmd+V or Ctrl/Cmd+B)', '粘贴 (Ctrl/Cmd+V 或 Ctrl/Cmd+B)')}
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={handleDeleteSelection}
+            data-testid="sheet-delete-selection-btn"
+            className="p-1.5 rounded border cursor-pointer text-rose-500 disabled:opacity-45"
+            style={{ borderColor: 'var(--vico-border)' }}
+            title={L('Eliminar celda o grupo (Supr)', 'Delete selected cell/group (Del)', '清除所选单元格或区域 (Del)')}
+          >
+            <Eraser className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={handleDuplicateRow}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer disabled:opacity-45"
+            style={{ borderColor: 'var(--vico-border)' }}
+            title={L('Duplicar fila actual', 'Duplicate row', '复制行')}
+          >
+            <CopyPlus className="w-3 h-3" />
+            <span>{L('Dup Fila', 'Dup Row', '复制行')}</span>
+          </button>
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={handleDuplicateCol}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer disabled:opacity-45"
+            style={{ borderColor: 'var(--vico-border)' }}
+            title={L('Duplicar columna actual', 'Duplicate column', '复制列')}
+          >
+            <Columns className="w-3 h-3" />
+            <span>{L('Dup Col', 'Dup Col', '复制列')}</span>
+          </button>
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={handleDuplicateBlock}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer disabled:opacity-45"
+            style={{ borderColor: 'var(--vico-border)' }}
+            title={L('Clonar selección (Ctrl/Cmd+D)', 'Clone selection (Ctrl/Cmd+D)', '克隆选区 (Ctrl/Cmd+D)')}
+          >
+            <Rows className="w-3 h-3" />
+            <span>{L('Clonar', 'Clone', '克隆块')}</span>
+          </button>
+
+          {/* Optional Top-Toolbar Cell Actions Pop-Up Menu Button */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                onHaptic();
+                setActionsPopupOpen((v) => !v);
+              }}
+              data-testid="sheet-cell-actions-popup-btn"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer"
+              style={
+                actionsPopupOpen
+                  ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)', borderColor: 'transparent' }
+                  : { borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }
+              }
+              title={L(
+                'Menú emergente opcional de acciones de celda y atajos PC/Mac',
+                'Optional pop-up menu for cell actions & PC/Mac shortcuts',
+                '可选单元格操作菜单与快捷键'
+              )}
+            >
+              <MousePointerClick className="w-3.5 h-3.5" />
+              <span>{L('Acciones', 'Actions', '选区菜单')}</span>
+            </button>
+
+            {actionsPopupOpen && (
+              <div
+                data-testid="sheet-cell-actions-popup"
+                className="vico-glass-strong absolute right-0 top-full mt-1.5 z-[80] w-72 rounded-2xl border shadow-2xl p-2 space-y-1 text-xs"
+                style={{ borderColor: 'var(--vico-border-strong)' }}
+              >
+                <div className="flex items-center justify-between px-2 py-1 border-b" style={{ borderColor: 'var(--vico-border)' }}>
+                  <span className="font-bold text-[11px] uppercase tracking-wider opacity-80">
+                    {L('Selección', 'Selection', '当前选区')} · {selectionLabel}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActionsPopupOpen(false)}
+                    className="p-0.5 rounded hover:bg-black/10 cursor-pointer"
+                    aria-label={L('Cerrar menú', 'Close menu', '关闭菜单')}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {[
+                  {
+                    label: L('Copiar selección', 'Copy selection', '复制选区'),
+                    shortcut: 'Ctrl/Cmd+C',
+                    icon: <ClipboardCopy className="w-3.5 h-3.5 text-sky-500" />,
+                    onClick: () => {
+                      void copySelectionToClipboard('copy');
+                      setActionsPopupOpen(false);
+                    },
+                  },
+                  {
+                    label: L('Cortar selección', 'Cut selection', '剪切选区'),
+                    shortcut: 'Ctrl/Cmd+X',
+                    disabled: !canEdit,
+                    icon: <Scissors className="w-3.5 h-3.5 text-amber-500" />,
+                    onClick: () => {
+                      void copySelectionToClipboard('cut');
+                      setActionsPopupOpen(false);
+                    },
+                  },
+                  {
+                    label: L('Pegar en selección', 'Paste at selection', '粘贴到选区'),
+                    shortcut: 'Ctrl/Cmd+V · Ctrl+B',
+                    disabled: !canEdit,
+                    icon: <ClipboardPaste className="w-3.5 h-3.5 text-emerald-500" />,
+                    onClick: () => {
+                      void pasteClipboardAtSelection();
+                      setActionsPopupOpen(false);
+                    },
+                  },
+                  {
+                    label: L('Clonar bloque debajo', 'Clone block below', '向下克隆选区'),
+                    shortcut: 'Ctrl/Cmd+D',
+                    disabled: !canEdit,
+                    icon: <CopyPlus className="w-3.5 h-3.5 text-indigo-500" />,
+                    onClick: () => {
+                      handleDuplicateBlock();
+                      setActionsPopupOpen(false);
+                    },
+                  },
+                  {
+                    label: L('Mover selección (arrastrar borde)', 'Move selection (drag border)', '移动选区（点击后在表格选择目标）'),
+                    shortcut: 'Drag',
+                    disabled: !canEdit,
+                    icon: <Move className="w-3.5 h-3.5 text-amber-500" />,
+                    onClick: () => {
+                      moveRangeSourceRef.current = selectionRange;
+                      setIsMovingRange(true);
+                      setDropTargetCell(anchorCell);
+                      setActionsPopupOpen(false);
+                    },
+                  },
+                  {
+                    label: L('Combinar / Dividir celdas', 'Merge / Unmerge cells', '合并 / 拆分单元格'),
+                    shortcut: 'Ctrl/Cmd+M',
+                    disabled: !canEdit,
+                    icon: <Combine className="w-3.5 h-3.5 text-sky-500" />,
+                    onClick: () => {
+                      handleToggleMerge();
+                      setActionsPopupOpen(false);
+                    },
+                  },
+                  {
+                    label: L('Insertar fórmula =AI()', 'Insert =AI() formula', '插入 =AI() 智能公式'),
+                    shortcut: '=AI()',
+                    disabled: !canEdit,
+                    icon: <Sparkles className="w-3.5 h-3.5 text-violet-500" />,
+                    onClick: () => {
+                      handleInsertFormulaChip('AI');
+                      setActionsPopupOpen(false);
+                    },
+                  },
+                  {
+                    label: L('Eliminar celda o grupo', 'Delete cell or group', '清除所选单元格/组'),
+                    shortcut: 'Supr / Del',
+                    disabled: !canEdit,
+                    danger: true,
+                    icon: <Trash2 className="w-3.5 h-3.5 text-rose-500" />,
+                    onClick: () => {
+                      handleDeleteSelection();
+                      setActionsPopupOpen(false);
+                    },
+                  },
+                ].map((act, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={act.disabled}
+                    onClick={act.onClick}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left cursor-pointer hover:bg-sky-500/12 disabled:opacity-40 ${
+                      act.danger ? 'text-rose-500 hover:bg-rose-500/12' : ''
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 font-semibold">
+                      {act.icon}
+                      <span>{act.label}</span>
+                    </span>
+                    <span className="text-[10px] font-mono-code opacity-60">{act.shortcut}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Styles, Accounting Formats, Borders, Merge, Freeze, Sort, Filter */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={() => applyStyleToSelection({ bold: !currentCellStyle.bold })}
             className={`p-1.5 rounded border cursor-pointer ${currentCellStyle.bold ? 'bg-sky-500 text-white border-sky-500' : ''}`}
             style={currentCellStyle.bold ? undefined : { borderColor: 'var(--vico-border)' }}
             title="Bold"
@@ -675,7 +2201,8 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => toggleStyle({ italic: !currentCellStyle.italic })}
+            disabled={!canEdit}
+            onClick={() => applyStyleToSelection({ italic: !currentCellStyle.italic })}
             className={`p-1.5 rounded border cursor-pointer ${currentCellStyle.italic ? 'bg-sky-500 text-white border-sky-500' : ''}`}
             style={currentCellStyle.italic ? undefined : { borderColor: 'var(--vico-border)' }}
             title="Italic"
@@ -684,7 +2211,8 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => toggleStyle({ align: 'left' })}
+            disabled={!canEdit}
+            onClick={() => applyStyleToSelection({ align: 'left' })}
             className="p-1.5 rounded border cursor-pointer"
             style={{ borderColor: 'var(--vico-border)' }}
           >
@@ -692,7 +2220,8 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => toggleStyle({ align: 'center' })}
+            disabled={!canEdit}
+            onClick={() => applyStyleToSelection({ align: 'center' })}
             className="p-1.5 rounded border cursor-pointer"
             style={{ borderColor: 'var(--vico-border)' }}
           >
@@ -700,42 +2229,153 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => toggleStyle({ align: 'right' })}
+            disabled={!canEdit}
+            onClick={() => applyStyleToSelection({ align: 'right' })}
             className="p-1.5 rounded border cursor-pointer"
             style={{ borderColor: 'var(--vico-border)' }}
           >
             <AlignRight className="w-3.5 h-3.5" />
           </button>
 
-          {['', '#0284c7', '#059669', '#d97706', '#7c3aed'].map((bg, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() =>
-                toggleStyle({
-                  bg: bg || undefined,
-                  color: bg ? '#ffffff' : undefined,
-                })
+          {/* Accounting Number Format */}
+          <select
+            value={currentCellStyle.numberFormat || 'general'}
+            disabled={!canEdit}
+            onChange={(e) =>
+              applyStyleToSelection({ numberFormat: e.target.value as SpreadsheetNumberFormat })
+            }
+            aria-label={L('Formato numérico', 'Number format', '数字格式')}
+            data-testid="sheet-number-format-select"
+            className="px-2 py-1 rounded-lg text-[11px] font-semibold border"
+            style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
+          >
+            <option value="general">{L('General', 'General', '常规')}</option>
+            <option value="currency_usd">$ USD</option>
+            <option value="currency_eur">€ EUR</option>
+            <option value="currency_cny">¥ CNY</option>
+            <option value="currency_hkd">HK$ HKD</option>
+            <option value="percent">% {L('Porcentaje', 'Percent', '百分比')}</option>
+            <option value="thousands">1,000 {L('Miles', 'Thousands', '千分位')}</option>
+            <option value="date">{L('Fecha', 'Date', '日期')}</option>
+          </select>
+
+          {/* Borders */}
+          <select
+            value={currentCellStyle.border || 'none'}
+            disabled={!canEdit}
+            onChange={(e) =>
+              applyStyleToSelection({ border: e.target.value as SpreadsheetBorderStyle })
+            }
+            aria-label={L('Bordes de celda', 'Cell borders', '单元格边框')}
+            className="px-2 py-1 rounded-lg text-[11px] font-semibold border"
+            style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
+          >
+            <option value="none">{L('Borde normal', 'Default grid', '默认网格')}</option>
+            <option value="thin">{L('Borde fino', 'Thin border', '细边框')}</option>
+            <option value="bottom">{L('Borde inferior', 'Bottom border', '下边框')}</option>
+            <option value="all">{L('Borde total', 'Full border', '全框线')}</option>
+          </select>
+
+          {/* Merge / Unmerge */}
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={handleToggleMerge}
+            data-testid="sheet-merge-btn"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer disabled:opacity-45 ${
+              isSelectedMerged ? 'bg-sky-500 text-white border-transparent' : ''
+            }`}
+            style={isSelectedMerged ? undefined : { borderColor: 'var(--vico-border)' }}
+          >
+            {isSelectedMerged ? <SplitSquareHorizontal className="w-3 h-3" /> : <Combine className="w-3 h-3" />}
+            <span>{isSelectedMerged ? L('Dividir', 'Unmerge', '拆分') : L('Combinar', 'Merge', '合并')}</span>
+          </button>
+
+          {/* Freeze Top Row */}
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={() => updateActiveSheet((s) => ({ ...s, freezeTopRow: !s.freezeTopRow }))}
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+              activeSheet.freezeTopRow ? 'bg-indigo-600 text-white border-transparent' : ''
+            }`}
+            style={activeSheet.freezeTopRow ? undefined : { borderColor: 'var(--vico-border)' }}
+          >
+            <Lock className="w-3 h-3" />
+            <span>{L('Inmovilizar fila 1', 'Freeze Row 1', '冻结首行')}</span>
+          </button>
+
+          {/* Sort A-Z / Z-A */}
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={() => handleSortColumn('asc')}
+            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer"
+            style={{ borderColor: 'var(--vico-border)' }}
+            title={L('Ordenar A-Z', 'Sort A-Z', '升序 A-Z')}
+          >
+            <ArrowDownAZ className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={!canEdit}
+            onClick={() => handleSortColumn('desc')}
+            className="inline-flex items-center gap-0.5 px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer"
+            style={{ borderColor: 'var(--vico-border)' }}
+            title={L('Ordenar Z-A', 'Sort Z-A', '降序 Z-A')}
+          >
+            <ArrowUpZA className="w-3.5 h-3.5" />
+          </button>
+
+          {/* Fill Colors */}
+          <div className="flex items-center gap-1 px-1">
+            {['', '#0284c7', '#059669', '#d97706', '#7c3aed'].map((bg, idx) => (
+              <button
+                key={idx}
+                type="button"
+                disabled={!canEdit}
+                onClick={() =>
+                  applyStyleToSelection({
+                    bg: bg || undefined,
+                    color: bg ? '#ffffff' : undefined,
+                  })
+                }
+                aria-label={`Fill swatch ${idx}`}
+                className="w-4 h-4 rounded-full border cursor-pointer"
+                style={{
+                  background: bg || 'transparent',
+                  borderColor: 'var(--vico-border)',
+                }}
+              />
+            ))}
+          </div>
+
+          {/* Quick Filter */}
+          <div className="relative flex items-center ml-auto min-w-[140px]">
+            <Filter className="w-3 h-3 absolute left-2 opacity-60 pointer-events-none" />
+            <input
+              type="search"
+              value={activeSheet.filterText || ''}
+              onChange={(e) =>
+                updateActiveSheet((s) => ({ ...s, filterText: e.target.value }))
               }
-              aria-label={`Fill swatch ${idx}`}
-              className="w-4 h-4 rounded-full border cursor-pointer"
-              style={{
-                background: bg || 'transparent',
-                borderColor: 'var(--vico-border)',
-              }}
+              placeholder={L('Filtrar filas...', 'Filter rows...', '快速筛选行...')}
+              data-testid="sheet-filter-input"
+              className="pl-6 pr-2 py-1 rounded-lg text-[11px] border w-full"
+              style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
             />
-          ))}
+          </div>
 
           <button
             type="button"
             disabled={!canEdit}
             onClick={() =>
-              updateActiveSheet((s) => ({ ...s, rows: Math.min(100, s.rows + 5) }))
+              updateActiveSheet((s) => ({ ...s, rows: Math.min(250, Math.max(101, s.rows) + 10) }))
             }
             className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer"
             style={{ borderColor: 'var(--vico-border)' }}
           >
-            <Rows className="w-3 h-3" /> +5
+            <Rows className="w-3 h-3" /> +10
           </button>
           <button
             type="button"
@@ -749,81 +2389,674 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
             <Columns className="w-3 h-3" /> +2
           </button>
         </div>
+
+        {/* Row 3: Formula Helper Chips */}
+        <div className="flex items-center gap-1 flex-wrap pt-0.5">
+          <span className="text-[10px] font-mono-code font-bold opacity-65 mr-1">fx:</span>
+          {FORMULA_CHIPS.map((fn) => (
+            <button
+              key={fn}
+              type="button"
+              disabled={!canEdit}
+              onClick={() => handleInsertFormulaChip(fn)}
+              className="px-2 py-0.5 rounded-md text-[10px] font-mono-code font-bold border cursor-pointer hover:bg-sky-500/15 disabled:opacity-45"
+              style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
+            >
+              ={fn}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Spreadsheet Grid */}
-      <div
-        id="vico-printable-sheet"
-        className={`overflow-auto rounded-xl border ${fullscreen ? 'flex-1' : 'max-h-[430px]'}`}
-        style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
-      >
-        <table className="border-collapse w-full text-xs">
-          <thead className="sticky top-0 z-10" style={{ background: 'var(--vico-surface-subtle)' }}>
-            <tr>
-              <th className="w-10 border px-1.5 py-1.5 font-mono-code opacity-60" style={{ borderColor: 'var(--vico-border)' }}>
-                #
-              </th>
-              {Array.from({ length: activeSheet.cols }).map((_, c) => (
-                <th
-                  key={c}
-                  className="min-w-[96px] border px-2 py-1.5 font-mono-code font-bold text-center"
-                  style={{ borderColor: 'var(--vico-border)' }}
-                >
-                  {colIndexToName(c)}
+      {/* PRINTABLE COMPLETE SHEET STAGE (Grid + Floating Charts + Floating Blocks + 4K Mind Maps) */}
+      <div id="vico-printable-sheet" className="space-y-4">
+        {/* Spreadsheet Grid (Default 101 Rows) with Optional In-Grid Floating Charts Overlay */}
+        <div
+          className={`overflow-auto rounded-xl border print:overflow-visible print:max-h-none ${
+            fullscreen ? 'max-h-[48vh]' : 'max-h-[430px]'
+          }`}
+          style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
+        >
+          <div data-testid="sheet-grid-overlay-host" className="relative min-w-full">
+            <table className="border-collapse w-full text-xs">
+            <thead className="sticky top-0 z-20" style={{ background: 'var(--vico-surface-subtle)' }}>
+              <tr>
+                <th className="w-10 border px-1.5 py-1.5 font-mono-code opacity-60" style={{ borderColor: 'var(--vico-border)' }}>
+                  #
                 </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {Array.from({ length: activeSheet.rows }).map((_, r) => (
-              <tr key={r}>
-                <td
-                  className="border px-1.5 py-1 text-center font-mono-code opacity-60 select-none"
-                  style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
-                >
-                  {r + 1}
-                </td>
-                {Array.from({ length: activeSheet.cols }).map((__, c) => {
-                  const key = `${colIndexToName(c)}${r + 1}`;
-                  const isSel = selectedCell === key;
-                  const raw = activeSheet.cells[key] || '';
-                  const display = isSel ? raw : evaluateSheetCell(raw, activeSheet.cells);
-                  const st = activeSheet.styles[key] || {};
-                  return (
+                {Array.from({ length: activeSheet.cols }).map((_, c) => (
+                  <th
+                    key={c}
+                    className="min-w-[100px] border px-2 py-1.5 font-mono-code font-bold text-center"
+                    style={{ borderColor: 'var(--vico-border)' }}
+                  >
+                    {colIndexToName(c)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {visibleRowIndices.map((r) => {
+                const isFrozenRow = Boolean(activeSheet.freezeTopRow && r === 0);
+                return (
+                  <tr
+                    key={r}
+                    className={isFrozenRow ? 'sticky top-[29px] z-10 shadow-sm' : undefined}
+                    style={isFrozenRow ? { background: 'var(--vico-surface-strong)' } : undefined}
+                  >
                     <td
-                      key={key}
-                      className="border p-0"
-                      style={{
-                        borderColor: isSel ? 'var(--vico-accent)' : 'var(--vico-border)',
-                        background: st.bg,
-                      }}
+                      className="border px-1.5 py-1 text-center font-mono-code opacity-60 select-none"
+                      style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
                     >
-                      <input
-                        type="text"
-                        value={display}
-                        disabled={!canEdit}
-                        onFocus={() => setSelectedCell(key)}
-                        onChange={(e) => handleCellChange(key, e.target.value)}
-                        aria-label={`Cell ${key}`}
-                        className="w-full px-2 py-1.5 bg-transparent outline-none text-xs"
-                        style={{
-                          fontWeight: st.bold ? 700 : 400,
-                          fontStyle: st.italic ? 'italic' : 'normal',
-                          textAlign: st.align || (raw.startsWith('=') ? 'right' : 'left'),
-                          color: st.color || 'var(--vico-text)',
-                        }}
-                      />
+                      {r + 1}
                     </td>
+                    {Array.from({ length: activeSheet.cols }).map((__, c) => {
+                      const key = `${colIndexToName(c)}${r + 1}`;
+                      if (mergedLookup.covered.has(key)) return null;
+
+                      const mergeInfo = mergedLookup.anchors.get(key);
+                      const inRange = isCoordsInRange(r, c, selectionRange);
+                      const isPrimary = anchorCell === key;
+                      const isEditing = editingCell === key;
+                      const isDropTarget = isMovingRange && dropTargetCell === key;
+                      const raw = activeSheet.cells[key] || '';
+                      const evalVal = evaluateSheetCell(raw, activeSheet.cells, undefined, aiOverrides);
+                      const st = activeSheet.styles[key] || {};
+                      const display = isEditing
+                        ? raw
+                        : formatCellDisplayValue(evalVal, st.numberFormat, lang);
+
+                      const baseBorderColor = isPrimary
+                        ? 'var(--vico-accent)'
+                        : st.border === 'all'
+                        ? '#475569'
+                        : st.border === 'thin'
+                        ? '#64748b'
+                        : 'var(--vico-border)';
+                      const sideWidth = st.border === 'all' ? '2px' : '1px';
+                      const bottomWidth =
+                        st.border === 'bottom' || st.border === 'all' ? '2px' : '1px';
+                      const bottomColor =
+                        st.border === 'bottom'
+                          ? '#0284c7'
+                          : baseBorderColor;
+
+                      return (
+                        <td
+                          key={key}
+                          colSpan={mergeInfo?.colSpan}
+                          rowSpan={mergeInfo?.rowSpan}
+                          data-cell-ref={key}
+                          onContextMenu={(e) => {
+                            if (!canEdit) return;
+                            e.preventDefault();
+                            if (!inRange) {
+                              setAnchorCell(key);
+                              setFocusCell(key);
+                            }
+                            setActionsPopupOpen(true);
+                          }}
+                          onMouseDown={(e) => {
+                            if (isMovingRange) return;
+                            if (e.shiftKey) {
+                              setFocusCell(key);
+                              setEditingCell(null);
+                              return;
+                            }
+                            isSelectingRef.current = true;
+                            setAnchorCell(key);
+                            setFocusCell(key);
+                            setEditingCell(null);
+                          }}
+                          onMouseEnter={() => {
+                            if (isMovingRange) {
+                              setDropTargetCell(key);
+                              return;
+                            }
+                            if (isSelectingRef.current) {
+                              setFocusCell(key);
+                            }
+                          }}
+                          onDoubleClick={() => {
+                            if (!canEdit) return;
+                            setAnchorCell(key);
+                            setFocusCell(key);
+                            setEditingCell(key);
+                          }}
+                          className={`relative p-0 transition-colors ${
+                            isDropTarget
+                              ? 'ring-2 ring-amber-500 bg-amber-500/20'
+                              : isPrimary
+                              ? 'ring-2 ring-sky-500 z-10'
+                              : inRange
+                              ? 'bg-sky-500/12'
+                              : ''
+                          }`}
+                          style={{
+                            borderStyle: 'solid',
+                            borderTopWidth: sideWidth,
+                            borderRightWidth: sideWidth,
+                            borderLeftWidth: sideWidth,
+                            borderBottomWidth: bottomWidth,
+                            borderTopColor: baseBorderColor,
+                            borderRightColor: baseBorderColor,
+                            borderLeftColor: baseBorderColor,
+                            borderBottomColor: bottomColor,
+                            background:
+                              st.bg ||
+                              (inRange && !st.bg ? 'rgba(14, 165, 233, 0.10)' : undefined),
+                          }}
+                        >
+                          <input
+                            type="text"
+                            value={display}
+                            readOnly={!isEditing && canEdit && selectionRefs.length > 1}
+                            disabled={!canEdit}
+                            onFocus={() => {
+                              if (!isSelectingRef.current) {
+                                setEditingCell(key);
+                              }
+                            }}
+                            onChange={(e) => {
+                              setEditingCell(key);
+                              handleCellChange(key, e.target.value);
+                            }}
+                            aria-label={`Cell ${key}`}
+                            className="w-full px-2 py-1.5 bg-transparent outline-none text-xs cursor-cell focus:cursor-text"
+                            style={{
+                              fontWeight: st.bold ? 700 : 400,
+                              fontStyle: st.italic ? 'italic' : 'normal',
+                              textAlign:
+                                st.align ||
+                                (raw.startsWith('=') ||
+                                (st.numberFormat && st.numberFormat !== 'general')
+                                  ? 'right'
+                                  : 'left'),
+                              color: st.color || 'var(--vico-text)',
+                            }}
+                          />
+                          {/* Bottom-right edge drag-to-move border handle on selection corner */}
+                          {canEdit &&
+                            r === selectionRange.endRow &&
+                            c === selectionRange.endCol && (
+                              <span
+                                onMouseDown={(e) => {
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  moveRangeSourceRef.current = selectionRange;
+                                  setIsMovingRange(true);
+                                  setDropTargetCell(anchorCell);
+                                }}
+                                title={L('Arrastra borde para mover rango', 'Drag border to move range', '拖动边框移动选区')}
+                                className="no-print absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-sm bg-sky-500 border border-white cursor-grab z-20"
+                              />
+                            )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+            {/* Excel-Style Floating Charts Placed Inside the Table Grid */}
+            {tableCharts.map((ch, idx) => {
+              const x = ch.tableX ?? 260 + (idx % 2) * 40;
+              const y = ch.tableY ?? 36 + (idx % 3) * 32;
+              const w = ch.width ?? 420;
+              const h = ch.height ?? 285;
+              const isSel = selectedFloatingId === ch.id;
+              return (
+                <div
+                  key={ch.id}
+                  data-testid={`table-chart-${ch.id}`}
+                  onClick={() => setSelectedFloatingId(ch.id)}
+                  style={{
+                    position: 'absolute',
+                    left: `${x}px`,
+                    top: `${y}px`,
+                    width: `${w}px`,
+                    height: `${h}px`,
+                    zIndex: Math.max(30, ch.zIndex ?? 35),
+                    background: 'var(--vico-surface-strong)',
+                    borderColor: isSel ? 'var(--vico-accent)' : 'var(--vico-border-strong)',
+                  }}
+                  className={`rounded-2xl shadow-2xl flex flex-col overflow-hidden border ${
+                    isSel ? 'ring-2 ring-sky-500' : ''
+                  }`}
+                >
+                  <div
+                    onPointerDown={(e) =>
+                      beginFloatingPointer(e, 'chart', ch.id, 'move', x, y, w, h, 'table')
+                    }
+                    onPointerMove={moveFloatingPointer}
+                    onPointerUp={endFloatingPointer}
+                    data-testid={`table-chart-drag-${ch.id}`}
+                    className="no-print flex items-center justify-between gap-2 px-3 py-1 bg-slate-900/90 text-white text-[10px] font-semibold cursor-move select-none"
+                  >
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <Move className="w-3 h-3 text-sky-400 shrink-0" />
+                      <span className="truncate">{ch.title}</span>
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="opacity-70">{Math.round(w)}×{Math.round(h)}</span>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleChartPlacement(ch.id, 'canvas');
+                          }}
+                          data-testid={`chart-move-to-canvas-${ch.id}`}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/80 hover:bg-sky-500 text-white cursor-pointer"
+                          title={L(
+                            'Devolver gráfico abajo',
+                            'Return chart below grid',
+                            '移回下方浮动区'
+                          )}
+                        >
+                          <ArrowDownLeft className="w-3 h-3" />
+                          <span>{L('Abajo', 'Below', '移回')}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 min-h-0">
+                    <DynamicSpreadsheetChart
+                      chartId={ch.id}
+                      templateId={ch.templateId}
+                      customTitle={ch.title}
+                      dataRange={ch.dataRange}
+                      initialUseLiveCells={Boolean(ch.useLiveCells)}
+                      lang={lang}
+                      cells={activeSheet.cells}
+                      evaluateFn={(raw, allCells) =>
+                        evaluateSheetCell(raw, allCells, undefined, aiOverrides)
+                      }
+                      canEdit={canEdit}
+                      onToggleLiveCells={(cid, useLive) =>
+                        updateActiveSheet((s) => ({
+                          ...s,
+                          attachedCharts: (s.attachedCharts || []).map((c) =>
+                            c.id === cid ? { ...c, useLiveCells: useLive } : c
+                          ),
+                        }))
+                      }
+                      onDuplicate={(cid) => handleDuplicateFloatingItem('chart', cid)}
+                      onRemove={(cid) => handleRemoveFloatingItem('chart', cid)}
+                    />
+                  </div>
+
+                  {canEdit && (
+                    <div
+                      onPointerDown={(e) =>
+                        beginFloatingPointer(e, 'chart', ch.id, 'resize', x, y, w, h, 'table')
+                      }
+                      onPointerMove={moveFloatingPointer}
+                      onPointerUp={endFloatingPointer}
+                      data-testid={`table-chart-resize-${ch.id}`}
+                      className="no-print absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize bg-sky-500/85 rounded-tl-md"
+                      title={L('Redimensionar en tabla', 'Resize on sheet', '在表格内调整大小')}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Floating Interactive Objects Workspace (Movable & Corner-Resizable Charts, Quick Blocks, 4K Mind Maps) */}
+        {floatingItemsCount > 0 && (
+          <div className="space-y-2 pt-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold uppercase tracking-wider opacity-75">
+                {L(
+                  'Objetos Flotantes Interactivos (Arrastra cabecera o redimensiona desde la esquina)',
+                  'Interactive Floating Objects (Drag header or resize corner)',
+                  '交互式浮动看板（拖动标题栏移动，拖动右下角调整大小）'
+                )}
+              </p>
+              <span className="text-[11px] font-mono-code opacity-65">
+                {floatingItemsCount} {L('objetos', 'objects', '个对象')}
+              </span>
+            </div>
+
+            <div
+              data-testid="sheet-floating-canvas"
+              className="relative w-full overflow-x-auto rounded-2xl border p-2"
+              style={{
+                borderColor: 'var(--vico-border)',
+                background: 'var(--vico-surface-subtle)',
+              }}
+            >
+              <div
+                className="relative min-w-[920px]"
+                style={{ height: `${floatingStageHeight}px` }}
+              >
+                {/* Floating Dynamic Charts (Lower Canvas) */}
+                {canvasCharts.map((ch, idx) => {
+                  const x = ch.x ?? 16 + (idx % 2) * 468;
+                  const y = ch.y ?? 16 + Math.floor(idx / 2) * 334;
+                  const w = ch.width ?? 446;
+                  const h = ch.height ?? 310;
+                  const isSel = selectedFloatingId === ch.id;
+                  return (
+                    <div
+                      key={ch.id}
+                      data-testid={`floating-object-${ch.id}`}
+                      onClick={() => setSelectedFloatingId(ch.id)}
+                      style={{
+                        position: 'absolute',
+                        left: `${x}px`,
+                        top: `${y}px`,
+                        width: `${w}px`,
+                        height: `${h}px`,
+                        zIndex: ch.zIndex ?? 5,
+                        background: 'var(--vico-surface-strong)',
+                        borderColor: isSel ? 'var(--vico-accent)' : 'var(--vico-border-strong)',
+                      }}
+                      className={`rounded-2xl shadow-lg flex flex-col overflow-hidden border transition-shadow ${
+                        isSel ? 'ring-2 ring-sky-500 shadow-2xl' : ''
+                      }`}
+                    >
+                      <div
+                        onPointerDown={(e) =>
+                          beginFloatingPointer(e, 'chart', ch.id, 'move', x, y, w, h, 'canvas')
+                        }
+                        onPointerMove={moveFloatingPointer}
+                        onPointerUp={endFloatingPointer}
+                        data-testid={`floating-drag-${ch.id}`}
+                        className="no-print flex items-center justify-between gap-2 px-3 py-1 bg-slate-900/85 text-white text-[10px] font-semibold cursor-move select-none"
+                      >
+                        <span className="inline-flex items-center gap-1 truncate">
+                          <Move className="w-3 h-3 text-sky-400 shrink-0" />
+                          <span className="truncate">{ch.title}</span>
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="opacity-70">{Math.round(w)}×{Math.round(h)}</span>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleChartPlacement(ch.id, 'table');
+                              }}
+                              data-testid={`chart-move-to-grid-${ch.id}`}
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-600/90 hover:bg-emerald-500 text-white cursor-pointer"
+                              title={L(
+                                'Mover este gráfico a la tabla (estilo Excel)',
+                                'Move chart into the spreadsheet grid (Excel-style)',
+                                '将图表移入上方表格自由排布'
+                              )}
+                            >
+                              <ArrowUpRight className="w-3 h-3" />
+                              <span>{L('A la tabla', 'To grid', '移入表格')}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex-1 min-h-0">
+                        <DynamicSpreadsheetChart
+                          chartId={ch.id}
+                          templateId={ch.templateId}
+                          customTitle={ch.title}
+                          dataRange={ch.dataRange}
+                          initialUseLiveCells={Boolean(ch.useLiveCells)}
+                          lang={lang}
+                          cells={activeSheet.cells}
+                          evaluateFn={(raw, allCells) =>
+                            evaluateSheetCell(raw, allCells, undefined, aiOverrides)
+                          }
+                          canEdit={canEdit}
+                          onToggleLiveCells={(cid, useLive) =>
+                            updateActiveSheet((s) => ({
+                              ...s,
+                              attachedCharts: (s.attachedCharts || []).map((c) =>
+                                c.id === cid ? { ...c, useLiveCells: useLive } : c
+                              ),
+                            }))
+                          }
+                          onDuplicate={(cid) => handleDuplicateFloatingItem('chart', cid)}
+                          onRemove={(cid) => handleRemoveFloatingItem('chart', cid)}
+                        />
+                      </div>
+
+                      {canEdit && (
+                        <div
+                          onPointerDown={(e) =>
+                            beginFloatingPointer(e, 'chart', ch.id, 'resize', x, y, w, h, 'canvas')
+                          }
+                          onPointerMove={moveFloatingPointer}
+                          onPointerUp={endFloatingPointer}
+                          data-testid={`floating-resize-${ch.id}`}
+                          className="no-print absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize bg-sky-500/80 rounded-tl-md"
+                          title={L('Redimensionar', 'Resize', '调整大小')}
+                        />
+                      )}
+                    </div>
                   );
                 })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+
+                {/* Floating Quick Accounting Blocks */}
+                {(activeSheet.floatingBlocks || []).map((blk) => {
+                  const coords = cellRefToCoords(blk.startCell) || { r: 0, c: 0 };
+                  const tpl = ACCOUNTING_QUICK_BLOCKS.find((b) => b.kind === blk.kind);
+                  const rowSpan = blk.kind === 'cashflow' || blk.kind === 'budget' ? 5 : 4;
+                  const colSpan = blk.kind === 'cashflow' || blk.kind === 'budget' || blk.kind === 'kpi' ? 5 : 6;
+                  const isSel = selectedFloatingId === blk.id;
+
+                  return (
+                    <div
+                      key={blk.id}
+                      data-testid={`floating-object-${blk.id}`}
+                      onClick={() => setSelectedFloatingId(blk.id)}
+                      style={{
+                        position: 'absolute',
+                        left: `${blk.x}px`,
+                        top: `${blk.y}px`,
+                        width: `${blk.width}px`,
+                        height: `${blk.height}px`,
+                        zIndex: blk.zIndex,
+                        background: 'var(--vico-surface-strong)',
+                        borderColor: isSel ? 'var(--vico-accent)' : 'var(--vico-border)',
+                      }}
+                      className={`rounded-2xl shadow-lg flex flex-col overflow-hidden border ${
+                        isSel ? 'ring-2 ring-sky-500 shadow-2xl' : ''
+                      }`}
+                    >
+                      <div
+                        onPointerDown={(e) =>
+                          beginFloatingPointer(
+                            e,
+                            'block',
+                            blk.id,
+                            'move',
+                            blk.x,
+                            blk.y,
+                            blk.width,
+                            blk.height
+                          )
+                        }
+                        onPointerMove={moveFloatingPointer}
+                        onPointerUp={endFloatingPointer}
+                        className="flex items-center justify-between gap-2 px-3 py-1.5 bg-emerald-700 text-white text-xs font-bold cursor-move select-none"
+                      >
+                        <span className="inline-flex items-center gap-1.5 truncate">
+                          <Move className="w-3.5 h-3.5" />
+                          <span>{blk.title || tpl?.label[lang]} ({blk.startCell})</span>
+                        </span>
+                        <div className="no-print flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDuplicateFloatingItem('block', blk.id);
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-white/15 hover:bg-white/25 text-[10px] cursor-pointer"
+                          >
+                            {L('Dup', 'Dup', '复制')}
+                          </button>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveFloatingItem('block', blk.id);
+                              }}
+                              className="p-0.5 rounded bg-rose-500/80 hover:bg-rose-500 cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex-1 overflow-auto p-2.5">
+                        <table className="w-full border-collapse text-[11px]">
+                          <tbody>
+                            {Array.from({ length: rowSpan }).map((_, rOff) => (
+                              <tr key={rOff}>
+                                {Array.from({ length: colSpan }).map((__, cOff) => {
+                                  const ref = coordsToCellRef(coords.r + rOff, coords.c + cOff);
+                                  const raw = activeSheet.cells[ref] || '';
+                                  const st = activeSheet.styles[ref] || {};
+                                  const ev = evaluateSheetCell(raw, activeSheet.cells, undefined, aiOverrides);
+                                  const disp = formatCellDisplayValue(ev, st.numberFormat, lang);
+                                  return (
+                                    <td
+                                      key={ref}
+                                      className="border px-1.5 py-1 truncate"
+                                      style={{
+                                        borderColor: 'var(--vico-border)',
+                                        fontWeight: st.bold ? 700 : 400,
+                                        background: st.bg,
+                                        color: st.color || 'var(--vico-text)',
+                                        textAlign: st.align || 'left',
+                                      }}
+                                    >
+                                      {disp}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {canEdit && (
+                        <div
+                          onPointerDown={(e) =>
+                            beginFloatingPointer(
+                              e,
+                              'block',
+                              blk.id,
+                              'resize',
+                              blk.x,
+                              blk.y,
+                              blk.width,
+                              blk.height
+                            )
+                          }
+                          onPointerMove={moveFloatingPointer}
+                          onPointerUp={endFloatingPointer}
+                          className="no-print absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize bg-emerald-500/80 rounded-tl-md"
+                          title={L('Redimensionar', 'Resize', '调整大小')}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Floating Interactive Editable 4K Mind Maps */}
+                {(activeSheet.attachedMindMaps || []).map((amm, idx) => {
+                  const x = amm.x ?? 16 + (idx % 2) * 580;
+                  const y = amm.y ?? 16 + idx * 404;
+                  const w = amm.width ?? 560;
+                  const h = amm.height ?? 380;
+                  const isSel = selectedFloatingId === amm.id;
+                  return (
+                    <div
+                      key={amm.id}
+                      data-testid={`attached-mindmap-${amm.id}`}
+                      onClick={() => setSelectedFloatingId(amm.id)}
+                      style={{
+                        position: 'absolute',
+                        left: `${x}px`,
+                        top: `${y}px`,
+                        width: `${w}px`,
+                        height: `${h}px`,
+                        zIndex: amm.zIndex ?? 6,
+                        background: 'var(--vico-surface-strong)',
+                        borderColor: isSel ? 'var(--vico-accent)' : 'var(--vico-border)',
+                      }}
+                      className={`rounded-2xl shadow-lg flex flex-col overflow-hidden border ${
+                        isSel ? 'ring-2 ring-violet-500 shadow-2xl' : ''
+                      }`}
+                    >
+                      <div
+                        onPointerDown={(e) =>
+                          beginFloatingPointer(e, 'mindmap', amm.id, 'move', x, y, w, h)
+                        }
+                        onPointerMove={moveFloatingPointer}
+                        onPointerUp={endFloatingPointer}
+                        className="no-print flex items-center justify-between px-3 py-1 bg-violet-700 text-white text-[11px] font-bold cursor-move select-none"
+                      >
+                        <span className="inline-flex items-center gap-1.5 truncate">
+                          <Move className="w-3.5 h-3.5" />
+                          <span>{amm.title} · {L('Mapa Mental 4K', '4K Mind Map', '4K 思维导图')}</span>
+                        </span>
+                        <span className="opacity-75 font-mono-code text-[10px]">
+                          {amm.nodes.length} {L('nodos', 'nodes', '节点')}
+                        </span>
+                      </div>
+
+                      <div className="flex-1 min-h-0 p-2">
+                        <EmbeddedMindMapEditor
+                          mindMap={amm}
+                          lang={lang}
+                          canEdit={canEdit}
+                          onChange={(updatedMap) =>
+                            updateActiveSheet((s) => ({
+                              ...s,
+                              attachedMindMaps: (s.attachedMindMaps || []).map((m) =>
+                                m.id === amm.id ? updatedMap : m
+                              ),
+                            }))
+                          }
+                          onDuplicate={() => handleDuplicateFloatingItem('mindmap', amm.id)}
+                          onRemove={() => handleRemoveFloatingItem('mindmap', amm.id)}
+                        />
+                      </div>
+
+                      {canEdit && (
+                        <div
+                          onPointerDown={(e) =>
+                            beginFloatingPointer(e, 'mindmap', amm.id, 'resize', x, y, w, h)
+                          }
+                          onPointerMove={moveFloatingPointer}
+                          onPointerUp={endFloatingPointer}
+                          data-testid={`floating-resize-${amm.id}`}
+                          className="no-print absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize bg-violet-500/85 rounded-tl-md"
+                          title={L('Redimensionar mapa', 'Resize mind map', '调整导图大小')}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Multi-Sheet Tabs */}
-      <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="no-print flex items-center gap-1.5 flex-wrap">
         {currentDoc.sheets.map((s) => {
           const active = s.id === activeSheet.id;
           return (

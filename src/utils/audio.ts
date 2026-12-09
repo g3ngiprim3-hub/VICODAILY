@@ -355,3 +355,109 @@ export function normalizeBase64Audio(raw: string): string | null {
   }
   return null;
 }
+
+let pageTurnCache: string | null = null;
+
+/**
+ * Generates a realistic, soft paper page-turn WAV encoded as a Base64 data URI.
+ */
+export function getPageTurnBase64(): string {
+  if (pageTurnCache) return pageTurnCache;
+  const sampleRate = 22050;
+  const durationSec = 0.24;
+  const total = Math.floor(sampleRate * durationSec);
+  const samples = new Float32Array(total);
+
+  // Deterministic pseudo-random generator for reproducible paper grain texture
+  let seed = 133791;
+  const nextRand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return (seed / 0xffffffff) * 2 - 1;
+  };
+
+  let prev1 = 0;
+  let prev2 = 0;
+  for (let i = 0; i < total; i++) {
+    const p = i / total;
+    // Two soft friction crests: initial lift + crisp settle
+    const crestA = Math.exp(-Math.pow((p - 0.22) / 0.14, 2));
+    const crestB = Math.exp(-Math.pow((p - 0.68) / 0.16, 2));
+    const envelope = Math.sin(Math.min(1, p * 6) * (Math.PI / 2)) * (0.65 * crestA + 0.9 * crestB) * (1 - p * 0.25);
+
+    const white = nextRand();
+    // Band-shaped soft paper brush
+    const low = 0.72 * prev1 + 0.28 * white;
+    const band = low - 0.55 * prev2;
+    prev2 = prev1;
+    prev1 = low;
+
+    // Subtle paper resonance harmonic
+    const rustle = Math.sin(2 * Math.PI * (340 + p * 420) * (i / sampleRate)) * 0.06;
+    samples[i] = Math.max(-1, Math.min(1, (band * 0.58 + rustle) * envelope * 0.68));
+  }
+
+  pageTurnCache = encodeWavBase64(samples, sampleRate);
+  return pageTurnCache;
+}
+
+export function playPageTurnSound(enabled = true, volume = 0.55): void {
+  if (!enabled || typeof window === 'undefined') return;
+  try {
+    const uri = getPageTurnBase64();
+    const audio = new Audio(uri);
+    audio.volume = Math.max(0, Math.min(1, volume));
+    audio.play().catch(() => undefined);
+  } catch {
+    // ignore headless/autoplay blocks
+  }
+}
+
+/**
+ * Soft, pleasant Web Audio API chime when a local AI model finishes downloading (100%).
+ */
+export function playDownloadCompleteChime(muted = false, volume = 0.6): void {
+  if (muted || volume <= 0 || typeof window === 'undefined') return;
+  try {
+    const w = window as unknown as {
+      AudioContext?: typeof AudioContext;
+      webkitAudioContext?: typeof AudioContext;
+    };
+    const Ctx = w.AudioContext || w.webkitAudioContext;
+    if (!Ctx) return;
+
+    const ctx = new Ctx();
+    const now = ctx.currentTime;
+    const gainMaster = ctx.createGain();
+    const safeVol = Math.max(0.02, Math.min(1, volume)) * 0.24;
+    gainMaster.gain.setValueAtTime(safeVol, now);
+    gainMaster.connect(ctx.destination);
+
+    const notes = [
+      { freq: 523.25, delay: 0.0, dur: 0.55 },
+      { freq: 659.25, delay: 0.11, dur: 0.6 },
+      { freq: 783.99, delay: 0.22, dur: 0.72 },
+      { freq: 1046.5, delay: 0.34, dur: 0.95 },
+    ];
+
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(n.freq, now + n.delay);
+      gain.gain.setValueAtTime(0.0001, now + n.delay);
+      gain.gain.exponentialRampToValueAtTime(1, now + n.delay + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + n.delay + n.dur);
+      osc.connect(gain);
+      gain.connect(gainMaster);
+      osc.start(now + n.delay);
+      osc.stop(now + n.delay + n.dur + 0.05);
+    }
+
+    setTimeout(() => {
+      ctx.close().catch(() => undefined);
+    }, 1800);
+  } catch {
+    // Ignore unsupported audio contexts
+  }
+}
+

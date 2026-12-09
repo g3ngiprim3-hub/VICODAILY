@@ -3,6 +3,7 @@ import { BellOff, BellRing, Clock, Sun, X } from 'lucide-react';
 import type { ActiveAlarmPopupData, LangCode } from '../types';
 import type { Translations } from '../data/i18n';
 import { ALARM_TONES, playAlarmTone, stopAlarmTone } from '../utils/audio';
+import { dispatchLockScreenNotification } from '../utils/notifications';
 
 interface HolographicAlarmModalProps {
   alarm: ActiveAlarmPopupData | null;
@@ -44,31 +45,15 @@ export const HolographicAlarmModal: React.FC<HolographicAlarmModalProps> = ({
         .catch(() => setWakeLocked(false));
     }
 
-    // Attempt native lock-screen Service Worker notification
-    if (
-      typeof Notification !== 'undefined' &&
-      Notification.permission === 'granted' &&
-      'serviceWorker' in navigator
-    ) {
-      navigator.serviceWorker.ready
-        .then((reg) => {
-          const opts: NotificationOptions & { actions?: Array<{ action: string; title: string }> } = {
-            body: `${alarm.dateTime.replace('T', ' ')} — ${alarm.description || alarm.title}`,
-            icon: '/pwa-192x192.png',
-            badge: '/pwa-192x192.png',
-            requireInteraction: true,
-            tag: `vico-alarm-${alarm.id}`,
-            data: { alarmId: alarm.id },
-            actions: [
-              { action: 'snooze-5', title: '+5 min' },
-              { action: 'snooze-10', title: '+10 min' },
-              { action: 'dismiss', title: t.alarms.turnOff },
-            ],
-          };
-          return reg.showNotification(alarm.title, opts);
-        })
-        .catch(() => undefined);
-    }
+    // Attempt native lock-screen Service Worker notification with scope-safe icon & vibration
+    void dispatchLockScreenNotification({
+      id: alarm.id,
+      kind: alarm.kind,
+      title: alarm.title,
+      body: `${alarm.dateTime.replace('T', ' ')} — ${alarm.description || alarm.title}`,
+      tag: `vico-${alarm.kind}-${alarm.id}`,
+      turnOffLabel: t.alarms.turnOff,
+    });
 
     return () => {
       stopAlarmTone();

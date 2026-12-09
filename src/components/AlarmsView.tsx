@@ -6,6 +6,7 @@ import {
   Circle,
   Play,
   Plus,
+  Smartphone,
   Sparkles,
   Square,
   Trash2,
@@ -15,6 +16,7 @@ import type { ActiveAlarmPopupData, AlarmItem, LangCode, ReminderItem } from '..
 import type { Translations } from '../data/i18n';
 import { ALARM_TONES, playAlarmTone, stopAlarmTone } from '../utils/audio';
 import { formatLocalDateTimeInput, generateId } from '../utils/core';
+import { dispatchLockScreenNotification, getMobileLockScreenHint } from '../utils/notifications';
 import { WheelPicker } from './WheelPicker';
 
 interface AlarmsViewProps {
@@ -81,6 +83,69 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
       // ignore
     }
   };
+
+  const handleTestLockScreenNotification = async () => {
+    onHaptic();
+    if (typeof Notification === 'undefined') {
+      onNotify(
+        lang === 'zh'
+          ? '当前浏览器不支持系统通知。'
+          : lang === 'en'
+          ? 'System notifications are unavailable in this browser.'
+          : 'Notificaciones del sistema no disponibles en este navegador.'
+      );
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      try {
+        perm = await Notification.requestPermission();
+        setNotifStatus(perm);
+      } catch {
+        // ignore
+      }
+    }
+    if (perm !== 'granted') {
+      onNotify(
+        lang === 'zh'
+          ? '请先在浏览器中允许通知权限（iPhone 需先添加到主屏幕）。'
+          : lang === 'en'
+          ? 'Allow notifications first (on iPhone, install to Home Screen first).'
+          : 'Activa primero el permiso de notificaciones (en iPhone instala la app en Pantalla de inicio).'
+      );
+      return;
+    }
+
+    const ok = await dispatchLockScreenNotification({
+      id: alarms[0]?.id || 'lockscreen_test',
+      kind: tab === 'alarms' ? 'alarm' : 'reminder',
+      title:
+        title.trim() ||
+        alarms[0]?.title ||
+        (lang === 'zh' ? 'VICO 锁屏闹钟测试' : lang === 'en' ? 'VICO Lock-Screen Alert' : 'Alerta VICO en Pantalla de Bloqueo'),
+      body:
+        description.trim() ||
+        (lang === 'zh'
+          ? '已准备在 Android 与已安装 iPhone 锁屏通知栏显示。'
+          : lang === 'en'
+          ? 'Ready for Android & installed iPhone PWA lock-screen notifications.'
+          : 'Notificación de alarma y recordatorio activa para pantalla de bloqueo Android / iPhone.'),
+      tag: 'vico-lockscreen-test',
+      turnOffLabel: t.alarms.turnOff,
+    });
+
+    if (ok) {
+      onNotify(
+        lang === 'zh'
+          ? '锁屏通知已发送，请在系统通知栏查看。'
+          : lang === 'en'
+          ? 'Lock-screen notification sent to your device tray.'
+          : 'Notificación enviada a la barra y pantalla de bloqueo del dispositivo.'
+      );
+    }
+  };
+
+  const mobileHint = getMobileLockScreenHint(lang);
 
   const handlePreviewTone = (id: string) => {
     onHaptic();
@@ -193,6 +258,23 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
 
           <button
             type="button"
+            onClick={() => void handleTestLockScreenNotification()}
+            data-testid="test-lockscreen-notif-btn"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border cursor-pointer"
+            style={{ background: 'var(--vico-surface)', borderColor: 'var(--vico-border)' }}
+          >
+            <Smartphone className="w-3.5 h-3.5 text-sky-500" />
+            <span>
+              {lang === 'zh'
+                ? '测试锁屏通知'
+                : lang === 'en'
+                ? 'Test Lock Screen'
+                : 'Probar en Bloqueo'}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleTest3D()}
             data-testid="test-holo-popup-btn"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white cursor-pointer shadow-lg"
@@ -203,6 +285,21 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
           </button>
         </div>
       </div>
+
+      {mobileHint.message && (
+        <div
+          className="px-4 py-2.5 rounded-xl border text-xs flex items-center gap-2.5"
+          data-testid="lockscreen-pwa-hint"
+          style={{
+            background: mobileHint.isIosBrowser ? 'rgba(245, 158, 11, 0.1)' : 'var(--vico-surface-subtle)',
+            borderColor: mobileHint.isIosBrowser ? 'rgba(245, 158, 11, 0.35)' : 'var(--vico-border)',
+            color: 'var(--vico-text-muted)',
+          }}
+        >
+          <Smartphone className="w-4 h-4 shrink-0 text-sky-500" />
+          <span>{mobileHint.message}</span>
+        </div>
+      )}
 
       {/* Main 2-column Split: Composer with 3D Wheel + 10 Tones | Saved List */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

@@ -22,6 +22,8 @@ import { OFFLINE_PACKS } from '../data/seedData';
 import { BUILTIN_HAPTICS, normalizeBase64Audio, playHapticClick } from '../utils/audio';
 import { generateId } from '../utils/core';
 import { exportRealPackFile } from '../utils/packs';
+import { SettingsLocalAiPanel } from './SettingsLocalAiPanel';
+import { SettingsGuideBook } from './SettingsGuideBook';
 
 interface SettingsViewProps {
   t: Translations;
@@ -557,6 +559,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           })}
         </div>
       </section>
+
+      {/* 4B. Phase 2 Local AI Models Engine (Desktop vs Smartphone / iPad / iPhone) */}
+      <SettingsLocalAiPanel
+        lang={settings.lang}
+        localAi={settings.localAi}
+        canEdit={canEditSettings}
+        onUpdateLocalAi={(localAi) => onUpdateSettings({ localAi })}
+        onNotify={onNotify}
+        onHaptic={onHaptic}
+      />
+
+      {/* 4C. Holographic Interactive Manual & Guide (with Base64 Paper Page Turn Sound) */}
+      <SettingsGuideBook lang={settings.lang} onHaptic={onHaptic} />
 
       {/* 5. Data Management (JSON Export / Import Merge & Replace / Double-Confirm Wipe) */}
       <section className="vico-glass rounded-2xl p-5 sm:p-6 space-y-4">
