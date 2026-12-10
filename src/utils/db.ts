@@ -7,12 +7,13 @@ import {
 } from '../types';
 import { trimRestorePoints } from './sync';
 
-import type { TeamChatAttachmentKind } from '../types';
+import type { TeamChatAttachmentKind, TeamChatCheckpoint } from '../types';
 
 const DB_NAME = 'vico_daily_db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const RESTORE_STORE = 'restore_points';
 const CHAT_BLOB_STORE = 'team_chat_blobs';
+const CHAT_CHECKPOINT_STORE = 'team_chat_checkpoints';
 
 export interface StoredChatBlob {
   id: string;
@@ -43,6 +44,9 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(CHAT_BLOB_STORE)) {
         db.createObjectStore(CHAT_BLOB_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(CHAT_CHECKPOINT_STORE)) {
+        db.createObjectStore(CHAT_CHECKPOINT_STORE, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -292,15 +296,48 @@ export async function dbClearChatBlobs(roomId: string, kinds?: TeamChatAttachmen
   return toRemove.length;
 }
 
+export async function dbGetTeamCheckpoints(roomId?: string): Promise<TeamChatCheckpoint[]> {
+  const db = await openDB();
+  const all = await new Promise<TeamChatCheckpoint[]>((resolve, reject) => {
+    const tx = db.transaction(CHAT_CHECKPOINT_STORE, 'readonly');
+    const req = tx.objectStore(CHAT_CHECKPOINT_STORE).getAll();
+    req.onsuccess = () => resolve((req.result as TeamChatCheckpoint[]) || []);
+    req.onerror = () => reject(req.error);
+  });
+  const filtered = roomId ? all.filter((c) => c.roomId === roomId) : all;
+  return filtered.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function dbSaveTeamCheckpoint(cp: TeamChatCheckpoint): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(CHAT_CHECKPOINT_STORE, 'readwrite');
+    tx.objectStore(CHAT_CHECKPOINT_STORE).put(cp);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function dbDeleteTeamCheckpoint(id: string): Promise<void> {
+  const db = await openDB();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(CHAT_CHECKPOINT_STORE, 'readwrite');
+    tx.objectStore(CHAT_CHECKPOINT_STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function dbWipeAllAndCaches(): Promise<void> {
   for (const name of STORE_NAMES) {
     await dbClearStore(name);
   }
   const db = await openDB();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([RESTORE_STORE, CHAT_BLOB_STORE], 'readwrite');
+    const tx = db.transaction([RESTORE_STORE, CHAT_BLOB_STORE, CHAT_CHECKPOINT_STORE], 'readwrite');
     tx.objectStore(RESTORE_STORE).clear();
     tx.objectStore(CHAT_BLOB_STORE).clear();
+    tx.objectStore(CHAT_CHECKPOINT_STORE).clear();
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

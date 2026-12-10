@@ -318,6 +318,7 @@ export interface CollabRoom {
   maxParticipants: number;
   requireLogin: boolean;
   defaultRole: RoleType;
+  accessPin?: string;
   createdAt: number;
   updatedAt: number;
 }

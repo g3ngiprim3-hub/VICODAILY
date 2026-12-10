@@ -12,6 +12,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
@@ -36,6 +37,7 @@ import type {
   RoomLiveScreenState,
   SavedContact,
   StoreName,
+  TeamChatCheckpoint,
   TeamChatMessage,
 } from '../types';
 import {
@@ -444,18 +446,23 @@ export async function saveCollabRoomCloud(room: CollabRoom): Promise<void> {
       defaultRole: room.defaultRole,
       updatedAt: serverTimestamp(),
     };
-    if (room.topic) payload.topic = room.topic.slice(0, 300);
-    if (!snap.exists()) {
-      payload.createdAt = serverTimestamp();
-      await setDoc(ref, payload);
-    } else {
-      payload.createdAt = snap.data().createdAt || serverTimestamp();
-      await updateDoc(ref, payload);
+      if (room.topic) payload.topic = room.topic.slice(0, 300);
+      if (room.accessPin && room.accessPin.trim()) {
+        payload.accessPin = room.accessPin.trim().slice(0, 32);
+      } else if (snap.exists()) {
+        payload.accessPin = deleteField();
+      }
+      if (!snap.exists()) {
+        payload.createdAt = serverTimestamp();
+        await setDoc(ref, payload);
+      } else {
+        payload.createdAt = snap.data().createdAt || serverTimestamp();
+        await updateDoc(ref, payload);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
   }
-}
 
 export async function deleteCollabRoomCloud(roomId: string): Promise<void> {
   const safeId = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -489,6 +496,7 @@ export function subscribeOwnedRoomsCloud(
           maxParticipants: Number(data.maxParticipants || 10),
           requireLogin: data.requireLogin !== false,
           defaultRole: (data.defaultRole || 'viewer') as RoleType,
+          accessPin: data.accessPin ? String(data.accessPin) : undefined,
           createdAt: Date.now(),
           updatedAt: Date.now(),
         });
@@ -523,6 +531,7 @@ export function subscribeRoomDocCloud(
         maxParticipants: Number(data.maxParticipants || 10),
         requireLogin: data.requireLogin !== false,
         defaultRole: (data.defaultRole || 'viewer') as RoleType,
+        accessPin: data.accessPin ? String(data.accessPin) : undefined,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       });
@@ -551,6 +560,35 @@ export async function upsertRoomMemberCloud(roomId: string, member: Collaborator
     if (member.channel) payload.channel = member.channel;
     if (member.verifyCode) payload.verifyCode = member.verifyCode.slice(0, 24);
     await setDoc(ref, payload, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function joinRoomMemberIfAbsentCloud(
+  roomId: string,
+  member: Collaborator
+): Promise<void> {
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeMember = (member.uid || member.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeRoom}/members/${safeMember}`;
+  const ref = doc(db, 'rooms', safeRoom, 'members', safeMember);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      return;
+    }
+    await setDoc(ref, {
+      uid: safeMember,
+      name: member.name.slice(0, 160),
+      email: (member.email || '').slice(0, 320),
+      channel: member.channel || 'google',
+      role: 'viewer',
+      status: 'online',
+      color: member.color || '#0284c7',
+      joinedAt: member.joinedAt || Date.now(),
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -630,6 +668,86 @@ export async function sendTeamChatMessageCloud(roomId: string, msg: TeamChatMess
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function deleteTeamChatMessageCloud(
+  roomId: string,
+  messageId: string
+): Promise<void> {
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeMsgId = messageId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeRoom}/messages/${safeMsgId}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', safeRoom, 'messages', safeMsgId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveTeamChatCheckpointCloud(
+  roomId: string,
+  cp: TeamChatCheckpoint,
+  createdByUid: string
+): Promise<void> {
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeCpId = cp.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeRoom}/checkpoints/${safeCpId}`;
+  try {
+    const cleanMessages = cp.messages.slice(-150).map((m) => ({
+      id: m.id.slice(0, 128),
+      roomId: safeRoom,
+      senderUid: m.senderUid,
+      senderName: m.senderName.slice(0, 120),
+      senderRole: m.senderRole,
+      text: m.text.slice(0, 4000),
+      createdAt: m.createdAt,
+      updatedAt: m.updatedAt,
+    }));
+    await setDoc(doc(db, 'rooms', safeRoom, 'checkpoints', safeCpId), {
+      id: safeCpId,
+      roomId: safeRoom,
+      createdByUid,
+      label: cp.label.slice(0, 160),
+      messageCount: cp.messageCount,
+      messages: cleanMessages,
+      clientCreatedAt: cp.createdAt,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeTeamChatCheckpointsCloud(
+  roomId: string,
+  onCheckpoints: (cps: TeamChatCheckpoint[]) => void
+): () => void {
+  if (!auth.currentUser) return () => {};
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const q = query(
+    collection(db, 'rooms', safeRoom, 'checkpoints'),
+    orderBy('clientCreatedAt', 'desc'),
+    limit(40)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const out: TeamChatCheckpoint[] = [];
+      snap.forEach((d) => {
+        const data = d.data();
+        out.push({
+          id: d.id,
+          roomId: String(data.roomId || safeRoom),
+          label: String(data.label || 'Checkpoint'),
+          messageCount: Number(data.messageCount || 0),
+          messages: Array.isArray(data.messages) ? (data.messages as TeamChatMessage[]) : [],
+          createdAt: Number(data.clientCreatedAt || Date.now()),
+        });
+      });
+      onCheckpoints(out);
+    },
+    (err) => console.warn('Team checkpoints listener paused:', err)
+  );
 }
 
 export function subscribeTeamChatCloud(

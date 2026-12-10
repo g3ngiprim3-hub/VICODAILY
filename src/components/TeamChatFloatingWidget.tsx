@@ -637,13 +637,21 @@ export const BrainTeamBlock: React.FC<BrainTeamBlockProps> = ({
 // Floating Over-Everything Team Video Call + Live Chat Overlay
 // =========================================================================
 
+function translateCallText(lang: LangCode, es: string, en: string, zh: string): string {
+  return lang === 'zh' ? zh : lang === 'en' ? en : es;
+}
+
 interface FloatingVideoCallOverlayProps {
   visible: boolean;
   cloudEnabled?: boolean;
   lang: LangCode;
   roomId: string;
+  callId?: string;
   userUid: string;
   userName: string;
+  userEmail?: string;
+  activeRole?: RoleType;
+  canSendChat?: boolean;
   messages: TeamChatMessage[];
   onSendMessage: (msg: TeamChatMessage) => void;
   onClose: () => void;
@@ -656,32 +664,192 @@ export const FloatingVideoCallOverlay: React.FC<FloatingVideoCallOverlayProps> =
   cloudEnabled = false,
   lang,
   roomId,
+  callId = 'default',
   userUid,
   userName,
+  userEmail,
+  activeRole = 'viewer',
+  canSendChat,
   messages,
   onSendMessage,
   onClose,
   onNotify,
   onHaptic,
 }) => {
-  const L = (es: string, en: string, zh: string) =>
-    lang === 'zh' ? zh : lang === 'en' ? en : es;
+  const L = React.useCallback(
+    (es: string, en: string, zh: string) => translateCallText(lang, es, en, zh),
+    [lang]
+  );
 
   const [minimized, setMinimized] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [camOn, setCamOn] = useState(true);
   const [micOn, setMicOn] = useState(true);
+  const [screenSharing, setScreenSharing] = useState(false);
   const [quickMsg, setQuickMsg] = useState('');
   const [remoteConnected, setRemoteConnected] = useState(false);
+  const [floatingBlobs, setFloatingBlobs] = useState<Record<string, string>>({});
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const videoSenderRef = useRef<RTCRtpSender | null>(null);
+  const hungUpManuallyRef = useRef(false);
+
+  // Latest prop/state refs so WebRTC lifecycle effect never restarts on UI state or callback identity changes
+  const langRef = useRef<LangCode>(lang);
+  langRef.current = lang;
+  const userNameRef = useRef(userName);
+  userNameRef.current = userName;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const micOnRef = useRef(micOn);
+  micOnRef.current = micOn;
+  const camOnRef = useRef(camOn);
+  camOnRef.current = camOn;
+
+  const canWriteInFloatingChat = Boolean((canSendChat ?? activeRole !== 'viewer') && activeRole !== 'viewer');
+
+  const stopScreenShare = React.useCallback(async () => {
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((tr) => {
+        tr.onended = null;
+        tr.stop();
+      });
+      screenStreamRef.current = null;
+    }
+
+    const cameraTrack = cameraTrackRef.current;
+    const pc = pcRef.current;
+    const sender =
+      pc?.getSenders().find((s) => s.track?.kind === 'video') ||
+      videoSenderRef.current;
+
+    if (sender && cameraTrack && cameraTrack.readyState === 'live') {
+      try {
+        await sender.replaceTrack(cameraTrack);
+      } catch {
+        // ignore if peer connection already closed
+      }
+    }
+
+    if (cameraTrack) {
+      cameraTrack.enabled = camOnRef.current;
+    }
+
+    if (localVideoRef.current && streamRef.current) {
+      localVideoRef.current.srcObject = streamRef.current;
+      localVideoRef.current.play().catch(() => {});
+    }
+
+    setScreenSharing(false);
+  }, []);
+
+  const handleToggleScreenShare = async () => {
+    onHaptic();
+    if (screenSharing) {
+      await stopScreenShare();
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      onNotifyRef.current(
+        translateCallText(
+          langRef.current,
+          'Compartir pantalla no está disponible en este navegador.',
+          'Screen sharing is unavailable in this browser.',
+          '当前浏览器不支持共享屏幕。'
+        )
+      );
+      return;
+    }
+    try {
+      const scr = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      const screenTrack = scr.getVideoTracks()[0];
+      if (!screenTrack) {
+        scr.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      screenStreamRef.current = scr;
+      const pc = pcRef.current;
+      const sender =
+        pc?.getSenders().find((s) => s.track?.kind === 'video') ||
+        videoSenderRef.current;
+      if (sender) {
+        await sender.replaceTrack(screenTrack);
+      }
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = scr;
+        localVideoRef.current.play().catch(() => {});
+      }
+      screenTrack.onended = () => {
+        void stopScreenShare();
+      };
+      setScreenSharing(true);
+    } catch {
+      // user canceled screen picker
+    }
+  };
+
+  const cleanupCallMedia = React.useCallback((sendHangupSignal: boolean) => {
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((tr) => {
+        tr.onended = null;
+        tr.stop();
+      });
+      screenStreamRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
+    }
+    cameraTrackRef.current = null;
+    videoSenderRef.current = null;
+    remoteStreamRef.current = null;
+    if (localVideoRef.current) {
+      localVideoRef.current.srcObject = null;
+    }
+    if (remoteVideoRef.current) {
+      remoteVideoRef.current.srcObject = null;
+    }
+    if (pcRef.current) {
+      pcRef.current.onicecandidate = null;
+      pcRef.current.ontrack = null;
+      pcRef.current.onconnectionstatechange = null;
+      pcRef.current.close();
+      pcRef.current = null;
+    }
+    if (sendHangupSignal && cloudEnabled) {
+      void sendRoomSignalCloud(
+        roomId,
+        generateId('hangup'),
+        userUid,
+        userNameRef.current,
+        'hangup',
+        { reason: 'user_hangup', callId }
+      );
+    }
+    setRemoteConnected(false);
+    setScreenSharing(false);
+  }, [callId, cloudEnabled, roomId, userUid]);
+
+  const handleHangup = () => {
+    onHaptic();
+    hungUpManuallyRef.current = true;
+    cleanupCallMedia(true);
+    onCloseRef.current();
+  };
 
   useEffect(() => {
     if (!visible) return;
     let active = true;
+    let initializedMedia = false;
+    hungUpManuallyRef.current = false;
 
     const startCall = async () => {
       try {
@@ -694,10 +862,19 @@ export const FloatingVideoCallOverlay: React.FC<FloatingVideoCallOverlayProps> =
             stream.getTracks().forEach((tr) => tr.stop());
             return;
           }
+          initializedMedia = true;
+          stream.getAudioTracks().forEach((tr) => {
+            tr.enabled = micOnRef.current;
+          });
+          stream.getVideoTracks().forEach((tr) => {
+            tr.enabled = camOnRef.current;
+          });
           streamRef.current = stream;
+          cameraTrackRef.current = stream.getVideoTracks()[0] || null;
+
           if (localVideoRef.current) {
             localVideoRef.current.srcObject = stream;
-            localVideoRef.current.play().catch(() => undefined);
+            localVideoRef.current.play().catch(() => {});
           }
 
           if (typeof RTCPeerConnection !== 'undefined') {
@@ -705,36 +882,77 @@ export const FloatingVideoCallOverlay: React.FC<FloatingVideoCallOverlayProps> =
               iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
             });
             pcRef.current = pc;
-            stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
+            stream.getTracks().forEach((tr) => {
+              const sender = pc.addTrack(tr, stream);
+              if (tr.kind === 'video') {
+                videoSenderRef.current = sender;
+              }
+            });
+
             pc.ontrack = (ev) => {
-              if (remoteVideoRef.current && ev.streams[0]) {
-                remoteVideoRef.current.srcObject = ev.streams[0];
-                setRemoteConnected(true);
+              const remoteStream =
+                ev.streams[0] ||
+                (() => {
+                  const fallback = new MediaStream();
+                  fallback.addTrack(ev.track);
+                  return fallback;
+                })();
+              remoteStreamRef.current = remoteStream;
+              if (remoteVideoRef.current) {
+                remoteVideoRef.current.srcObject = remoteStream;
+                remoteVideoRef.current.play().catch(() => {});
+              }
+              setRemoteConnected(true);
+            };
+
+            pc.onconnectionstatechange = () => {
+              if (
+                pc.connectionState === 'disconnected' ||
+                pc.connectionState === 'failed' ||
+                pc.connectionState === 'closed'
+              ) {
+                if (remoteVideoRef.current) {
+                  remoteVideoRef.current.srcObject = null;
+                }
+                remoteStreamRef.current = null;
+                setRemoteConnected(false);
               }
             };
+
             pc.onicecandidate = (ev) => {
-              if (ev.candidate) {
+              if (ev.candidate && cloudEnabled) {
                 void sendRoomSignalCloud(
                   roomId,
                   generateId('ice'),
                   userUid,
-                  userName,
+                  userNameRef.current,
                   'ice',
                   { candidate: ev.candidate.toJSON() }
                 );
               }
             };
-            const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
-            await sendRoomSignalCloud(roomId, generateId('offer'), userUid, userName, 'offer', {
-              sdp: offer.sdp,
-              type: offer.type,
-            });
+
+            if (cloudEnabled) {
+              const offer = await pc.createOffer();
+              await pc.setLocalDescription(offer);
+              await sendRoomSignalCloud(
+                roomId,
+                generateId('offer'),
+                userUid,
+                userNameRef.current,
+                'offer',
+                {
+                  sdp: offer.sdp,
+                  type: offer.type,
+                }
+              );
+            }
           }
         }
       } catch {
-        onNotify(
-          L(
+        onNotifyRef.current(
+          translateCallText(
+            langRef.current,
             'Cámara o micrófono sin permiso: modo audio/chat flotante activo.',
             'Camera/mic unavailable: floating chat mode remains active.',
             '未获取摄像头/麦克风权限，已保持悬浮聊天与音频模式。'
@@ -750,20 +968,50 @@ export const FloatingVideoCallOverlay: React.FC<FloatingVideoCallOverlayProps> =
           if (sig.senderUid === userUid || !pcRef.current) return;
           const pc = pcRef.current;
           try {
+            if (sig.kind === 'hangup') {
+              if (remoteVideoRef.current) {
+                remoteVideoRef.current.srcObject = null;
+              }
+              remoteStreamRef.current = null;
+              setRemoteConnected(false);
+              onNotifyRef.current(
+                translateCallText(
+                  langRef.current,
+                  `${sig.senderName} finalizó la llamada.`,
+                  `${sig.senderName} left the call.`,
+                  `${sig.senderName} 已结束通话。`
+                )
+              );
+              return;
+            }
             if (sig.kind === 'offer' && sig.payload.sdp) {
+              if (pc.signalingState !== 'stable') {
+                await pc.setLocalDescription({ type: 'rollback' } as RTCSessionDescriptionInit).catch(() => undefined);
+              }
               await pc.setRemoteDescription(
                 new RTCSessionDescription({ type: 'offer', sdp: String(sig.payload.sdp) })
               );
               const ans = await pc.createAnswer();
               await pc.setLocalDescription(ans);
-              await sendRoomSignalCloud(roomId, generateId('ans'), userUid, userName, 'answer', {
-                sdp: ans.sdp,
-                type: ans.type,
-              });
+              if (cloudEnabled) {
+                await sendRoomSignalCloud(
+                  roomId,
+                  generateId('ans'),
+                  userUid,
+                  userNameRef.current,
+                  'answer',
+                  {
+                    sdp: ans.sdp,
+                    type: ans.type,
+                  }
+                );
+              }
             } else if (sig.kind === 'answer' && sig.payload.sdp) {
-              await pc.setRemoteDescription(
-                new RTCSessionDescription({ type: 'answer', sdp: String(sig.payload.sdp) })
-              );
+              if (pc.signalingState === 'have-local-offer') {
+                await pc.setRemoteDescription(
+                  new RTCSessionDescription({ type: 'answer', sdp: String(sig.payload.sdp) })
+                );
+              }
             } else if (sig.kind === 'ice' && sig.payload.candidate) {
               await pc.addIceCandidate(
                 new RTCIceCandidate(sig.payload.candidate as RTCIceCandidateInit)
@@ -778,229 +1026,341 @@ export const FloatingVideoCallOverlay: React.FC<FloatingVideoCallOverlayProps> =
     return () => {
       active = false;
       unsubSignals();
-      streamRef.current?.getTracks().forEach((tr) => tr.stop());
-      streamRef.current = null;
-      pcRef.current?.close();
-      pcRef.current = null;
+      cleanupCallMedia(Boolean(cloudEnabled && !hungUpManuallyRef.current && initializedMedia));
     };
-  }, [L, cloudEnabled, onNotify, roomId, userName, userUid, visible]);
+  }, [visible, roomId, callId, cloudEnabled, userUid, cleanupCallMedia]);
+
+  const handleFloatingLoadAttachment = async (att: TeamChatAttachmentMeta) => {
+    onHaptic();
+    if (floatingBlobs[att.id]) return;
+    const rec = await dbGetChatBlob(att.id);
+    if (!rec) {
+      onNotify(
+        L(
+          'Este archivo se guardó localmente en el dispositivo emisor o su caché fue limpiada.',
+          'This file is cached on the sender device or its local cache was cleared.',
+          '此文件仅缓存在发送端设备，或本地缓存已被清理。'
+        )
+      );
+      return;
+    }
+    const url = URL.createObjectURL(rec.blob);
+    setFloatingBlobs((prev) => ({ ...prev, [att.id]: url }));
+  };
 
   if (!visible) return null;
 
-  if (minimized) {
-    return (
-      <div
-        data-testid="floating-videocall-minimized"
-        className="fixed bottom-24 right-4 z-[92] vico-glass-strong rounded-full px-4 py-2.5 flex items-center gap-3 shadow-2xl border"
-        style={{ borderColor: 'var(--vico-border-strong)' }}
-      >
-        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-        <span className="text-xs font-bold">{L('Audio Team Activo', 'Team Audio Live', '团队语音进行中')}</span>
-        <button
-          type="button"
-          onClick={() => {
-            onHaptic();
-            const next = !micOn;
-            setMicOn(next);
-            streamRef.current?.getAudioTracks().forEach((t) => {
-              t.enabled = next;
-            });
-          }}
-          className="p-1.5 rounded-full bg-white/10 cursor-pointer"
-        >
-          {micOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5 text-rose-500" />}
-        </button>
-        <button
-          type="button"
-          onClick={() => setMinimized(false)}
-          className="p-1.5 rounded-full bg-sky-500 text-white cursor-pointer"
-          title={L('Expandir video y chat', 'Expand video & chat', '展开视频与聊天')}
-        >
-          <Maximize2 className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="p-1.5 rounded-full bg-rose-600 text-white cursor-pointer"
-          title={L('Colgar', 'End call', '挂断')}
-        >
-          <PhoneOff className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <div
-      data-testid="floating-videocall-overlay"
-      className={
-        fullscreen
-          ? 'fixed inset-0 z-[94] vico-glass-strong p-4 flex flex-col gap-3'
-          : 'fixed bottom-20 right-4 z-[92] w-[calc(100vw-2rem)] sm:w-[440px] max-h-[82vh] rounded-2xl vico-glass-strong p-4 shadow-2xl border flex flex-col gap-3'
-      }
-      style={{ borderColor: 'var(--vico-border-strong)' }}
-    >
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+    <>
+      {minimized && (
+        <div
+          data-testid="floating-videocall-minimized"
+          className="fixed bottom-24 right-4 z-[92] vico-glass-strong rounded-full px-4 py-2.5 flex items-center gap-3 shadow-2xl border"
+          style={{ borderColor: 'var(--vico-border-strong)' }}
+        >
           <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-          <span className="font-display font-bold text-sm">
-            Team Video & Chat · <span className="font-mono-code text-xs text-sky-500">{roomId}</span>
-          </span>
-        </div>
-        <div className="flex items-center gap-1">
+          <span className="text-xs font-bold">{L('Audio Team Activo', 'Team Audio Live', '团队语音进行中')}</span>
           <button
             type="button"
-            onClick={() => setMinimized(true)}
-            className="p-1.5 rounded-lg border cursor-pointer"
-            style={{ borderColor: 'var(--vico-border)' }}
-            title={L('Minimizar a solo audio para ver la app', 'Minimize to audio pill', '最小化为语音浮条')}
+            onClick={() => {
+              onHaptic();
+              const next = !micOn;
+              setMicOn(next);
+              streamRef.current?.getAudioTracks().forEach((t) => {
+                t.enabled = next;
+              });
+            }}
+            aria-label={micOn ? L('Silenciar micrófono', 'Mute microphone', '静音麦克风') : L('Activar micrófono', 'Unmute microphone', '开启麦克风')}
+            className="p-1.5 rounded-full bg-white/10 cursor-pointer"
           >
-            <Minimize2 className="w-3.5 h-3.5" />
+            {micOn ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5 text-rose-500" />}
           </button>
           <button
             type="button"
-            onClick={() => setFullscreen((v) => !v)}
-            className="p-1.5 rounded-lg border cursor-pointer"
-            style={{ borderColor: 'var(--vico-border)' }}
-            title={L('Pantalla completa', 'Fullscreen', '全屏')}
+            onClick={() => setMinimized(false)}
+            aria-label={L('Expandir video y chat', 'Expand video & chat', '展开视频与聊天')}
+            className="p-1.5 rounded-full bg-sky-500 text-white cursor-pointer"
+            title={L('Expandir video y chat', 'Expand video & chat', '展开视频与聊天')}
           >
             <Maximize2 className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
-            onClick={onClose}
-            data-testid="close-videocall-btn"
-            aria-label={L('Cerrar videollamada', 'End video call', '关闭视频通话')}
-            className="p-1.5 rounded-lg bg-rose-600 text-white cursor-pointer"
-            title={L('Finalizar llamada', 'End call', '结束通话')}
+            onClick={handleHangup}
+            aria-label={L('Colgar llamada', 'End call', '挂断通话')}
+            className="p-1.5 rounded-full bg-rose-600 text-white cursor-pointer"
+            title={L('Colgar', 'End call', '挂断')}
           >
-            <X className="w-3.5 h-3.5" />
+            <PhoneOff className="w-3.5 h-3.5" />
           </button>
         </div>
-      </div>
+      )}
 
-      {/* Video Stage */}
-      <div className={`grid ${remoteConnected ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
-        <div className="relative rounded-xl overflow-hidden bg-slate-950 aspect-video border" style={{ borderColor: 'var(--vico-border)' }}>
-          <video ref={localVideoRef} muted playsInline className="w-full h-full object-cover" />
-          <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/65 text-white text-[10px] font-semibold">
-            {userName} ({L('Tú', 'You', '你')})
-          </span>
-        </div>
-        {remoteConnected && (
-          <div className="relative rounded-xl overflow-hidden bg-slate-950 aspect-video border" style={{ borderColor: 'var(--vico-border)' }}>
-            <video ref={remoteVideoRef} playsInline className="w-full h-full object-cover" />
+      {/* Keep video stage mounted in DOM across minimize/expand so streams never unmount */}
+      <div
+        data-testid="floating-videocall-overlay"
+        className={
+          minimized
+            ? 'hidden'
+            : fullscreen
+            ? 'fixed inset-0 z-[94] vico-glass-strong p-4 flex flex-col gap-3'
+            : 'fixed bottom-20 right-4 z-[92] w-[calc(100vw-2rem)] sm:w-[440px] max-h-[82vh] rounded-2xl vico-glass-strong p-4 shadow-2xl border flex flex-col gap-3'
+        }
+        style={{ borderColor: 'var(--vico-border-strong)' }}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="font-display font-bold text-sm">
+              Team Video & Chat · <span className="font-mono-code text-xs text-sky-500">{roomId}</span>
+            </span>
           </div>
-        )}
-      </div>
-
-      {/* Media Controls + Google Meet bridge */}
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              const next = !micOn;
-              setMicOn(next);
-              streamRef.current?.getAudioTracks().forEach((tr) => {
-                tr.enabled = next;
-              });
-            }}
-            className={`p-2 rounded-xl border cursor-pointer ${!micOn ? 'bg-rose-600 text-white border-transparent' : ''}`}
-            style={micOn ? { borderColor: 'var(--vico-border)' } : undefined}
-          >
-            {micOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !camOn;
-              setCamOn(next);
-              streamRef.current?.getVideoTracks().forEach((tr) => {
-                tr.enabled = next;
-              });
-            }}
-            className={`p-2 rounded-xl border cursor-pointer ${!camOn ? 'bg-rose-600 text-white border-transparent' : ''}`}
-            style={camOn ? { borderColor: 'var(--vico-border)' } : undefined}
-          >
-            {camOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              if (!navigator.mediaDevices?.getDisplayMedia) return;
-              try {
-                const scr = await navigator.mediaDevices.getDisplayMedia({ video: true });
-                if (localVideoRef.current) localVideoRef.current.srcObject = scr;
-              } catch {
-                // canceled
-              }
-            }}
-            className="p-2 rounded-xl border cursor-pointer"
-            style={{ borderColor: 'var(--vico-border)' }}
-            title={L('Compartir pantalla', 'Share screen', '共享屏幕')}
-          >
-            <Monitor className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setMinimized(true)}
+              className="p-1.5 rounded-lg border cursor-pointer"
+              style={{ borderColor: 'var(--vico-border)' }}
+              aria-label={L('Minimizar a solo audio', 'Minimize to audio pill', '最小化为语音浮条')}
+              title={L('Minimizar a solo audio para ver la app', 'Minimize to audio pill', '最小化为语音浮条')}
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setFullscreen((v) => !v)}
+              className="p-1.5 rounded-lg border cursor-pointer"
+              style={{ borderColor: 'var(--vico-border)' }}
+              aria-label={L('Alternar pantalla completa', 'Toggle fullscreen', '切换全屏')}
+              title={L('Pantalla completa', 'Fullscreen', '全屏')}
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleHangup}
+              data-testid="close-videocall-btn"
+              aria-label={L('Cerrar videollamada', 'End video call', '关闭视频通话')}
+              className="p-1.5 rounded-lg bg-rose-600 text-white cursor-pointer"
+              title={L('Finalizar llamada', 'End call', '结束通话')}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
-        <a
-          href="https://meet.google.com/new"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border hover:opacity-85"
+        {/* Video Stage (remote video remains mounted in DOM from start, hidden until connected) */}
+        <div className={`grid ${remoteConnected ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+          <div className="relative rounded-xl overflow-hidden bg-slate-950 aspect-video border" style={{ borderColor: 'var(--vico-border)' }}>
+            <video
+              ref={localVideoRef}
+              autoPlay
+              muted
+              playsInline
+              data-testid="local-call-video"
+              className="w-full h-full object-cover"
+            />
+            <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/65 text-white text-[10px] font-semibold">
+              {userName} ({L('Tú', 'You', '你')})
+              {screenSharing ? ` · ${L('Pantalla', 'Screen', '共享屏幕')}` : ''}
+            </span>
+          </div>
+          <div
+            data-testid="remote-video-container"
+            className={
+              remoteConnected
+                ? 'relative rounded-xl overflow-hidden bg-slate-950 aspect-video border'
+                : 'hidden'
+            }
+            style={{ borderColor: 'var(--vico-border)' }}
+          >
+            <video
+              ref={remoteVideoRef}
+              autoPlay
+              playsInline
+              data-testid="remote-call-video"
+              className="w-full h-full object-cover"
+            />
+            <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/65 text-white text-[10px] font-semibold">
+              {L('Remoto', 'Remote', '远程')}
+            </span>
+          </div>
+        </div>
+
+        {/* Media Controls + Google Meet bridge */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !micOn;
+                setMicOn(next);
+                streamRef.current?.getAudioTracks().forEach((tr) => {
+                  tr.enabled = next;
+                });
+              }}
+              aria-label={micOn ? L('Silenciar micrófono', 'Mute mic', '静音') : L('Activar micrófono', 'Unmute mic', '取消静音')}
+              className={`p-2 rounded-xl border cursor-pointer ${!micOn ? 'bg-rose-600 text-white border-transparent' : ''}`}
+              style={micOn ? { borderColor: 'var(--vico-border)' } : undefined}
+            >
+              {micOn ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !camOn;
+                setCamOn(next);
+                streamRef.current?.getVideoTracks().forEach((tr) => {
+                  tr.enabled = next;
+                });
+                if (cameraTrackRef.current) {
+                  cameraTrackRef.current.enabled = next;
+                }
+              }}
+              aria-label={camOn ? L('Apagar cámara', 'Turn off camera', '关闭摄像头') : L('Encender cámara', 'Turn on camera', '开启摄像头')}
+              className={`p-2 rounded-xl border cursor-pointer ${!camOn ? 'bg-rose-600 text-white border-transparent' : ''}`}
+              style={camOn ? { borderColor: 'var(--vico-border)' } : undefined}
+            >
+              {camOn ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleToggleScreenShare()}
+              data-testid="floating-screenshare-btn"
+              aria-pressed={screenSharing}
+              aria-label={screenSharing ? L('Dejar de compartir pantalla', 'Stop screen share', '停止共享屏幕') : L('Compartir pantalla', 'Share screen', '共享屏幕')}
+              className={`p-2 rounded-xl border cursor-pointer ${screenSharing ? 'bg-sky-600 text-white border-transparent' : ''}`}
+              style={!screenSharing ? { borderColor: 'var(--vico-border)' } : undefined}
+              title={screenSharing ? L('Dejar de compartir pantalla', 'Stop screen share', '停止共享屏幕') : L('Compartir pantalla', 'Share screen', '共享屏幕')}
+            >
+              <Monitor className="w-4 h-4" />
+            </button>
+          </div>
+
+          <a
+            href="https://meet.google.com/new"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border hover:opacity-85"
+            style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
+          >
+            Google Meet ↗
+          </a>
+        </div>
+
+        {/* Live Overlay Chat Drawer */}
+        <div
+          data-testid="floating-chat-drawer"
+          className="flex-1 min-h-[120px] max-h-[210px] overflow-y-auto rounded-xl border p-2.5 space-y-2"
           style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
         >
-          Google Meet ↗
-        </a>
-      </div>
+          {messages.slice(-15).map((m) => (
+            <div key={m.id} className="text-xs space-y-1">
+              <div>
+                <span className="font-bold text-sky-500">{m.senderName}</span>
+                <span className="ml-1 px-1 py-0.2 rounded bg-sky-500/10 text-[9px] uppercase opacity-75">
+                  {m.senderRole}
+                </span>
+                <span className="font-bold text-sky-500">: </span>
+                {m.text && <span>{m.text}</span>}
+              </div>
 
-      {/* Live Overlay Chat Drawer */}
-      <div className="flex-1 min-h-[120px] max-h-[210px] overflow-y-auto rounded-xl border p-2.5 space-y-1.5" style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}>
-        {messages.slice(-15).map((m) => (
-          <div key={m.id} className="text-xs">
-            <span className="font-bold text-sky-500">{m.senderName}: </span>
-            <span>{m.text}</span>
-          </div>
-        ))}
-      </div>
+              {m.attachments && m.attachments.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pl-1">
+                  {m.attachments.map((att) => {
+                    const blobUrl = floatingBlobs[att.id];
+                    const previewHref = blobUrl || (att.inlinePreview?.startsWith('data:') ? att.inlinePreview : undefined);
+                    return (
+                      <div
+                        key={att.id}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px]"
+                        style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
+                      >
+                        {att.kind === 'image' ? (
+                          <ImageIcon className="w-3 h-3 text-emerald-500 shrink-0" />
+                        ) : att.kind === 'code' ? (
+                          <FileCode2 className="w-3 h-3 text-violet-500 shrink-0" />
+                        ) : (
+                          <Paperclip className="w-3 h-3 text-sky-500 shrink-0" />
+                        )}
+                        <span className="max-w-[130px] truncate font-medium">{att.name}</span>
+                        <span className="font-mono-code text-[9px] opacity-65">
+                          {formatBytes(att.size)}
+                        </span>
+                        {previewHref ? (
+                          <a
+                            href={previewHref}
+                            download={att.name}
+                            className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-500 hover:underline"
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>{L('Guardar', 'Save', '保存')}</span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void handleFloatingLoadAttachment(att)}
+                            className="text-[10px] font-bold text-sky-500 hover:underline cursor-pointer"
+                          >
+                            {L('Cargar', 'Load', '加载')}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!quickMsg.trim()) return;
-          const now = Date.now();
-          onSendMessage({
-            id: generateId('tmsg'),
-            roomId,
-            senderUid: userUid,
-            senderName: userName,
-            senderRole: 'guest_admin',
-            text: quickMsg.trim(),
-            createdAt: now,
-            updatedAt: now,
-          });
-          setQuickMsg('');
-        }}
-        className="flex gap-1.5"
-      >
-        <input
-          type="text"
-          value={quickMsg}
-          onChange={(e) => setQuickMsg(e.target.value)}
-          placeholder={L('Mensaje rápido en llamada...', 'Quick message in call...', '通话中快捷消息...')}
-          className="flex-1 px-3 py-2 rounded-xl text-xs border"
-          style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
-        />
-        <button
-          type="submit"
-          className="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer"
-          style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!canWriteInFloatingChat || !quickMsg.trim()) return;
+            const now = Date.now();
+            onSendMessage({
+              id: generateId('tmsg'),
+              roomId,
+              senderUid: userUid,
+              senderName: userName,
+              senderEmail: userEmail,
+              senderRole: activeRole,
+              text: quickMsg.trim(),
+              createdAt: now,
+              updatedAt: now,
+            });
+            setQuickMsg('');
+          }}
+          className="flex gap-1.5"
         >
-          <Send className="w-3.5 h-3.5" />
-        </button>
-      </form>
-    </div>
+          <input
+            type="text"
+            disabled={!canWriteInFloatingChat}
+            value={quickMsg}
+            onChange={(e) => setQuickMsg(e.target.value)}
+            data-testid="floating-chat-input"
+            placeholder={
+              canWriteInFloatingChat
+                ? L('Mensaje rápido en llamada...', 'Quick message in call...', '通话中快捷消息...')
+                : L('Rol Solo Ver: no puedes enviar mensajes.', 'Viewer role: chat disabled.', '仅查看角色：无法发送消息。')
+            }
+            className="flex-1 px-3 py-2 rounded-xl text-xs border disabled:opacity-55"
+            style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+          />
+          <button
+            type="submit"
+            disabled={!canWriteInFloatingChat || !quickMsg.trim()}
+            data-testid="floating-chat-send-btn"
+            aria-label={L('Enviar mensaje', 'Send message', '发送消息')}
+            className="px-3 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-45"
+            style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+          >
+            <Send className="w-3.5 h-3.5" />
+          </button>
+        </form>
+      </div>
+    </>
   );
 };

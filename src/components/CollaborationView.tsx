@@ -30,6 +30,11 @@ import type {
 } from '../types';
 import type { Translations } from '../data/i18n';
 import { generateId } from '../utils/core';
+import {
+  generateSecureInviteCode,
+  generateSecureRoomId,
+  verifyRoomInviteCode,
+} from '../utils/collabSecurity';
 import { signInWithGooglePopup } from '../utils/firebase';
 
 interface BoardCard {
@@ -109,6 +114,7 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
   const [roomTopic, setRoomTopic] = useState('');
   const [roomMaxParticipants, setRoomMaxParticipants] = useState(8);
   const [roomRequireLogin, setRoomRequireLogin] = useState(true);
+  const [roomAccessPin, setRoomAccessPin] = useState('');
 
   const [waCodeInput, setWaCodeInput] = useState('');
   const [waVerified, setWaVerified] = useState(false);
@@ -208,6 +214,7 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
     setRoomTopic(L('Sincronización en vivo', 'Live collaboration', '实时同步与讨论'));
     setRoomMaxParticipants(8);
     setRoomRequireLogin(true);
+    setRoomAccessPin('');
     setShowRoomForm(true);
   };
 
@@ -218,14 +225,16 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
     setRoomTopic(r.topic || '');
     setRoomMaxParticipants(r.maxParticipants);
     setRoomRequireLogin(r.requireLogin);
+    setRoomAccessPin(r.accessPin || '');
     setShowRoomForm(true);
   };
 
   const handleSubmitRoom = (e: React.FormEvent) => {
     e.preventDefault();
     onHaptic();
-    const id = editingRoomId || `VICO-ROOM-${Math.floor(1000 + Math.random() * 9000)}`;
+    const id = editingRoomId || generateSecureRoomId();
     const now = Date.now();
+    const cleanedPin = roomAccessPin.trim().slice(0, 32);
     const nextRoom: CollabRoom = {
       id,
       name: roomName.trim() || id,
@@ -236,6 +245,7 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
       maxParticipants: Math.max(2, Math.min(50, Number(roomMaxParticipants) || 8)),
       requireLogin: roomRequireLogin,
       defaultRole: 'viewer',
+      accessPin: cleanedPin || undefined,
       createdAt: activeRoom?.createdAt || now,
       updatedAt: now,
     };
@@ -337,7 +347,7 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
     const palette = ['#0284c7', '#4f46e5', '#059669', '#d97706', '#e11d48'];
     const verifyCode =
       inviteChannel === 'whatsapp'
-        ? String(Math.floor(100000 + Math.random() * 900000))
+        ? generateSecureInviteCode()
         : undefined;
 
     const member: Collaborator = {
@@ -482,16 +492,25 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
               />
               <button
                 type="button"
+                data-testid="verify-wa-code-btn"
                 onClick={() => {
-                  const matched = collaborators.find(
-                    (c) => c.verifyCode && c.verifyCode === waCodeInput.trim()
-                  );
-                  if (matched || waCodeInput.trim().length === 6) {
+                  const res = verifyRoomInviteCode({
+                    inputCode: waCodeInput,
+                    collaborators,
+                    roomAccessPin: activeRoom?.accessPin,
+                  });
+                  if (res.valid) {
                     setWaVerified(true);
                     onChangeActiveRole('viewer');
                     onNotify(L('Código verificado · Entrando como Solo Ver.', 'Code verified · Joined as Viewer.', '验证码通过 · 已以仅查看身份加入。'));
                   } else {
-                    onNotify(L('Código inválido.', 'Invalid code.', '验证码无效。'));
+                    onNotify(
+                      L(
+                        'Código inválido: debe coincidir exactamente con el código asignado a tu invitación o el PIN de la sala.',
+                        'Invalid code: must match your assigned invite verification code or the room PIN.',
+                        '验证码无效：必须与受邀验证码或房间 PIN 完全匹配。'
+                      )
+                    );
                   }
                 }}
                 className="px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer"
@@ -526,7 +545,7 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <input
               type="text"
               required
@@ -542,6 +561,15 @@ export const CollaborationView: React.FC<CollaborationViewProps> = ({
               onChange={(e) => setRoomTopic(e.target.value)}
               placeholder={L('Descripción / tema', 'Topic / agenda', '主题说明')}
               className="px-3 py-2 rounded-xl text-sm border"
+              style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+            />
+            <input
+              type="text"
+              maxLength={32}
+              value={roomAccessPin}
+              onChange={(e) => setRoomAccessPin(e.target.value)}
+              placeholder={L('PIN acceso sala (opcional)', 'Optional room PIN', '房间访问 PIN（可选）')}
+              className="px-3 py-2 rounded-xl text-sm border font-mono-code"
               style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
             />
             <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-semibold" style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}>

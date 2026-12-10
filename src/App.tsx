@@ -49,14 +49,17 @@ import {
   dbGet,
   dbGetAll,
   dbGetRestorePoints,
+  dbGetTeamCheckpoints,
   dbImportSnapshot,
   dbPut,
   dbRestoreFromPoint,
+  dbSaveTeamCheckpoint,
   dbWipeAllAndCaches,
 } from './utils/db';
 import { installAirGapInterceptors, setAirGapEnabled, subscribeAirGap } from './utils/airgap';
 import { playHapticClick } from './utils/audio';
 import { formatLocalDateKey, formatLocalDateTimeInput, generateId, isRoleAllowed } from './utils/core';
+import { canDeleteTeamChatMessage, generateSecureRoomId } from './utils/collabSecurity';
 import { parseVoiceCommand, speakConfirmation, type ParsedVoiceCommand } from './utils/nlp';
 import { installRealOfflinePack } from './utils/packs';
 import {
@@ -70,10 +73,13 @@ import {
   deleteCollabRoomCloud,
   deleteRoomMemberCloud,
   deleteSavedContactCloud,
+  deleteTeamChatMessageCloud,
   ensureUserProfile,
+  joinRoomMemberIfAbsentCloud,
   publishRoomLiveStateCloud,
   pullCloudWorkspace,
   saveCollabRoomCloud,
+  saveTeamChatCheckpointCloud,
   sendTeamChatMessageCloud,
   signOutFirebase,
   subscribeCloudWorkspace,
@@ -83,6 +89,7 @@ import {
   subscribeRoomLiveStateCloud,
   subscribeRoomMembersCloud,
   subscribeSavedContactsCloud,
+  subscribeTeamChatCheckpointsCloud,
   subscribeTeamChatCloud,
   testConnection,
   upsertCloudWorkspaceItem,
@@ -353,7 +360,7 @@ function AppWorkspace() {
       await dbPut('settings', storedSettings);
     }
 
-    const [n, r, a, l, f, cp, lib, vl, col, rp, xls, mmaps] = await Promise.all([
+    const [n, r, a, l, f, cp, lib, vl, col, rp, xls, mmaps, chatCps] = await Promise.all([
       dbGetAll<NoteItem>('notes'),
       dbGetAll<ReminderItem>('reminders'),
       dbGetAll<AlarmItem>('alarms'),
@@ -366,6 +373,7 @@ function AppWorkspace() {
       dbGetRestorePoints(),
       dbGetAll<SpreadsheetDoc>('spreadsheets'),
       dbGetAll<MindMapDoc>('mindmaps'),
+      dbGetTeamCheckpoints(),
     ]);
 
     let finalSheets = xls;
@@ -396,6 +404,7 @@ function AppWorkspace() {
     setCollaborators(col);
     setSpreadsheets(finalSheets);
     setMindmaps(finalMaps);
+    setTeamCheckpoints(chatCps);
     setRestorePoints(rp);
 
     if (!storedSettings.airGap && !connectionTestedRef.current) {
@@ -783,12 +792,13 @@ function AppWorkspace() {
     applyRemoteWorkspaceChanges,
   ]);
 
-  // Subscribe to Owned Rooms, Saved Contacts, Active Room Members, Team Chat & Live Mirror when Google connected
+  // Subscribe to Owned Rooms, Saved Contacts, Active Room Members, Team Chat, Checkpoints & Live Mirror when Google connected
   useEffect(() => {
     if (!ready || !authReady || !firebaseUser || settings.auth.mode !== 'google' || settings.airGap) {
       return;
     }
     const roomId = settings.collabSessionId || 'VICO-ROOM-1001';
+    let cancelled = false;
     const unsubs: Array<() => void> = [];
 
     unsubs.push(subscribeOwnedRoomsCloud(firebaseUser.uid, setCollabRooms));
@@ -807,26 +817,44 @@ function AppWorkspace() {
         }
       })
     );
-    unsubs.push(
-      subscribeRoomMembersCloud(roomId, (members) => {
-        if (members.length > 0) {
-          setCollaborators(members);
-          const me = members.find((m) => m.uid === firebaseUser.uid);
-          if (me && joinedViaLink && me.role !== settingsRef.current.activeRole) {
-            setSettings((prev) => ({ ...prev, activeRole: me.role }));
+
+    const attachRoomSubcollections = () => {
+      if (cancelled) return;
+      unsubs.push(
+        subscribeRoomMembersCloud(roomId, (members) => {
+          if (members.length > 0) {
+            setCollaborators(members);
+            const me = members.find((m) => m.uid === firebaseUser.uid);
+            if (me && joinedViaLink && me.role !== settingsRef.current.activeRole) {
+              setSettings((prev) => ({ ...prev, activeRole: me.role }));
+            }
           }
-        }
-      })
-    );
-    unsubs.push(
-      subscribeTeamChatCloud(roomId, (msgs) => {
-        setTeamMessages(msgs);
-      })
-    );
-    unsubs.push(subscribeRoomLiveStateCloud(roomId, setRoomLiveState));
+        })
+      );
+      unsubs.push(
+        subscribeTeamChatCloud(roomId, (msgs) => {
+          setTeamMessages(msgs);
+        })
+      );
+      unsubs.push(
+        subscribeTeamChatCheckpointsCloud(roomId, (cloudCps) => {
+          if (cloudCps.length === 0) return;
+          setTeamCheckpoints((prev) => {
+            const byId = new Map<string, TeamChatCheckpoint>();
+            prev.forEach((c) => byId.set(c.id, c));
+            cloudCps.forEach((c) => {
+              byId.set(c.id, c);
+              void dbSaveTeamCheckpoint(c).catch(() => undefined);
+            });
+            return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
+          });
+        })
+      );
+      unsubs.push(subscribeRoomLiveStateCloud(roomId, setRoomLiveState));
+    };
 
     if (joinedViaLink) {
-      void upsertRoomMemberCloud(roomId, {
+      void joinRoomMemberIfAbsentCloud(roomId, {
         id: firebaseUser.uid,
         uid: firebaseUser.uid,
         name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Invitado',
@@ -836,10 +864,17 @@ function AppWorkspace() {
         status: 'online',
         joinedAt: Date.now(),
         color: '#0284c7',
-      }).catch(() => undefined);
+      })
+        .catch(() => undefined)
+        .finally(attachRoomSubcollections);
+    } else {
+      attachRoomSubcollections();
     }
 
-    return () => unsubs.forEach((u) => u());
+    return () => {
+      cancelled = true;
+      unsubs.forEach((u) => u());
+    };
   }, [authReady, firebaseUser, joinedViaLink, ready, settings.airGap, settings.auth.mode, settings.collabSessionId]);
 
   // Broadcast live Admin screen state when active room owner moves around
@@ -1480,7 +1515,7 @@ function AppWorkspace() {
         void deleteCollabRoomCloud(roomId).catch(() => undefined);
       }
       if (settingsRef.current.collabSessionId === roomId) {
-        const nextCode = `VICO-ROOM-${Math.floor(1000 + Math.random() * 9000)}`;
+        const nextCode = generateSecureRoomId();
         updateSettings({ collabSessionId: nextCode });
       }
     },
@@ -1507,6 +1542,36 @@ function AppWorkspace() {
     setTeamMessages((prev) => [...prev, msg]);
     if (firebaseUserRef.current && !settingsRef.current.airGap) {
       void sendTeamChatMessageCloud(msg.roomId, msg).catch(() => undefined);
+    }
+  }, []);
+
+  const deleteTeamMessage = useCallback(
+    (id: string) => {
+      const targetMsg = teamMessages.find((m) => m.id === id);
+      const roomId = targetMsg?.roomId || settingsRef.current.collabSessionId || 'VICO-ROOM-1001';
+      const activeRoomDoc = collabRooms.find((r) => r.id === roomId);
+      const currentUid = firebaseUserRef.current?.uid || settingsRef.current.auth.uid || 'local_host';
+      const isOwner = activeRoomDoc
+        ? activeRoomDoc.ownerUid === currentUid || (settingsRef.current.activeRole === 'guest_admin' && !joinedViaLink)
+        : settingsRef.current.activeRole === 'guest_admin' && !joinedViaLink;
+
+      if (targetMsg && !canDeleteTeamChatMessage({ message: targetMsg, currentUserUid: currentUid, isRoomOwner: isOwner })) {
+        return;
+      }
+
+      setTeamMessages((prev) => prev.filter((m) => m.id !== id));
+      if (firebaseUserRef.current && !settingsRef.current.airGap) {
+        void deleteTeamChatMessageCloud(roomId, id).catch(() => undefined);
+      }
+    },
+    [collabRooms, joinedViaLink, teamMessages]
+  );
+
+  const saveTeamCheckpoint = useCallback((cp: TeamChatCheckpoint) => {
+    setTeamCheckpoints((prev) => [cp, ...prev.filter((x) => x.id !== cp.id)]);
+    void dbSaveTeamCheckpoint(cp).catch(() => undefined);
+    if (firebaseUserRef.current && !settingsRef.current.airGap) {
+      void saveTeamChatCheckpointCloud(cp.roomId, cp, firebaseUserRef.current.uid).catch(() => undefined);
     }
   }, []);
 
@@ -1937,7 +2002,7 @@ function AppWorkspace() {
             activeRole={settings.activeRole}
             isRoomAdmin={settings.activeRole === 'guest_admin' && !joinedViaLink}
             teamMessages={teamMessages}
-            teamCheckpoints={teamCheckpoints}
+            teamCheckpoints={teamCheckpoints.filter((cp) => cp.roomId === settings.collabSessionId)}
             callActive={teamCallOpen}
             spreadsheets={spreadsheets}
             mindmaps={mindmaps}
@@ -1947,11 +2012,9 @@ function AppWorkspace() {
               updateSettings({ floatingDiamond: !settings.floatingDiamond })
             }
             onSendTeamMessage={sendTeamMessage}
-            onDeleteTeamMessage={(id) =>
-              setTeamMessages((prev) => prev.filter((m) => m.id !== id))
-            }
+            onDeleteTeamMessage={deleteTeamMessage}
             onClearLocalTeamMessages={() => setTeamMessages([])}
-            onSaveTeamCheckpoint={(cp) => setTeamCheckpoints((prev) => [cp, ...prev])}
+            onSaveTeamCheckpoint={saveTeamCheckpoint}
             onRestoreTeamCheckpoint={(cp) => setTeamMessages(cp.messages)}
             onOpenVideoCall={() => setTeamCallOpen(true)}
             onSaveSpreadsheet={saveSpreadsheet}
@@ -2153,6 +2216,9 @@ function AppWorkspace() {
         roomId={settings.collabSessionId}
         userUid={firebaseUser?.uid || settings.auth.uid || 'local_host'}
         userName={firebaseUser?.displayName || settings.auth.displayName || 'Anfitrión'}
+        userEmail={firebaseUser?.email || settings.auth.email || 'host@vico.local'}
+        activeRole={settings.activeRole}
+        canSendChat={settings.activeRole !== 'viewer'}
         messages={teamMessages}
         onSendMessage={sendTeamMessage}
         onClose={() => setTeamCallOpen(false)}
