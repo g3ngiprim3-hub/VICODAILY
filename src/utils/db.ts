@@ -1,19 +1,22 @@
 import {
   STORE_NAMES,
   type AppSettings,
+  type AttachmentTargetType,
   type DatabaseSnapshot,
   type PreSyncRestorePoint,
   type StoreName,
+  type StoredAttachmentRecord,
 } from '../types';
 import { trimRestorePoints } from './sync';
 
 import type { TeamChatAttachmentKind, TeamChatCheckpoint } from '../types';
 
 const DB_NAME = 'vico_daily_db';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const RESTORE_STORE = 'restore_points';
 const CHAT_BLOB_STORE = 'team_chat_blobs';
 const CHAT_CHECKPOINT_STORE = 'team_chat_checkpoints';
+const ATTACHMENT_STORE = 'attachments';
 
 export interface StoredChatBlob {
   id: string;
@@ -47,6 +50,10 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(CHAT_CHECKPOINT_STORE)) {
         db.createObjectStore(CHAT_CHECKPOINT_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(ATTACHMENT_STORE)) {
+        const os = db.createObjectStore(ATTACHMENT_STORE, { keyPath: 'id' });
+        os.createIndex('by_target', ['targetType', 'targetId'], { unique: false });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -328,16 +335,129 @@ export async function dbDeleteTeamCheckpoint(id: string): Promise<void> {
   });
 }
 
+export async function dbGetAllAttachments(): Promise<StoredAttachmentRecord[]> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, 'readonly');
+    const req = tx.objectStore(ATTACHMENT_STORE).getAll();
+    req.onsuccess = () => resolve((req.result as StoredAttachmentRecord[]) || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function dbGetAttachmentsByTarget(
+  targetType: AttachmentTargetType,
+  targetId: string
+): Promise<StoredAttachmentRecord[]> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, 'readonly');
+    const os = tx.objectStore(ATTACHMENT_STORE);
+    if (os.indexNames.contains('by_target')) {
+      const req = os.index('by_target').getAll([targetType, targetId]);
+      req.onsuccess = () => resolve((req.result as StoredAttachmentRecord[]) || []);
+      req.onerror = () => reject(req.error);
+      return;
+    }
+    const req = os.getAll();
+    req.onsuccess = () => {
+      const all = (req.result as StoredAttachmentRecord[]) || [];
+      resolve(all.filter((item) => item.targetType === targetType && item.targetId === targetId));
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function dbPutAttachment(entry: StoredAttachmentRecord): Promise<StoredAttachmentRecord> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, 'readwrite');
+    tx.objectStore(ATTACHMENT_STORE).put(entry);
+    tx.oncomplete = () => resolve(entry);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function dbBulkPutAttachments(entries: StoredAttachmentRecord[]): Promise<void> {
+  if (entries.length === 0) return;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, 'readwrite');
+    const os = tx.objectStore(ATTACHMENT_STORE);
+    for (const entry of entries) {
+      os.put(entry);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function dbDeleteAttachment(id: string): Promise<void> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, 'readwrite');
+    tx.objectStore(ATTACHMENT_STORE).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function dbReplaceTargetAttachments(
+  targetType: AttachmentTargetType,
+  targetId: string,
+  entries: StoredAttachmentRecord[]
+): Promise<void> {
+  const existing = await dbGetAttachmentsByTarget(targetType, targetId);
+  const nextIds = new Set(entries.map((e) => e.id));
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, 'readwrite');
+    const os = tx.objectStore(ATTACHMENT_STORE);
+    for (const old of existing) {
+      if (!nextIds.has(old.id)) {
+        os.delete(old.id);
+      }
+    }
+    for (const entry of entries) {
+      os.put(entry);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function dbDeleteAttachmentsByTarget(
+  targetType: AttachmentTargetType,
+  targetId: string
+): Promise<void> {
+  const existing = await dbGetAttachmentsByTarget(targetType, targetId);
+  if (existing.length === 0) return;
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(ATTACHMENT_STORE, 'readwrite');
+    const os = tx.objectStore(ATTACHMENT_STORE);
+    for (const item of existing) {
+      os.delete(item.id);
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function dbWipeAllAndCaches(): Promise<void> {
   for (const name of STORE_NAMES) {
     await dbClearStore(name);
   }
   const db = await openDB();
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction([RESTORE_STORE, CHAT_BLOB_STORE, CHAT_CHECKPOINT_STORE], 'readwrite');
+    const tx = db.transaction(
+      [RESTORE_STORE, CHAT_BLOB_STORE, CHAT_CHECKPOINT_STORE, ATTACHMENT_STORE],
+      'readwrite'
+    );
     tx.objectStore(RESTORE_STORE).clear();
     tx.objectStore(CHAT_BLOB_STORE).clear();
     tx.objectStore(CHAT_CHECKPOINT_STORE).clear();
+    tx.objectStore(ATTACHMENT_STORE).clear();
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });

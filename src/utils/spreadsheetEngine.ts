@@ -8,6 +8,35 @@ import type {
   SpreadsheetSheet,
 } from '../types';
 
+export const MAX_SPREADSHEET_ROWS = 10000;
+export const MAX_SPREADSHEET_COLS = 702; // A..ZZ
+
+export type SpreadsheetErrorCode =
+  | '#DIV/0!'
+  | '#N/A'
+  | '#VALUE!'
+  | '#REF!'
+  | '#CYCLE!'
+  | '#NAME?'
+  | '#NUM!'
+  | '#ERR';
+
+const ERROR_CODE_SET = new Set<string>([
+  '#DIV/0!',
+  '#N/A',
+  '#VALUE!',
+  '#REF!',
+  '#CYCLE!',
+  '#NAME?',
+  '#NUM!',
+  '#ERR',
+]);
+
+export function isSpreadsheetErrorToken(val: string | undefined): val is SpreadsheetErrorCode {
+  if (!val) return false;
+  return ERROR_CODE_SET.has(val.trim().toUpperCase());
+}
+
 export function colIndexToName(idx: number): string {
   let n = idx;
   let out = '';
@@ -18,17 +47,40 @@ export function colIndexToName(idx: number): string {
   return out;
 }
 
-export function cellRefToCoords(ref: string): { r: number; c: number } | null {
-  const m = /^([A-Z]+)(\d+)$/i.exec(ref.trim());
+export interface ParsedCellRefParts {
+  r: number;
+  c: number;
+  lockCol: boolean;
+  lockRow: boolean;
+  canonical: string;
+}
+
+export function parseCellRefParts(ref: string): ParsedCellRefParts | null {
+  const m = /^(\$?)([A-Z]+)(\$?)(\d+)$/i.exec(ref.trim());
   if (!m) return null;
-  const colStr = m[1].toUpperCase();
+  const colStr = m[2].toUpperCase();
+  if (colStr.length > 3) return null;
   let c = 0;
   for (let i = 0; i < colStr.length; i++) {
     c = c * 26 + (colStr.charCodeAt(i) - 64);
   }
-  const r = Number(m[2]) - 1;
-  if (r < 0 || c - 1 < 0) return null;
-  return { r, c: c - 1 };
+  const colIdx = c - 1;
+  const rowNum = Number(m[4]);
+  const r = rowNum - 1;
+  if (!Number.isFinite(r) || !Number.isFinite(colIdx) || r < 0 || colIdx < 0) return null;
+  if (rowNum > MAX_SPREADSHEET_ROWS || colIdx >= MAX_SPREADSHEET_COLS) return null;
+  return {
+    r,
+    c: colIdx,
+    lockCol: m[1] === '$',
+    lockRow: m[3] === '$',
+    canonical: `${colStr}${rowNum}`,
+  };
+}
+
+export function cellRefToCoords(ref: string): { r: number; c: number } | null {
+  const parts = parseCellRefParts(ref);
+  return parts ? { r: parts.r, c: parts.c } : null;
 }
 
 export function coordsToCellRef(r: number, c: number): string {
@@ -73,509 +125,2483 @@ export function formatRangeLabel(range: NormalizedRange): string {
   return start === end ? start : `${start}:${end}`;
 }
 
-function splitTopLevelArgs(argsStr: string): string[] {
-  const args: string[] = [];
-  let depth = 0;
-  let inQuote = false;
-  let current = '';
-  for (let i = 0; i < argsStr.length; i++) {
-    const ch = argsStr[i];
-    if (ch === '"' && argsStr[i - 1] !== '\\') {
-      inQuote = !inQuote;
-      current += ch;
-      continue;
-    }
-    if (!inQuote) {
-      if (ch === '(') depth++;
-      else if (ch === ')') depth = Math.max(0, depth - 1);
-      else if (ch === ',' && depth === 0) {
-        args.push(current.trim());
-        current = '';
-        continue;
-      }
-    }
-    current += ch;
-  }
-  if (current.trim() !== '') args.push(current.trim());
-  return args;
+export const SUPPORTED_SPREADSHEET_FUNCTIONS = [
+  // Lookup & Reference
+  'VLOOKUP',
+  'HLOOKUP',
+  'XLOOKUP',
+  'INDEX',
+  'MATCH',
+  'CHOOSE',
+  'ROW',
+  'COLUMN',
+  'ROWS',
+  'COLUMNS',
+  // Logical & Info
+  'IF',
+  'IFERROR',
+  'IFNA',
+  'IFS',
+  'SWITCH',
+  'AND',
+  'OR',
+  'NOT',
+  'XOR',
+  'ISBLANK',
+  'ISNUMBER',
+  'ISTEXT',
+  'ISERROR',
+  'ISNA',
+  'TRUE',
+  'FALSE',
+  // Math & Statistical
+  'SUM',
+  'SUMIF',
+  'SUMIFS',
+  'SUMPRODUCT',
+  'AVERAGE',
+  'AVG',
+  'AVERAGEIF',
+  'AVERAGEIFS',
+  'COUNT',
+  'COUNTA',
+  'COUNTBLANK',
+  'COUNTIF',
+  'COUNTIFS',
+  'MIN',
+  'MAX',
+  'MEDIAN',
+  'STDEV',
+  'PRODUCT',
+  'QUOTIENT',
+  'ABS',
+  'SIGN',
+  'ROUND',
+  'ROUNDUP',
+  'ROUNDDOWN',
+  'INT',
+  'TRUNC',
+  'CEILING',
+  'FLOOR',
+  'MROUND',
+  'SQRT',
+  'POWER',
+  'MOD',
+  'PI',
+  'EXP',
+  'LN',
+  'LOG',
+  'LOG10',
+  'SIN',
+  'COS',
+  'TAN',
+  'RAND',
+  'RANDBETWEEN',
+  // Text
+  'LEN',
+  'UPPER',
+  'LOWER',
+  'PROPER',
+  'TRIM',
+  'CLEAN',
+  'CONCATENATE',
+  'CONCAT',
+  'TEXTJOIN',
+  'LEFT',
+  'RIGHT',
+  'MID',
+  'FIND',
+  'SEARCH',
+  'REPLACE',
+  'SUBSTITUTE',
+  'REPT',
+  'VALUE',
+  'TEXT',
+  'EXACT',
+  'CHAR',
+  'CODE',
+  'T',
+  'N',
+  // Date & Time
+  'TODAY',
+  'NOW',
+  'DATE',
+  'TIME',
+  'YEAR',
+  'MONTH',
+  'DAY',
+  'HOUR',
+  'MINUTE',
+  'SECOND',
+  'WEEKDAY',
+  'DAYS',
+  'DATEDIF',
+  'EDATE',
+  'EOMONTH',
+  'DATEVALUE',
+  'ISOWEEKNUM',
+  // Finance / VICO Built-ins
+  'MARGIN',
+  'MARGEN',
+  'TAX',
+  'IVA',
+  'AI',
+] as const;
+
+// ============================================================================
+// Typed Value & AST Recursive-Descent Formula Evaluator
+// ============================================================================
+
+type CellVal =
+  | { kind: 'empty' }
+  | { kind: 'number'; value: number }
+  | { kind: 'string'; value: string }
+  | { kind: 'boolean'; value: boolean }
+  | { kind: 'error'; code: SpreadsheetErrorCode };
+
+function makeError(code: SpreadsheetErrorCode): CellVal {
+  return { kind: 'error', code };
 }
 
-function findMatchingParen(str: string, openIdx: number): number {
-  let depth = 0;
-  let inQuote = false;
-  for (let i = openIdx; i < str.length; i++) {
-    const ch = str[i];
-    if (ch === '"' && str[i - 1] !== '\\') inQuote = !inQuote;
-    if (inQuote) continue;
-    if (ch === '(') depth++;
-    else if (ch === ')') {
-      depth--;
-      if (depth === 0) return i;
-    }
+function cellValToString(v: CellVal): string {
+  switch (v.kind) {
+    case 'empty':
+      return '';
+    case 'boolean':
+      return v.value ? 'TRUE' : 'FALSE';
+    case 'error':
+      return v.code;
+    case 'string':
+      return v.value;
+    case 'number':
+      return formatFormulaNumber(v.value);
   }
-  return -1;
 }
 
-function stripQuotes(val: string): string {
-  const t = val.trim();
-  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-    return t.slice(1, -1);
+function rawStringToCellVal(raw: string): CellVal {
+  if (raw === '') return { kind: 'empty' };
+  const trimmed = raw.trim();
+  if (trimmed === '') return { kind: 'string', value: raw };
+  if (isSpreadsheetErrorToken(trimmed)) {
+    return makeError(trimmed.toUpperCase() as SpreadsheetErrorCode);
   }
-  return t;
+  const upper = trimmed.toUpperCase();
+  if (upper === 'TRUE') return { kind: 'boolean', value: true };
+  if (upper === 'FALSE') return { kind: 'boolean', value: false };
+  const num = Number(trimmed);
+  if (Number.isFinite(num)) return { kind: 'number', value: num };
+  return { kind: 'string', value: raw };
 }
 
-function evaluateScalarArg(
-  expr: string,
-  cells: Record<string, string>,
-  visited: Set<string>
-): string {
-  const trimmed = expr.trim();
-  if (!trimmed) return '';
-  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
-    return stripQuotes(trimmed);
-  }
-  return evaluateSheetCell(`=${trimmed}`, cells, new Set(visited));
+function cellValToNumber(v: CellVal): { ok: true; value: number } | { ok: false; error: SpreadsheetErrorCode } {
+  if (v.kind === 'error') return { ok: false, error: v.code };
+  if (v.kind === 'empty') return { ok: true, value: 0 };
+  if (v.kind === 'number') return { ok: true, value: v.value };
+  if (v.kind === 'boolean') return { ok: true, value: v.value ? 1 : 0 };
+  const trimmed = v.value.trim();
+  if (trimmed === '') return { ok: true, value: 0 };
+  const n = Number(trimmed);
+  if (Number.isFinite(n)) return { ok: true, value: n };
+  return { ok: false, error: '#VALUE!' };
 }
 
-function evaluateCondition(
-  condRaw: string,
-  cells: Record<string, string>,
-  visited: Set<string>
-): boolean {
-  const m = /^(.+?)(>=|<=|<>|!=|=|>|<)(.+)$/.exec(condRaw.trim());
-  if (!m) {
-    const res = evaluateScalarArg(condRaw, cells, visited);
-    return Boolean(res && res !== '0' && res.toLowerCase() !== 'false' && res !== '#ERR');
-  }
-  const leftRaw = evaluateScalarArg(m[1], cells, visited);
-  const op = m[2];
-  const rightRaw = evaluateScalarArg(m[3], cells, visited);
-  const leftNum = Number(leftRaw);
-  const rightNum = Number(rightRaw);
-  const bothNum =
-    leftRaw.trim() !== '' &&
-    rightRaw.trim() !== '' &&
-    Number.isFinite(leftNum) &&
-    Number.isFinite(rightNum);
-
-  if (bothNum) {
-    if (op === '>') return leftNum > rightNum;
-    if (op === '<') return leftNum < rightNum;
-    if (op === '>=') return leftNum >= rightNum;
-    if (op === '<=') return leftNum <= rightNum;
-    if (op === '=') return leftNum === rightNum;
-    if (op === '!=' || op === '<>') return leftNum !== rightNum;
-  }
-
-  const lStr = stripQuotes(leftRaw).toLowerCase();
-  const rStr = stripQuotes(rightRaw).toLowerCase();
-  if (op === '=') return lStr === rStr;
-  if (op === '!=' || op === '<>') return lStr !== rStr;
-  if (op === '>') return lStr > rStr;
-  if (op === '<') return lStr < rStr;
-  if (op === '>=') return lStr >= rStr;
-  return lStr <= rStr;
+function cellValToBoolean(v: CellVal): { ok: true; value: boolean } | { ok: false; error: SpreadsheetErrorCode } {
+  if (v.kind === 'error') return { ok: false, error: v.code };
+  if (v.kind === 'empty') return { ok: true, value: false };
+  if (v.kind === 'boolean') return { ok: true, value: v.value };
+  if (v.kind === 'number') return { ok: true, value: v.value !== 0 };
+  const lower = v.value.trim().toLowerCase();
+  if (lower === 'true' || lower === '1') return { ok: true, value: true };
+  if (lower === 'false' || lower === '0' || lower === '') return { ok: true, value: false };
+  return { ok: true, value: true };
 }
 
 function formatFormulaNumber(result: number): string {
-  if (!Number.isFinite(result)) return '#ERR';
+  if (!Number.isFinite(result)) return '#NUM!';
+  if (Object.is(result, -0)) return '0';
   if (Number.isInteger(result)) return String(result);
-  const rounded = Number(result.toFixed(4));
-  return Number.isInteger(rounded) ? String(rounded) : String(Number(result.toFixed(2)));
+  const rounded4 = Number(result.toFixed(4));
+  if (Number.isInteger(rounded4)) return String(rounded4);
+  // Keep precision cleanly while preserving 2-decimal behavior tested across VICO sheets
+  const rounded2 = Number(result.toFixed(2));
+  if (Math.abs(result - rounded2) < 0.0051) {
+    return String(rounded2);
+  }
+  return String(rounded4);
 }
+
+type Token =
+  | { type: 'number'; value: number }
+  | { type: 'string'; value: string }
+  | { type: 'boolean'; value: boolean }
+  | { type: 'error'; code: SpreadsheetErrorCode }
+  | { type: 'cell'; raw: string }
+  | { type: 'colRange'; startCol: string; endCol: string }
+  | { type: 'rowRange'; startRow: string; endRow: string }
+  | { type: 'ident'; name: string }
+  | { type: 'op'; op: string }
+  | { type: 'lparen' }
+  | { type: 'rparen' }
+  | { type: 'comma' }
+  | { type: 'colon' };
+
+function colStrToIndex(colRaw: string): number | null {
+  const clean = colRaw.trim().replace(/^\$/, '').toUpperCase();
+  if (!/^[A-Z]{1,3}$/.test(clean)) return null;
+  let c = 0;
+  for (let i = 0; i < clean.length; i++) {
+    c = c * 26 + (clean.charCodeAt(i) - 64);
+  }
+  const idx = c - 1;
+  return idx >= 0 && idx < MAX_SPREADSHEET_COLS ? idx : null;
+}
+
+function rowStrToIndex(rowRaw: string): number | null {
+  const clean = rowRaw.trim().replace(/^\$/, '');
+  if (!/^\d+$/.test(clean)) return null;
+  const n = Number(clean);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_SPREADSHEET_ROWS) return null;
+  return n - 1;
+}
+
+function tokenizeFormula(input: string): Token[] | SpreadsheetErrorCode {
+  const tokens: Token[] = [];
+  let i = 0;
+  const len = input.length;
+
+  while (i < len) {
+    const ch = input[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+
+    // String literal "..." (Excel-style "" escaping), '...', or smart quotes “...” / ‘...’
+    if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+      const openQuote = ch;
+      const closeQuote = ch === '“' ? '”' : ch === '‘' ? '’' : ch;
+      i++;
+      let str = '';
+      let closed = false;
+      while (i < len) {
+        const cur = input[i];
+        if (cur === closeQuote || (openQuote === '“' && cur === '"') || (openQuote === '‘' && cur === "'")) {
+          if (input[i + 1] === cur) {
+            str += cur;
+            i += 2;
+            continue;
+          }
+          closed = true;
+          i++;
+          break;
+        }
+        if (cur === '\\' && i + 1 < len && (input[i + 1] === closeQuote || input[i + 1] === openQuote || input[i + 1] === '\\')) {
+          str += input[i + 1];
+          i += 2;
+          continue;
+        }
+        str += input[i++];
+      }
+      if (!closed) return '#ERR';
+      tokens.push({ type: 'string', value: str });
+      continue;
+    }
+
+    // Error literal e.g. #DIV/0!, #N/A, #REF!, #VALUE!, #CYCLE!, #NAME?, #NUM!, #ERR
+    if (ch === '#') {
+      const slice = input.slice(i);
+      const errMatch = /^#(DIV\/0!|N\/A|VALUE!|REF!|CYCLE!|NAME\?|NUM!|ERR)/i.exec(slice);
+      if (errMatch) {
+        tokens.push({ type: 'error', code: errMatch[0].toUpperCase() as SpreadsheetErrorCode });
+        i += errMatch[0].length;
+        continue;
+      }
+      return '#ERR';
+    }
+
+    // Two-character comparison operators
+    const two = input.slice(i, i + 2);
+    if (two === '>=' || two === '<=' || two === '<>' || two === '!=') {
+      tokens.push({ type: 'op', op: two });
+      i += 2;
+      continue;
+    }
+
+    if (ch === '(') {
+      tokens.push({ type: 'lparen' });
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      tokens.push({ type: 'rparen' });
+      i++;
+      continue;
+    }
+    if (ch === ',' || ch === ';') {
+      tokens.push({ type: 'comma' });
+      i++;
+      continue;
+    }
+    if (ch === ':') {
+      tokens.push({ type: 'colon' });
+      i++;
+      continue;
+    }
+    if ('+-*/^&=<>%'.includes(ch)) {
+      tokens.push({ type: 'op', op: ch });
+      i++;
+      continue;
+    }
+
+    // Number literal (including .5 or 1.23e-4)
+    if (/[0-9]/.test(ch) || (ch === '.' && i + 1 < len && /[0-9]/.test(input[i + 1]))) {
+      const slice = input.slice(i);
+      const numMatch = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/.exec(slice);
+      if (!numMatch) return '#ERR';
+      const val = Number(numMatch[0]);
+      if (!Number.isFinite(val)) return '#NUM!';
+      tokens.push({ type: 'number', value: val });
+      i += numMatch[0].length;
+      continue;
+    }
+
+    // Row range with $ prefix ($2:$5), Cell ref ($A$1), Column range (A:C / $A:$C), or Identifier
+    if (ch === '$' || /[A-Za-z_\u00C0-\u024F]/.test(ch)) {
+      const slice = input.slice(i);
+      const rowRangeMatch = /^(\$?\d+)\s*:\s*(\$?\d+)(?![.\dA-Za-z_\u00C0-\u024F])/.exec(slice);
+      if (rowRangeMatch) {
+        tokens.push({ type: 'rowRange', startRow: rowRangeMatch[1], endRow: rowRangeMatch[2] });
+        i += rowRangeMatch[0].length;
+        continue;
+      }
+      // Match cell ref first ONLY if not immediately followed by '('
+      const cellMatch = /^(\$?[A-Za-z]+\$?\d+)(?!\s*\(|[A-Za-z0-9_.\u00C0-\u024F])/.exec(slice);
+      if (cellMatch) {
+        tokens.push({ type: 'cell', raw: cellMatch[1] });
+        i += cellMatch[1].length;
+        continue;
+      }
+      const colRangeMatch = /^(\$?[A-Za-z]{1,3})\s*:\s*(\$?[A-Za-z]{1,3})(?![A-Za-z0-9_(\u00C0-\u024F])/.exec(slice);
+      if (colRangeMatch) {
+        tokens.push({ type: 'colRange', startCol: colRangeMatch[1], endCol: colRangeMatch[2] });
+        i += colRangeMatch[0].length;
+        continue;
+      }
+      const idMatch = /^[A-Za-z_\u00C0-\u024F][A-Za-z0-9_.\u00C0-\u024F]*/.exec(slice);
+      if (idMatch) {
+        const rawId = idMatch[0];
+        const upper = rawId.toUpperCase();
+        const restAfter = input.slice(i + rawId.length).trimStart();
+        if ((upper === 'TRUE' || upper === 'FALSE' || upper === 'VERDADERO' || upper === 'FALSO') && !restAfter.startsWith('(')) {
+          tokens.push({ type: 'boolean', value: upper === 'TRUE' || upper === 'VERDADERO' });
+        } else {
+          tokens.push({ type: 'ident', name: upper });
+        }
+        i += rawId.length;
+        continue;
+      }
+      return '#ERR';
+    }
+
+    return '#ERR';
+  }
+
+  return tokens;
+}
+
+type ExprNode =
+  | { kind: 'literal'; val: CellVal }
+  | { kind: 'cell'; raw: string }
+  | { kind: 'range'; startRaw: string; endRaw: string }
+  | { kind: 'colRange'; startCol: string; endCol: string }
+  | { kind: 'rowRange'; startRow: string; endRow: string }
+  | { kind: 'unary'; op: '+' | '-' | '%'; expr: ExprNode }
+  | { kind: 'binary'; op: string; left: ExprNode; right: ExprNode }
+  | { kind: 'call'; name: string; args: ExprNode[] };
+
+class FormulaParser {
+  private pos = 0;
+  constructor(private readonly tokens: Token[]) {}
+
+  private peek(offset = 0): Token | undefined {
+    return this.tokens[this.pos + offset];
+  }
+
+  private consume(): Token | undefined {
+    return this.tokens[this.pos++];
+  }
+
+  parse(): ExprNode | SpreadsheetErrorCode {
+    if (this.tokens.length === 0) return { kind: 'literal', val: { kind: 'empty' } };
+    const expr = this.parseComparison();
+    if (typeof expr === 'string') return expr;
+    if (this.pos < this.tokens.length) return '#ERR';
+    return expr;
+  }
+
+  private parseComparison(): ExprNode | SpreadsheetErrorCode {
+    let left = this.parseConcat();
+    if (typeof left === 'string') return left;
+    while (true) {
+      const tok = this.peek();
+      if (tok?.type === 'op' && ['=', '<>', '!=', '<', '<=', '>', '>='].includes(tok.op)) {
+        this.consume();
+        const right = this.parseConcat();
+        if (typeof right === 'string') return right;
+        left = { kind: 'binary', op: tok.op, left, right };
+      } else {
+        break;
+      }
+    }
+    return left;
+  }
+
+  private parseConcat(): ExprNode | SpreadsheetErrorCode {
+    let left = this.parseAdditive();
+    if (typeof left === 'string') return left;
+    while (this.peek()?.type === 'op' && (this.peek() as { type: 'op'; op: string }).op === '&') {
+      this.consume();
+      const right = this.parseAdditive();
+      if (typeof right === 'string') return right;
+      left = { kind: 'binary', op: '&', left, right };
+    }
+    return left;
+  }
+
+  private parseAdditive(): ExprNode | SpreadsheetErrorCode {
+    let left = this.parseMultiplicative();
+    if (typeof left === 'string') return left;
+    while (true) {
+      const tok = this.peek();
+      if (tok?.type === 'op' && (tok.op === '+' || tok.op === '-')) {
+        this.consume();
+        const right = this.parseMultiplicative();
+        if (typeof right === 'string') return right;
+        left = { kind: 'binary', op: tok.op, left, right };
+      } else {
+        break;
+      }
+    }
+    return left;
+  }
+
+  private parseMultiplicative(): ExprNode | SpreadsheetErrorCode {
+    let left = this.parsePower();
+    if (typeof left === 'string') return left;
+    while (true) {
+      const tok = this.peek();
+      if (tok?.type === 'op' && (tok.op === '*' || tok.op === '/')) {
+        this.consume();
+        const right = this.parsePower();
+        if (typeof right === 'string') return right;
+        left = { kind: 'binary', op: tok.op, left, right };
+      } else {
+        break;
+      }
+    }
+    return left;
+  }
+
+  private parsePower(): ExprNode | SpreadsheetErrorCode {
+    const left = this.parseUnary();
+    if (typeof left === 'string') return left;
+    const tok = this.peek();
+    if (tok?.type === 'op' && tok.op === '^') {
+      this.consume();
+      const right = this.parsePower();
+      if (typeof right === 'string') return right;
+      return { kind: 'binary', op: '^', left, right };
+    }
+    return left;
+  }
+
+  private parseUnary(): ExprNode | SpreadsheetErrorCode {
+    const tok = this.peek();
+    if (tok?.type === 'op' && (tok.op === '+' || tok.op === '-')) {
+      this.consume();
+      const inner = this.parseUnary();
+      if (typeof inner === 'string') return inner;
+      return { kind: 'unary', op: tok.op, expr: inner };
+    }
+    return this.parsePostfix();
+  }
+
+  private parsePostfix(): ExprNode | SpreadsheetErrorCode {
+    let node = this.parsePrimary();
+    if (typeof node === 'string') return node;
+    while (this.peek()?.type === 'op' && (this.peek() as { type: 'op'; op: string }).op === '%') {
+      this.consume();
+      node = { kind: 'unary', op: '%', expr: node };
+    }
+    return node;
+  }
+
+  private parsePrimary(): ExprNode | SpreadsheetErrorCode {
+    const tok = this.peek();
+    if (!tok) return '#ERR';
+
+    if (tok.type === 'number') {
+      this.consume();
+      if (
+        Number.isInteger(tok.value) &&
+        tok.value >= 1 &&
+        this.peek()?.type === 'colon' &&
+        this.peek(1)?.type === 'number' &&
+        Number.isInteger((this.peek(1) as { type: 'number'; value: number }).value)
+      ) {
+        this.consume(); // ':'
+        const endTok = this.consume() as { type: 'number'; value: number };
+        return { kind: 'rowRange', startRow: String(tok.value), endRow: String(endTok.value) };
+      }
+      return { kind: 'literal', val: { kind: 'number', value: tok.value } };
+    }
+    if (tok.type === 'string') {
+      this.consume();
+      return { kind: 'literal', val: { kind: 'string', value: tok.value } };
+    }
+    if (tok.type === 'boolean') {
+      this.consume();
+      return { kind: 'literal', val: { kind: 'boolean', value: tok.value } };
+    }
+    if (tok.type === 'error') {
+      this.consume();
+      return { kind: 'literal', val: { kind: 'error', code: tok.code } };
+    }
+    if (tok.type === 'colRange') {
+      this.consume();
+      return { kind: 'colRange', startCol: tok.startCol, endCol: tok.endCol };
+    }
+    if (tok.type === 'rowRange') {
+      this.consume();
+      return { kind: 'rowRange', startRow: tok.startRow, endRow: tok.endRow };
+    }
+    if (tok.type === 'cell') {
+      this.consume();
+      if (this.peek()?.type === 'colon') {
+        this.consume();
+        const endTok = this.consume();
+        if (!endTok || endTok.type !== 'cell') return '#REF!';
+        return { kind: 'range', startRaw: tok.raw, endRaw: endTok.raw };
+      }
+      return { kind: 'cell', raw: tok.raw };
+    }
+    if (tok.type === 'ident') {
+      this.consume();
+      if (this.peek()?.type !== 'lparen') {
+        return { kind: 'literal', val: makeError('#NAME?') };
+      }
+      this.consume(); // '('
+      const args: ExprNode[] = [];
+      if (this.peek()?.type !== 'rparen') {
+        while (true) {
+          if (this.peek()?.type === 'comma') {
+            // Omitted optional argument e.g. INDEX(A1:C3, , 2)
+            args.push({ kind: 'literal', val: { kind: 'empty' } });
+          } else {
+            const arg = this.parseComparison();
+            if (typeof arg === 'string') return arg;
+            args.push(arg);
+          }
+          if (this.peek()?.type === 'comma') {
+            this.consume();
+            if (this.peek()?.type === 'rparen') {
+              args.push({ kind: 'literal', val: { kind: 'empty' } });
+              break;
+            }
+          } else {
+            break;
+          }
+        }
+      }
+      if (this.peek()?.type !== 'rparen') return '#ERR';
+      this.consume(); // ')'
+      return { kind: 'call', name: tok.name, args };
+    }
+    if (tok.type === 'lparen') {
+      this.consume();
+      const inner = this.parseComparison();
+      if (typeof inner === 'string') return inner;
+      if (this.peek()?.type !== 'rparen') return '#ERR';
+      this.consume();
+      return inner;
+    }
+
+    return '#ERR';
+  }
+}
+
+export interface EvaluateCellOptions {
+  maxRows?: number;
+  maxCols?: number;
+  currentCell?: string;
+}
+
+interface RangeMatrix {
+  rows: number;
+  cols: number;
+  startRow: number;
+  startCol: number;
+  values: CellVal[][];
+}
+
+function parseFlexibleDate(val: CellVal): Date | null {
+  if (val.kind === 'error' || val.kind === 'boolean') return null;
+  if (val.kind === 'number') {
+    // Excel serial date (days since 1899-12-30)
+    if (!Number.isFinite(val.value)) return null;
+    const utcMs = Date.UTC(1899, 11, 30) + Math.round(val.value * 86400000);
+    const d = new Date(utcMs);
+    return Number.isNaN(d.getTime()) ? null : new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  }
+  const str = val.kind === 'empty' ? '' : val.value.trim();
+  if (!str) return null;
+  const isoDate = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?$/.exec(str);
+  if (isoDate) {
+    const y = Number(isoDate[1]);
+    const m = Number(isoDate[2]) - 1;
+    const d = Number(isoDate[3]);
+    const hh = isoDate[4] ? Number(isoDate[4]) : 0;
+    const mm = isoDate[5] ? Number(isoDate[5]) : 0;
+    const ss = isoDate[6] ? Number(isoDate[6]) : 0;
+    const dt = new Date(y, m, d, hh, mm, ss);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const timeOnly = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/.exec(str);
+  if (timeOnly) {
+    return new Date(2000, 0, 1, Number(timeOnly[1]), Number(timeOnly[2]), timeOnly[3] ? Number(timeOnly[3]) : 0);
+  }
+  const parsed = Date.parse(str);
+  if (Number.isNaN(parsed)) return null;
+  const d = new Date(parsed);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatIsoDateLocal(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function wildcardToRegex(pattern: string): RegExp {
+  let rx = '^';
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === '~' && i + 1 < pattern.length) {
+      rx += pattern[i + 1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      i++;
+    } else if (ch === '*') {
+      rx += '.*';
+    } else if (ch === '?') {
+      rx += '.';
+    } else {
+      rx += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  rx += '$';
+  return new RegExp(rx, 'i');
+}
+
+function matchesCriteria(cellVal: CellVal, criteriaVal: CellVal): boolean {
+  if (cellVal.kind === 'error') return false;
+  if (criteriaVal.kind === 'empty') {
+    return cellVal.kind === 'empty' || (cellVal.kind === 'string' && cellVal.value === '');
+  }
+  if (criteriaVal.kind === 'number') {
+    if (cellVal.kind === 'number') return cellVal.value === criteriaVal.value;
+    if (cellVal.kind === 'string' && cellVal.value.trim() !== '') {
+      const n = Number(cellVal.value.trim());
+      return Number.isFinite(n) && n === criteriaVal.value;
+    }
+    return false;
+  }
+  if (criteriaVal.kind === 'boolean') {
+    return cellVal.kind === 'boolean' && cellVal.value === criteriaVal.value;
+  }
+  if (criteriaVal.kind === 'error') return false;
+
+  const critStr = criteriaVal.value;
+  const opMatch = /^(>=|<=|<>|!=|=|>|<)(.*)$/.exec(critStr.trim());
+  if (opMatch) {
+    const op = opMatch[1];
+    const rhsRaw = opMatch[2].trim();
+    const rhsNum = Number(rhsRaw);
+    const rhsIsNum = rhsRaw !== '' && Number.isFinite(rhsNum);
+
+    if (cellVal.kind === 'empty') {
+      if (op === '=' && rhsRaw === '') return true;
+      if ((op === '<>' || op === '!=') && rhsRaw !== '') return true;
+      return false;
+    }
+
+    const cellAsNum =
+      cellVal.kind === 'number'
+        ? cellVal.value
+        : cellVal.kind === 'string' && cellVal.value.trim() !== '' && Number.isFinite(Number(cellVal.value.trim()))
+        ? Number(cellVal.value.trim())
+        : null;
+
+    if (rhsIsNum && cellAsNum !== null) {
+      if (op === '>') return cellAsNum > rhsNum;
+      if (op === '<') return cellAsNum < rhsNum;
+      if (op === '>=') return cellAsNum >= rhsNum;
+      if (op === '<=') return cellAsNum <= rhsNum;
+      if (op === '=') return cellAsNum === rhsNum;
+      if (op === '<>' || op === '!=') return cellAsNum !== rhsNum;
+    }
+
+    const lStr = cellValToString(cellVal).toLowerCase();
+    const rStr = rhsRaw.toLowerCase();
+    if (op === '=') {
+      if (rStr.includes('*') || rStr.includes('?')) return wildcardToRegex(rStr).test(cellValToString(cellVal));
+      return lStr === rStr;
+    }
+    if (op === '<>' || op === '!=') {
+      if (rStr.includes('*') || rStr.includes('?')) return !wildcardToRegex(rStr).test(cellValToString(cellVal));
+      return lStr !== rStr;
+    }
+    if (op === '>') return lStr > rStr;
+    if (op === '<') return lStr < rStr;
+    if (op === '>=') return lStr >= rStr;
+    if (op === '<=') return lStr <= rStr;
+  }
+
+  if (critStr.includes('*') || critStr.includes('?')) {
+    return wildcardToRegex(critStr).test(cellValToString(cellVal));
+  }
+
+  const critNum = Number(critStr.trim());
+  if (critStr.trim() !== '' && Number.isFinite(critNum)) {
+    if (cellVal.kind === 'number') return cellVal.value === critNum;
+    if (cellVal.kind === 'string' && cellVal.value.trim() !== '' && Number.isFinite(Number(cellVal.value.trim()))) {
+      return Number(cellVal.value.trim()) === critNum;
+    }
+  }
+
+  return cellValToString(cellVal).toLowerCase() === critStr.toLowerCase();
+}
+
+function compareScalarValues(a: CellVal, b: CellVal): number {
+  const na =
+    a.kind === 'number'
+      ? a.value
+      : a.kind === 'string' && a.value.trim() !== '' && Number.isFinite(Number(a.value.trim()))
+      ? Number(a.value.trim())
+      : null;
+  const nb =
+    b.kind === 'number'
+      ? b.value
+      : b.kind === 'string' && b.value.trim() !== '' && Number.isFinite(Number(b.value.trim()))
+      ? Number(b.value.trim())
+      : null;
+  if (na !== null && nb !== null) return na - nb;
+  const sa = cellValToString(a).toLowerCase();
+  const sb = cellValToString(b).toLowerCase();
+  if (sa === sb) return 0;
+  return sa < sb ? -1 : 1;
+}
+
+function isNumericCompatible(v: CellVal): boolean {
+  if (v.kind === 'number') return true;
+  if (v.kind === 'string' && v.value.trim() !== '') {
+    return Number.isFinite(Number(v.value.trim()));
+  }
+  return false;
+}
+
+const FUNCTION_ALIASES: Record<string, string> = {
+  BUSCARV: 'VLOOKUP',
+  BUSCARH: 'HLOOKUP',
+  BUSCARX: 'XLOOKUP',
+  INDICE: 'INDEX',
+  COINCIDIR: 'MATCH',
+  ELEGIR: 'CHOOSE',
+  FILA: 'ROW',
+  COLUMNA: 'COLUMN',
+  FILAS: 'ROWS',
+  COLUMNAS: 'COLUMNS',
+  SI: 'IF',
+  'SI.ERROR': 'IFERROR',
+  'SI.ND': 'IFNA',
+  'SI.CONJUNTO': 'IFS',
+  CAMBIAR: 'SWITCH',
+  Y: 'AND',
+  O: 'OR',
+  NO: 'NOT',
+  ESBLANCO: 'ISBLANK',
+  ESNUMERO: 'ISNUMBER',
+  ESTEXTO: 'ISTEXT',
+  ESERROR: 'ISERROR',
+  ESNOD: 'ISNA',
+  VERDADERO: 'TRUE',
+  FALSO: 'FALSE',
+  SUMA: 'SUM',
+  'SUMAR.SI': 'SUMIF',
+  'SUMAR.SI.CONJUNTO': 'SUMIFS',
+  SUMAPRODUCTO: 'SUMPRODUCT',
+  PROMEDIO: 'AVERAGE',
+  'PROMEDIO.SI': 'AVERAGEIF',
+  'PROMEDIO.SI.CONJUNTO': 'AVERAGEIFS',
+  CONTAR: 'COUNT',
+  CONTARA: 'COUNTA',
+  'CONTAR.BLANCO': 'COUNTBLANK',
+  'CONTAR.SI': 'COUNTIF',
+  'CONTAR.SI.CONJUNTO': 'COUNTIFS',
+  MEDIANA: 'MEDIAN',
+  DESVEST: 'STDEV',
+  PRODUCTO: 'PRODUCT',
+  COCIENTE: 'QUOTIENT',
+  SIGNO: 'SIGN',
+  REDONDEAR: 'ROUND',
+  'REDONDEAR.MAS': 'ROUNDUP',
+  'REDONDEAR.MENOS': 'ROUNDDOWN',
+  ENTERO: 'INT',
+  TRUNCAR: 'TRUNC',
+  'MULTIPLO.SUPERIOR': 'CEILING',
+  'MULTIPLO.INFERIOR': 'FLOOR',
+  'REDOND.MULT': 'MROUND',
+  RAIZ: 'SQRT',
+  POTENCIA: 'POWER',
+  RESIDUO: 'MOD',
+  ALEATORIO: 'RAND',
+  'ALEATORIO.ENTRE': 'RANDBETWEEN',
+  LARGO: 'LEN',
+  MAYUSC: 'UPPER',
+  MINUSC: 'LOWER',
+  NOMPROPIO: 'PROPER',
+  ESPACIOS: 'TRIM',
+  LIMPIAR: 'CLEAN',
+  CONCATENAR: 'CONCATENATE',
+  UNIRCADENAS: 'TEXTJOIN',
+  IZQUIERDA: 'LEFT',
+  DERECHA: 'RIGHT',
+  EXTRAE: 'MID',
+  ENCONTRAR: 'FIND',
+  HALLAR: 'SEARCH',
+  REEMPLAZAR: 'REPLACE',
+  SUSTITUIR: 'SUBSTITUTE',
+  REPETIR: 'REPT',
+  VALOR: 'VALUE',
+  TEXTO: 'TEXT',
+  IGUAL: 'EXACT',
+  CARACTER: 'CHAR',
+  CODIGO: 'CODE',
+  HOY: 'TODAY',
+  AHORA: 'NOW',
+  FECHA: 'DATE',
+  NSHORA: 'TIME',
+  AÑO: 'YEAR',
+  MES: 'MONTH',
+  DIA: 'DAY',
+  HORA: 'HOUR',
+  MINUTO: 'MINUTE',
+  SEGUNDO: 'SECOND',
+  DIASEM: 'WEEKDAY',
+  DIAS: 'DAYS',
+  SIFECHA: 'DATEDIF',
+  'FECHA.MES': 'EDATE',
+  'FIN.MES': 'EOMONTH',
+  FECHANUMERO: 'DATEVALUE',
+  'NUM.DE.SEMANA.ISO': 'ISOWEEKNUM',
+};
 
 /**
  * Evaluates Excel formulas cleanly:
- * Supports =SUM, =AVERAGE/=AVG, =COUNT, =MIN, =MAX, =IF, =ROUND, =MARGIN, =TAX/=IVA, cell refs & math.
+ * Supports =VLOOKUP, =IFERROR, =SUMIF, =INDEX, =MATCH, =XLOOKUP, =SUMIFS, =COUNTIF, =AVERAGEIF,
+ * logical, math/stats, text, date/time, cell refs ($A$1), ranges (A1:D10, A:C, 2:5),
+ * comma & semicolon separators, Spanish aliases, and =AI().
  */
 export function evaluateSheetCell(
   raw: string | undefined,
   cells: Record<string, string>,
   visited = new Set<string>(),
-  aiOverrides?: Record<string, string>
+  aiOverrides?: Record<string, string>,
+  options?: EvaluateCellOptions
 ): string {
-  if (!raw) return '';
-  if (!raw.startsWith('=')) return raw;
-  const expr = raw.slice(1).trim();
+  if (raw === undefined || raw === null) return '';
+  const rawStr = typeof raw === 'string' ? raw : typeof raw === 'number' ? String(raw) : '';
+  if (!rawStr) return '';
+  if (!rawStr.startsWith('=')) return rawStr;
+  const expr = rawStr.slice(1).trim();
   if (!expr) return '';
 
   // Handle =AI("instruction", ref_or_range) formulas cleanly
   if (/^AI\s*\(/i.test(expr)) {
-    if (aiOverrides && aiOverrides[raw]) {
-      return aiOverrides[raw];
+    if (aiOverrides && aiOverrides[rawStr]) {
+      return aiOverrides[rawStr];
     }
     const open = expr.indexOf('(');
     const close = expr.lastIndexOf(')');
     if (open !== -1 && close > open) {
       const inner = expr.slice(open + 1, close).trim();
-      const firstComma = splitTopLevelArgs(inner);
-      const instr = stripQuotes(firstComma[0] || '');
+      const firstMatch = /^["']([^"']*)["']/.exec(inner);
+      const instr = firstMatch ? firstMatch[1] : '';
       return instr ? `⏳ AI: ${instr.slice(0, 28)}` : '⏳ AI...';
     }
     return '⏳ AI...';
   }
 
-  const expandRange = (startRef: string, endRef: string): number[] => {
-    const s = cellRefToCoords(startRef);
-    const e = cellRefToCoords(endRef);
-    if (!s || !e) return [];
-    const rMin = Math.min(s.r, e.r);
-    const rMax = Math.max(s.r, e.r);
-    const cMin = Math.min(s.c, e.c);
-    const cMax = Math.max(s.c, e.c);
-    const vals: number[] = [];
-    for (let r = rMin; r <= rMax; r++) {
-      for (let c = cMin; c <= cMax; c++) {
-        const key = `${colIndexToName(c)}${r + 1}`;
-        if (visited.has(key)) continue;
-        const subVisited = new Set(visited);
-        subVisited.add(key);
-        const resolved = evaluateSheetCell(cells[key], cells, subVisited);
-        const num = Number(resolved);
-        if (Number.isFinite(num) && resolved.trim() !== '') vals.push(num);
+  const safeCells: Record<string, string> = cells && typeof cells === 'object' ? cells : {};
+  const maxRows = options?.maxRows ?? MAX_SPREADSHEET_ROWS;
+  const maxCols = options?.maxCols ?? MAX_SPREADSHEET_COLS;
+  const rootVisited = new Set(visited);
+  if (options?.currentCell) {
+    const curParts = parseCellRefParts(options.currentCell);
+    if (curParts) rootVisited.add(curParts.canonical);
+  }
+
+  const readRawCell = (canonicalKey: string): string => {
+    const val = safeCells[canonicalKey] ?? safeCells[canonicalKey.toLowerCase()];
+    if (val === undefined || val === null) return '';
+    if (typeof val === 'string') return val;
+    if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+    return '';
+  };
+
+  const resolveCellVal = (cellRefRaw: string, branchVisited: Set<string>): CellVal => {
+    const parts = parseCellRefParts(cellRefRaw);
+    if (!parts) return makeError('#REF!');
+    if (parts.r >= maxRows || parts.c >= maxCols) return makeError('#REF!');
+    const key = parts.canonical;
+    if (branchVisited.has(key)) return makeError('#CYCLE!');
+    const cellRaw = readRawCell(key);
+    if (cellRaw === '') return { kind: 'empty' };
+    if (!cellRaw.startsWith('=')) {
+      return rawStringToCellVal(cellRaw);
+    }
+    const subVisited = new Set(branchVisited);
+    subVisited.add(key);
+    const evaluated = evaluateSheetCell(cellRaw, safeCells, subVisited, aiOverrides, {
+      maxRows,
+      maxCols,
+      currentCell: key,
+    });
+    return rawStringToCellVal(evaluated);
+  };
+
+  const getPopulatedMaxRowForCols = (cMin: number, cMax: number): number => {
+    let maxR = -1;
+    for (const k of Object.keys(safeCells)) {
+      if (readRawCell(k.toUpperCase()) === '') continue;
+      const p = parseCellRefParts(k);
+      if (p && p.c >= cMin && p.c <= cMax && p.r < maxRows) {
+        if (p.r > maxR) maxR = p.r;
       }
     }
-    return vals;
+    return Math.max(0, maxR);
+  };
+
+  const getPopulatedMaxColForRows = (rMin: number, rMax: number): number => {
+    let maxC = -1;
+    for (const k of Object.keys(safeCells)) {
+      if (readRawCell(k.toUpperCase()) === '') continue;
+      const p = parseCellRefParts(k);
+      if (p && p.r >= rMin && p.r <= rMax && p.c < maxCols) {
+        if (p.c > maxC) maxC = p.c;
+      }
+    }
+    return Math.max(0, maxC);
+  };
+
+  const computeSharedExtentHint = (nodes: ExprNode[]): { minColEndRow?: number; minRowEndCol?: number } => {
+    let maxColEndRow: number | undefined;
+    let maxRowEndCol: number | undefined;
+    for (const n of nodes) {
+      if (n.kind === 'colRange') {
+        const c1 = colStrToIndex(n.startCol);
+        const c2 = colStrToIndex(n.endCol);
+        if (c1 !== null && c2 !== null && c1 < maxCols && c2 < maxCols) {
+          const rMax = getPopulatedMaxRowForCols(Math.min(c1, c2), Math.max(c1, c2));
+          maxColEndRow = maxColEndRow === undefined ? rMax : Math.max(maxColEndRow, rMax);
+        }
+      } else if (n.kind === 'rowRange') {
+        const r1 = rowStrToIndex(n.startRow);
+        const r2 = rowStrToIndex(n.endRow);
+        if (r1 !== null && r2 !== null && r1 < maxRows && r2 < maxRows) {
+          const cMax = getPopulatedMaxColForRows(Math.min(r1, r2), Math.max(r1, r2));
+          maxRowEndCol = maxRowEndCol === undefined ? cMax : Math.max(maxRowEndCol, cMax);
+        }
+      }
+    }
+    return { minColEndRow: maxColEndRow, minRowEndCol: maxRowEndCol };
+  };
+
+  const resolveRangeBounds = (
+    node: ExprNode,
+    extentHint?: { minColEndRow?: number; minRowEndCol?: number }
+  ):
+    | {
+        startRow: number;
+        endRow: number;
+        startCol: number;
+        endCol: number;
+        rows: number;
+        cols: number;
+        declaredRows: number;
+        declaredCols: number;
+      }
+    | SpreadsheetErrorCode => {
+    if (node.kind === 'range') {
+      const s = parseCellRefParts(node.startRaw);
+      const e = parseCellRefParts(node.endRaw);
+      if (!s || !e) return '#REF!';
+      if (s.r >= maxRows || e.r >= maxRows || s.c >= maxCols || e.c >= maxCols) return '#REF!';
+      const rMin = Math.min(s.r, e.r);
+      const rMax = Math.max(s.r, e.r);
+      const cMin = Math.min(s.c, e.c);
+      const cMax = Math.max(s.c, e.c);
+      const rows = rMax - rMin + 1;
+      const cols = cMax - cMin + 1;
+      return { startRow: rMin, endRow: rMax, startCol: cMin, endCol: cMax, rows, cols, declaredRows: rows, declaredCols: cols };
+    }
+    if (node.kind === 'colRange') {
+      const c1 = colStrToIndex(node.startCol);
+      const c2 = colStrToIndex(node.endCol);
+      if (c1 === null || c2 === null || c1 >= maxCols || c2 >= maxCols) return '#REF!';
+      const cMin = Math.min(c1, c2);
+      const cMax = Math.max(c1, c2);
+      const rMax = Math.max(getPopulatedMaxRowForCols(cMin, cMax), extentHint?.minColEndRow ?? 0);
+      return {
+        startRow: 0,
+        endRow: rMax,
+        startCol: cMin,
+        endCol: cMax,
+        rows: rMax + 1,
+        cols: cMax - cMin + 1,
+        declaredRows: maxRows,
+        declaredCols: cMax - cMin + 1,
+      };
+    }
+    if (node.kind === 'rowRange') {
+      const r1 = rowStrToIndex(node.startRow);
+      const r2 = rowStrToIndex(node.endRow);
+      if (r1 === null || r2 === null || r1 >= maxRows || r2 >= maxRows) return '#REF!';
+      const rMin = Math.min(r1, r2);
+      const rMax = Math.max(r1, r2);
+      const cMax = Math.max(getPopulatedMaxColForRows(rMin, rMax), extentHint?.minRowEndCol ?? 0);
+      return {
+        startRow: rMin,
+        endRow: rMax,
+        startCol: 0,
+        endCol: cMax,
+        rows: rMax - rMin + 1,
+        cols: cMax + 1,
+        declaredRows: rMax - rMin + 1,
+        declaredCols: maxCols,
+      };
+    }
+    if (node.kind === 'cell') {
+      const p = parseCellRefParts(node.raw);
+      if (!p || p.r >= maxRows || p.c >= maxCols) return '#REF!';
+      return { startRow: p.r, endRow: p.r, startCol: p.c, endCol: p.c, rows: 1, cols: 1, declaredRows: 1, declaredCols: 1 };
+    }
+    return '#VALUE!';
+  };
+
+  const resolveRangeMatrix = (
+    node: ExprNode,
+    branchVisited: Set<string>,
+    extentHint?: { minColEndRow?: number; minRowEndCol?: number }
+  ): RangeMatrix | SpreadsheetErrorCode => {
+    if (node.kind === 'range' || node.kind === 'colRange' || node.kind === 'rowRange') {
+      const b = resolveRangeBounds(node, extentHint);
+      if (typeof b === 'string') return b;
+      // Cap huge malicious range loops safely
+      if (b.rows * b.cols > 25000) return '#NUM!';
+      const values: CellVal[][] = [];
+      for (let r = b.startRow; r <= b.endRow; r++) {
+        const rowArr: CellVal[] = [];
+        for (let c = b.startCol; c <= b.endCol; c++) {
+          const ref = coordsToCellRef(r, c);
+          rowArr.push(resolveCellVal(ref, branchVisited));
+        }
+        values.push(rowArr);
+      }
+      return { rows: b.rows, cols: b.cols, startRow: b.startRow, startCol: b.startCol, values };
+    }
+    if (node.kind === 'cell') {
+      const p = parseCellRefParts(node.raw);
+      if (!p || p.r >= maxRows || p.c >= maxCols) return '#REF!';
+      return {
+        rows: 1,
+        cols: 1,
+        startRow: p.r,
+        startCol: p.c,
+        values: [[resolveCellVal(node.raw, branchVisited)]],
+      };
+    }
+    const v = evalNode(node, branchVisited);
+    if (v.kind === 'error') return v.code;
+    return { rows: 1, cols: 1, startRow: 0, startCol: 0, values: [[v]] };
+  };
+
+  const isRangeLikeNode = (node: ExprNode): boolean =>
+    node.kind === 'range' || node.kind === 'colRange' || node.kind === 'rowRange';
+
+  const collectNumbers = (
+    args: ExprNode[],
+    branchVisited: Set<string>
+  ): { ok: true; nums: number[] } | { ok: false; error: SpreadsheetErrorCode } => {
+    const nums: number[] = [];
+    for (const arg of args) {
+      if (isRangeLikeNode(arg)) {
+        const mat = resolveRangeMatrix(arg, branchVisited);
+        if (typeof mat === 'string') return { ok: false, error: mat };
+        for (const row of mat.values) {
+          for (const cell of row) {
+            if (cell.kind === 'error') return { ok: false, error: cell.code };
+            if (cell.kind === 'number') {
+              nums.push(cell.value);
+            } else if (cell.kind === 'string' && cell.value.trim() !== '') {
+              const n = Number(cell.value.trim());
+              if (Number.isFinite(n)) nums.push(n);
+            }
+          }
+        }
+      } else if (arg.kind === 'cell') {
+        const cell = resolveCellVal(arg.raw, branchVisited);
+        if (cell.kind === 'error') return { ok: false, error: cell.code };
+        if (cell.kind === 'number') {
+          nums.push(cell.value);
+        } else if (cell.kind === 'string' && cell.value.trim() !== '') {
+          const n = Number(cell.value.trim());
+          if (Number.isFinite(n)) nums.push(n);
+        }
+      } else {
+        const v = evalNode(arg, branchVisited);
+        if (v.kind === 'error') return { ok: false, error: v.code };
+        if (v.kind === 'number') nums.push(v.value);
+        else if (v.kind === 'boolean') nums.push(v.value ? 1 : 0);
+        else if (v.kind === 'string' && v.value.trim() !== '') {
+          const n = Number(v.value.trim());
+          if (Number.isFinite(n)) nums.push(n);
+          else return { ok: false, error: '#VALUE!' };
+        }
+      }
+    }
+    return { ok: true, nums };
+  };
+
+  const collectFlattenedRangeValues = (
+    args: ExprNode[],
+    branchVisited: Set<string>
+  ): { ok: true; vals: CellVal[] } | { ok: false; error: SpreadsheetErrorCode } => {
+    const vals: CellVal[] = [];
+    for (const arg of args) {
+      if (isRangeLikeNode(arg)) {
+        const mat = resolveRangeMatrix(arg, branchVisited);
+        if (typeof mat === 'string') return { ok: false, error: mat };
+        for (const row of mat.values) {
+          for (const v of row) vals.push(v);
+        }
+      } else {
+        vals.push(evalNode(arg, branchVisited));
+      }
+    }
+    return { ok: true, vals };
+  };
+
+  const evalCall = (rawName: string, args: ExprNode[], branchVisited: Set<string>): CellVal => {
+    const name = FUNCTION_ALIASES[rawName] || rawName;
+
+    const reqNum = (idx: number, def?: number): { ok: true; value: number } | { ok: false; error: SpreadsheetErrorCode } => {
+      if (idx >= args.length || (args[idx].kind === 'literal' && args[idx].val.kind === 'empty')) {
+        return def !== undefined ? { ok: true, value: def } : { ok: false, error: '#VALUE!' };
+      }
+      return cellValToNumber(evalNode(args[idx], branchVisited));
+    };
+
+    const reqStr = (idx: number, def = ''): { ok: true; value: string } | { ok: false; error: SpreadsheetErrorCode } => {
+      if (idx >= args.length) return { ok: true, value: def };
+      const v = evalNode(args[idx], branchVisited);
+      if (v.kind === 'error') return { ok: false, error: v.code };
+      return { ok: true, value: cellValToString(v) };
+    };
+
+    // ------------------------------------------------------------------
+    // Error-handling & Logical
+    // ------------------------------------------------------------------
+    if (name === 'IF') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const cond = evalNode(args[0], branchVisited);
+      const b = cellValToBoolean(cond);
+      if (!b.ok) return makeError(b.error);
+      if (b.value) return evalNode(args[1], branchVisited);
+      return args[2] ? evalNode(args[2], branchVisited) : { kind: 'boolean', value: false };
+    }
+    if (name === 'IFERROR') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const primary = evalNode(args[0], branchVisited);
+      if (primary.kind === 'error') return evalNode(args[1], branchVisited);
+      return primary;
+    }
+    if (name === 'IFNA') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const primary = evalNode(args[0], branchVisited);
+      if (primary.kind === 'error' && primary.code === '#N/A') return evalNode(args[1], branchVisited);
+      return primary;
+    }
+    if (name === 'IFS') {
+      if (args.length < 2 || args.length % 2 !== 0) return makeError('#VALUE!');
+      for (let i = 0; i < args.length; i += 2) {
+        const b = cellValToBoolean(evalNode(args[i], branchVisited));
+        if (!b.ok) return makeError(b.error);
+        if (b.value) return evalNode(args[i + 1], branchVisited);
+      }
+      return makeError('#N/A');
+    }
+    if (name === 'SWITCH') {
+      if (args.length < 3) return makeError('#VALUE!');
+      const target = evalNode(args[0], branchVisited);
+      if (target.kind === 'error') return target;
+      let i = 1;
+      for (; i + 1 < args.length; i += 2) {
+        const candidate = evalNode(args[i], branchVisited);
+        if (candidate.kind === 'error') return candidate;
+        if (compareScalarValues(target, candidate) === 0) {
+          return evalNode(args[i + 1], branchVisited);
+        }
+      }
+      if (i < args.length) return evalNode(args[i], branchVisited);
+      return makeError('#N/A');
+    }
+    if (name === 'TRUE') return { kind: 'boolean', value: true };
+    if (name === 'FALSE') return { kind: 'boolean', value: false };
+    if (name === 'AND' || name === 'OR' || name === 'XOR') {
+      const flat = collectFlattenedRangeValues(args, branchVisited);
+      if (!flat.ok) return makeError(flat.error);
+      const bools: boolean[] = [];
+      for (const v of flat.vals) {
+        if (v.kind === 'error') return v;
+        if (v.kind === 'empty') continue;
+        const b = cellValToBoolean(v);
+        if (!b.ok) return makeError(b.error);
+        bools.push(b.value);
+      }
+      if (bools.length === 0) return makeError('#VALUE!');
+      if (name === 'AND') return { kind: 'boolean', value: bools.every(Boolean) };
+      if (name === 'OR') return { kind: 'boolean', value: bools.some(Boolean) };
+      const trueCount = bools.filter(Boolean).length;
+      return { kind: 'boolean', value: trueCount % 2 === 1 };
+    }
+    if (name === 'NOT') {
+      if (args.length === 0) return makeError('#VALUE!');
+      const b = cellValToBoolean(evalNode(args[0], branchVisited));
+      if (!b.ok) return makeError(b.error);
+      return { kind: 'boolean', value: !b.value };
+    }
+    if (name === 'ISBLANK') {
+      if (args.length === 0) return { kind: 'boolean', value: true };
+      const v = evalNode(args[0], branchVisited);
+      return { kind: 'boolean', value: v.kind === 'empty' };
+    }
+    if (name === 'ISNUMBER') {
+      if (args.length === 0) return { kind: 'boolean', value: false };
+      const v = evalNode(args[0], branchVisited);
+      return { kind: 'boolean', value: v.kind === 'number' };
+    }
+    if (name === 'ISTEXT') {
+      if (args.length === 0) return { kind: 'boolean', value: false };
+      const v = evalNode(args[0], branchVisited);
+      return { kind: 'boolean', value: v.kind === 'string' };
+    }
+    if (name === 'ISERROR') {
+      if (args.length === 0) return { kind: 'boolean', value: false };
+      const v = evalNode(args[0], branchVisited);
+      return { kind: 'boolean', value: v.kind === 'error' };
+    }
+    if (name === 'ISNA') {
+      if (args.length === 0) return { kind: 'boolean', value: false };
+      const v = evalNode(args[0], branchVisited);
+      return { kind: 'boolean', value: v.kind === 'error' && v.code === '#N/A' };
+    }
+
+    // ------------------------------------------------------------------
+    // Lookup & Reference
+    // ------------------------------------------------------------------
+    if (name === 'VLOOKUP') {
+      if (args.length < 3 || args.length > 4) return makeError('#VALUE!');
+      const lookupVal = evalNode(args[0], branchVisited);
+      if (lookupVal.kind === 'error') return lookupVal;
+
+      const bounds = resolveRangeBounds(args[1]);
+      if (typeof bounds === 'string') return makeError(bounds);
+      if (bounds.rows * bounds.cols > 250000) return makeError('#NUM!');
+
+      const colNumRes = reqNum(2);
+      if (!colNumRes.ok) return makeError(colNumRes.error);
+      const colIdx = Math.trunc(colNumRes.value);
+      if (colIdx < 1) return makeError('#VALUE!');
+      if (colIdx > bounds.cols) return makeError('#REF!');
+
+      let rangeLookup = true;
+      if (args.length >= 4 && !(args[3].kind === 'literal' && args[3].val.kind === 'empty')) {
+        const b = cellValToBoolean(evalNode(args[3], branchVisited));
+        if (!b.ok) return makeError(b.error);
+        rangeLookup = b.value;
+      }
+
+      if (lookupVal.kind === 'empty') {
+        return makeError('#N/A');
+      }
+
+      if (!rangeLookup) {
+        // Exact match (supports wildcards when lookupVal is string); lazily resolves only lookup & target cols
+        const hasWild =
+          lookupVal.kind === 'string' &&
+          (lookupVal.value.includes('*') || lookupVal.value.includes('?'));
+        const rx = hasWild ? wildcardToRegex(lookupVal.value) : null;
+        for (let r = 0; r < bounds.rows; r++) {
+          const candidateRef = coordsToCellRef(bounds.startRow + r, bounds.startCol);
+          const candidate = resolveCellVal(candidateRef, branchVisited);
+          if (candidate.kind === 'empty' || candidate.kind === 'error') continue;
+          const isMatch = rx
+            ? rx.test(cellValToString(candidate))
+            : compareScalarValues(candidate, lookupVal) === 0;
+          if (isMatch) {
+            const targetRef = coordsToCellRef(bounds.startRow + r, bounds.startCol + colIdx - 1);
+            return resolveCellVal(targetRef, branchVisited);
+          }
+        }
+        return makeError('#N/A');
+      }
+
+      // Approximate match (ascending sorted first col, largest compatible value <= lookupVal)
+      const lookupIsNum = isNumericCompatible(lookupVal);
+      let bestRow = -1;
+      for (let r = 0; r < bounds.rows; r++) {
+        const candidateRef = coordsToCellRef(bounds.startRow + r, bounds.startCol);
+        const candidate = resolveCellVal(candidateRef, branchVisited);
+        if (candidate.kind === 'empty' || candidate.kind === 'error') continue;
+        if (isNumericCompatible(candidate) !== lookupIsNum) continue;
+        if (compareScalarValues(candidate, lookupVal) <= 0) {
+          bestRow = r;
+        } else {
+          break;
+        }
+      }
+      if (bestRow < 0) return makeError('#N/A');
+      const targetRef = coordsToCellRef(bounds.startRow + bestRow, bounds.startCol + colIdx - 1);
+      return resolveCellVal(targetRef, branchVisited);
+    }
+
+    if (name === 'HLOOKUP') {
+      if (args.length < 3 || args.length > 4) return makeError('#VALUE!');
+      const lookupVal = evalNode(args[0], branchVisited);
+      if (lookupVal.kind === 'error') return lookupVal;
+
+      const bounds = resolveRangeBounds(args[1]);
+      if (typeof bounds === 'string') return makeError(bounds);
+      if (bounds.rows * bounds.cols > 250000) return makeError('#NUM!');
+
+      const rowNumRes = reqNum(2);
+      if (!rowNumRes.ok) return makeError(rowNumRes.error);
+      const rowIdx = Math.trunc(rowNumRes.value);
+      if (rowIdx < 1) return makeError('#VALUE!');
+      if (rowIdx > bounds.rows) return makeError('#REF!');
+
+      let rangeLookup = true;
+      if (args.length >= 4 && !(args[3].kind === 'literal' && args[3].val.kind === 'empty')) {
+        const b = cellValToBoolean(evalNode(args[3], branchVisited));
+        if (!b.ok) return makeError(b.error);
+        rangeLookup = b.value;
+      }
+
+      if (lookupVal.kind === 'empty') {
+        return makeError('#N/A');
+      }
+
+      if (!rangeLookup) {
+        const hasWild =
+          lookupVal.kind === 'string' &&
+          (lookupVal.value.includes('*') || lookupVal.value.includes('?'));
+        const rx = hasWild ? wildcardToRegex(lookupVal.value) : null;
+        for (let c = 0; c < bounds.cols; c++) {
+          const candidateRef = coordsToCellRef(bounds.startRow, bounds.startCol + c);
+          const candidate = resolveCellVal(candidateRef, branchVisited);
+          if (candidate.kind === 'empty' || candidate.kind === 'error') continue;
+          const isMatch = rx
+            ? rx.test(cellValToString(candidate))
+            : compareScalarValues(candidate, lookupVal) === 0;
+          if (isMatch) {
+            const targetRef = coordsToCellRef(bounds.startRow + rowIdx - 1, bounds.startCol + c);
+            return resolveCellVal(targetRef, branchVisited);
+          }
+        }
+        return makeError('#N/A');
+      }
+
+      const lookupIsNum = isNumericCompatible(lookupVal);
+      let bestCol = -1;
+      for (let c = 0; c < bounds.cols; c++) {
+        const candidateRef = coordsToCellRef(bounds.startRow, bounds.startCol + c);
+        const candidate = resolveCellVal(candidateRef, branchVisited);
+        if (candidate.kind === 'empty' || candidate.kind === 'error') continue;
+        if (isNumericCompatible(candidate) !== lookupIsNum) continue;
+        if (compareScalarValues(candidate, lookupVal) <= 0) bestCol = c;
+        else break;
+      }
+      if (bestCol < 0) return makeError('#N/A');
+      const targetRef = coordsToCellRef(bounds.startRow + rowIdx - 1, bounds.startCol + bestCol);
+      return resolveCellVal(targetRef, branchVisited);
+    }
+
+    if (name === 'XLOOKUP') {
+      if (args.length < 3) return makeError('#VALUE!');
+      const lookupVal = evalNode(args[0], branchVisited);
+      if (lookupVal.kind === 'error') return lookupVal;
+
+      const extentHint = computeSharedExtentHint([args[1], args[2]]);
+      const lookupMat = resolveRangeMatrix(args[1], branchVisited, extentHint);
+      if (typeof lookupMat === 'string') return makeError(lookupMat);
+
+      const returnIsRef = isRangeLikeNode(args[2]) || args[2].kind === 'cell';
+      const returnBounds = returnIsRef ? resolveRangeBounds(args[2], extentHint) : null;
+      if (typeof returnBounds === 'string') return makeError(returnBounds);
+      const returnMat = returnBounds ? null : resolveRangeMatrix(args[2], branchVisited, extentHint);
+      if (typeof returnMat === 'string') return makeError(returnMat);
+
+      const lookupFlat = lookupMat.values.flat();
+      const returnLen = returnBounds
+        ? returnBounds.rows * returnBounds.cols
+        : (returnMat as RangeMatrix).rows * (returnMat as RangeMatrix).cols;
+      if (lookupFlat.length !== returnLen) return makeError('#VALUE!');
+
+      let matchMode = 0;
+      if (args.length >= 5 && !(args[4].kind === 'literal' && args[4].val.kind === 'empty')) {
+        const mm = reqNum(4);
+        if (!mm.ok) return makeError(mm.error);
+        matchMode = Math.trunc(mm.value);
+      }
+
+      let foundIdx = -1;
+      if (matchMode === 0) {
+        if (lookupVal.kind !== 'empty') {
+          foundIdx = lookupFlat.findIndex(
+            (c) => c.kind !== 'empty' && c.kind !== 'error' && compareScalarValues(c, lookupVal) === 0
+          );
+        }
+      } else if (matchMode === 2 && lookupVal.kind === 'string') {
+        const rx = wildcardToRegex(lookupVal.value);
+        foundIdx = lookupFlat.findIndex((c) => c.kind !== 'empty' && c.kind !== 'error' && rx.test(cellValToString(c)));
+      } else if (matchMode === -1) {
+        const lookupIsNum = isNumericCompatible(lookupVal);
+        lookupFlat.forEach((c, idx) => {
+          if (c.kind === 'empty' || c.kind === 'error') return;
+          if (isNumericCompatible(c) !== lookupIsNum) return;
+          if (compareScalarValues(c, lookupVal) <= 0) {
+            if (foundIdx === -1 || compareScalarValues(c, lookupFlat[foundIdx]) > 0) {
+              foundIdx = idx;
+            }
+          }
+        });
+      } else if (matchMode === 1) {
+        const lookupIsNum = isNumericCompatible(lookupVal);
+        lookupFlat.forEach((c, idx) => {
+          if (c.kind === 'empty' || c.kind === 'error') return;
+          if (isNumericCompatible(c) !== lookupIsNum) return;
+          if (compareScalarValues(c, lookupVal) >= 0) {
+            if (foundIdx === -1 || compareScalarValues(c, lookupFlat[foundIdx]) < 0) {
+              foundIdx = idx;
+            }
+          }
+        });
+      } else {
+        return makeError('#VALUE!');
+      }
+
+      if (foundIdx >= 0) {
+        if (returnBounds) {
+          const rOff = Math.floor(foundIdx / returnBounds.cols);
+          const cOff = foundIdx % returnBounds.cols;
+          return resolveCellVal(
+            coordsToCellRef(returnBounds.startRow + rOff, returnBounds.startCol + cOff),
+            branchVisited
+          );
+        }
+        return (returnMat as RangeMatrix).values.flat()[foundIdx];
+      }
+      if (args.length >= 4 && !(args[3].kind === 'literal' && args[3].val.kind === 'empty')) {
+        return evalNode(args[3], branchVisited);
+      }
+      return makeError('#N/A');
+    }
+
+    if (name === 'INDEX') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const bounds = resolveRangeBounds(args[0]);
+      if (typeof bounds === 'string') return makeError(bounds);
+      const rRes = reqNum(1);
+      if (!rRes.ok) return makeError(rRes.error);
+      const cRes = args.length >= 3 ? reqNum(2, 1) : { ok: true as const, value: 1 };
+      if (!cRes.ok) return makeError(cRes.error);
+      let rIdx = Math.trunc(rRes.value);
+      let cIdx = Math.trunc(cRes.value);
+      if (bounds.rows === 1 && bounds.cols > 1 && args.length === 2) {
+        // 1D horizontal array convenience: INDEX(A1:D1, 3) -> col 3
+        cIdx = rIdx;
+        rIdx = 1;
+      }
+      if (rIdx < 1 || rIdx > bounds.rows || cIdx < 1 || cIdx > bounds.cols) return makeError('#REF!');
+      const targetRef = coordsToCellRef(bounds.startRow + rIdx - 1, bounds.startCol + cIdx - 1);
+      return resolveCellVal(targetRef, branchVisited);
+    }
+
+    if (name === 'MATCH') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const lookupVal = evalNode(args[0], branchVisited);
+      if (lookupVal.kind === 'error') return lookupVal;
+      const mat = resolveRangeMatrix(args[1], branchVisited);
+      if (typeof mat === 'string') return makeError(mat);
+      if (mat.rows > 1 && mat.cols > 1) return makeError('#N/A');
+      const matchTypeRes = args.length >= 3 ? reqNum(2, 1) : { ok: true as const, value: 1 };
+      if (!matchTypeRes.ok) return makeError(matchTypeRes.error);
+      const matchType = Math.trunc(matchTypeRes.value);
+      const flat = mat.values.flat();
+      if (matchType === 0) {
+        const hasWild =
+          lookupVal.kind === 'string' &&
+          (lookupVal.value.includes('*') || lookupVal.value.includes('?'));
+        const rx = hasWild ? wildcardToRegex(lookupVal.value) : null;
+        for (let i = 0; i < flat.length; i++) {
+          if (flat[i].kind === 'empty' || flat[i].kind === 'error') continue;
+          const hit = rx ? rx.test(cellValToString(flat[i])) : compareScalarValues(flat[i], lookupVal) === 0;
+          if (hit) return { kind: 'number', value: i + 1 };
+        }
+        return makeError('#N/A');
+      }
+      if (matchType > 0) {
+        let best = -1;
+        for (let i = 0; i < flat.length; i++) {
+          if (flat[i].kind === 'empty' || flat[i].kind === 'error') continue;
+          if (compareScalarValues(flat[i], lookupVal) <= 0) best = i;
+          else break;
+        }
+        return best >= 0 ? { kind: 'number', value: best + 1 } : makeError('#N/A');
+      }
+      let best = -1;
+      for (let i = 0; i < flat.length; i++) {
+        if (flat[i].kind === 'empty' || flat[i].kind === 'error') continue;
+        if (compareScalarValues(flat[i], lookupVal) >= 0) best = i;
+        else break;
+      }
+      return best >= 0 ? { kind: 'number', value: best + 1 } : makeError('#N/A');
+    }
+
+    if (name === 'CHOOSE') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const idxRes = reqNum(0);
+      if (!idxRes.ok) return makeError(idxRes.error);
+      const idx = Math.trunc(idxRes.value);
+      if (idx < 1 || idx >= args.length) return makeError('#VALUE!');
+      return evalNode(args[idx], branchVisited);
+    }
+
+    if (name === 'ROW') {
+      if (args.length === 0) {
+        const cur = options?.currentCell ? parseCellRefParts(options.currentCell) : null;
+        return { kind: 'number', value: cur ? cur.r + 1 : 1 };
+      }
+      const target = args[0];
+      if (target.kind === 'cell') {
+        const p = parseCellRefParts(target.raw);
+        return p && p.r < maxRows && p.c < maxCols ? { kind: 'number', value: p.r + 1 } : makeError('#REF!');
+      }
+      if (target.kind === 'range' || target.kind === 'colRange' || target.kind === 'rowRange') {
+        const b = resolveRangeBounds(target);
+        if (typeof b === 'string') return makeError(b);
+        return { kind: 'number', value: b.startRow + 1 };
+      }
+      return makeError('#VALUE!');
+    }
+
+    if (name === 'COLUMN') {
+      if (args.length === 0) {
+        const cur = options?.currentCell ? parseCellRefParts(options.currentCell) : null;
+        return { kind: 'number', value: cur ? cur.c + 1 : 1 };
+      }
+      const target = args[0];
+      if (target.kind === 'cell') {
+        const p = parseCellRefParts(target.raw);
+        return p && p.r < maxRows && p.c < maxCols ? { kind: 'number', value: p.c + 1 } : makeError('#REF!');
+      }
+      if (target.kind === 'range' || target.kind === 'colRange' || target.kind === 'rowRange') {
+        const b = resolveRangeBounds(target);
+        if (typeof b === 'string') return makeError(b);
+        return { kind: 'number', value: b.startCol + 1 };
+      }
+      return makeError('#VALUE!');
+    }
+
+    if (name === 'ROWS') {
+      if (args.length === 0) return makeError('#VALUE!');
+      const b = resolveRangeBounds(args[0]);
+      if (typeof b === 'string') return makeError(b);
+      return { kind: 'number', value: b.declaredRows };
+    }
+
+    if (name === 'COLUMNS') {
+      if (args.length === 0) return makeError('#VALUE!');
+      const b = resolveRangeBounds(args[0]);
+      if (typeof b === 'string') return makeError(b);
+      return { kind: 'number', value: b.declaredCols };
+    }
+
+    // ------------------------------------------------------------------
+    // Conditional Aggregates: SUMIF, COUNTIF, AVERAGEIF, SUMIFS, COUNTIFS, AVERAGEIFS
+    // ------------------------------------------------------------------
+    if (name === 'SUMIF' || name === 'AVERAGEIF' || name === 'COUNTIF') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const extentHint = computeSharedExtentHint(args.length >= 3 ? [args[0], args[2]] : [args[0]]);
+      const critMat = resolveRangeMatrix(args[0], branchVisited, extentHint);
+      if (typeof critMat === 'string') return makeError(critMat);
+      const criteria = evalNode(args[1], branchVisited);
+      if (criteria.kind === 'error') return criteria;
+      const sumBounds =
+        name === 'COUNTIF' || args.length < 3
+          ? { startRow: critMat.startRow, startCol: critMat.startCol }
+          : resolveRangeBounds(args[2], extentHint);
+      if (typeof sumBounds === 'string') return makeError(sumBounds);
+
+      let sum = 0;
+      let count = 0;
+      for (let r = 0; r < critMat.rows; r++) {
+        for (let c = 0; c < critMat.cols; c++) {
+          const val = critMat.values[r][c];
+          if (val.kind === 'error') return val;
+          if (!matchesCriteria(val, criteria)) continue;
+          if (name === 'COUNTIF') {
+            count++;
+            continue;
+          }
+          // Excel aligns target range from top-left of sum_range using offset (r, c)
+          const targetCoords = coordsToCellRef(sumBounds.startRow + r, sumBounds.startCol + c);
+          const targetCell = resolveCellVal(targetCoords, branchVisited);
+          if (targetCell.kind === 'error') return targetCell;
+          if (targetCell.kind === 'number') {
+            sum += targetCell.value;
+            count++;
+          } else if (targetCell.kind === 'string' && targetCell.value.trim() !== '') {
+            const n = Number(targetCell.value.trim());
+            if (Number.isFinite(n)) {
+              sum += n;
+              count++;
+            }
+          }
+        }
+      }
+      if (name === 'COUNTIF') return { kind: 'number', value: count };
+      if (name === 'AVERAGEIF') return { kind: 'number', value: count === 0 ? 0 : sum / count };
+      return { kind: 'number', value: sum };
+    }
+
+    if (name === 'SUMIFS' || name === 'AVERAGEIFS' || name === 'COUNTIFS') {
+      const isCount = name === 'COUNTIFS';
+      const minArgs = isCount ? 2 : 3;
+      if (args.length < minArgs || (isCount ? args.length % 2 !== 0 : (args.length - 1) % 2 !== 0)) {
+        return makeError('#VALUE!');
+      }
+      const pairStart = isCount ? 0 : 1;
+      const rangeNodes: ExprNode[] = isCount ? [] : [args[0]];
+      for (let i = pairStart; i < args.length; i += 2) {
+        rangeNodes.push(args[i]);
+      }
+      const extentHint = computeSharedExtentHint(rangeNodes);
+      const targetMat = isCount ? null : resolveRangeMatrix(args[0], branchVisited, extentHint);
+      if (typeof targetMat === 'string') return makeError(targetMat);
+      const pairs: Array<{ mat: RangeMatrix; crit: CellVal }> = [];
+      for (let i = pairStart; i < args.length; i += 2) {
+        const m = resolveRangeMatrix(args[i], branchVisited, extentHint);
+        if (typeof m === 'string') return makeError(m);
+        const cr = evalNode(args[i + 1], branchVisited);
+        if (cr.kind === 'error') return cr;
+        if (targetMat && (m.rows !== targetMat.rows || m.cols !== targetMat.cols)) {
+          return makeError('#VALUE!');
+        }
+        if (pairs.length > 0 && (m.rows !== pairs[0].mat.rows || m.cols !== pairs[0].mat.cols)) {
+          return makeError('#VALUE!');
+        }
+        pairs.push({ mat: m, crit: cr });
+      }
+
+      const refMat = targetMat || pairs[0].mat;
+      let sum = 0;
+      let count = 0;
+      for (let r = 0; r < refMat.rows; r++) {
+        for (let c = 0; c < refMat.cols; c++) {
+          let allOk = true;
+          for (const p of pairs) {
+            const v = p.mat.values[r][c];
+            if (v.kind === 'error') return v;
+            if (!matchesCriteria(v, p.crit)) {
+              allOk = false;
+              break;
+            }
+          }
+          if (!allOk) continue;
+          if (isCount) {
+            count++;
+          } else if (targetMat) {
+            const tv = targetMat.values[r][c];
+            if (tv.kind === 'error') return tv;
+            if (tv.kind === 'number') {
+              sum += tv.value;
+              count++;
+            } else if (tv.kind === 'string' && tv.value.trim() !== '') {
+              const n = Number(tv.value.trim());
+              if (Number.isFinite(n)) {
+                sum += n;
+                count++;
+              }
+            }
+          }
+        }
+      }
+      if (isCount) return { kind: 'number', value: count };
+      if (name === 'AVERAGEIFS') return { kind: 'number', value: count === 0 ? 0 : sum / count };
+      return { kind: 'number', value: sum };
+    }
+
+    // ------------------------------------------------------------------
+    // Math & Statistical Aggregates
+    // ------------------------------------------------------------------
+    if (name === 'SUM' || name === 'AVERAGE' || name === 'AVG' || name === 'MIN' || name === 'MAX' || name === 'COUNT' || name === 'MEDIAN' || name === 'PRODUCT' || name === 'STDEV' || name === 'STDEV.S') {
+      const res = collectNumbers(args, branchVisited);
+      if (!res.ok) return makeError(res.error);
+      const nums = res.nums;
+      if (name === 'COUNT') return { kind: 'number', value: nums.length };
+      if (nums.length === 0) return { kind: 'number', value: 0 };
+      if (name === 'SUM') return { kind: 'number', value: nums.reduce((a, b) => a + b, 0) };
+      if (name === 'AVERAGE' || name === 'AVG') {
+        return { kind: 'number', value: nums.reduce((a, b) => a + b, 0) / nums.length };
+      }
+      if (name === 'MIN') return { kind: 'number', value: Math.min(...nums) };
+      if (name === 'MAX') return { kind: 'number', value: Math.max(...nums) };
+      if (name === 'PRODUCT') return { kind: 'number', value: nums.reduce((a, b) => a * b, 1) };
+      if (name === 'MEDIAN') {
+        const sorted = [...nums].sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        const med = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        return { kind: 'number', value: med };
+      }
+      if (name === 'STDEV' || name === 'STDEV.S') {
+        if (nums.length < 2) return makeError('#DIV/0!');
+        const mean = nums.reduce((a, b) => a + b, 0) / nums.length;
+        const variance = nums.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / (nums.length - 1);
+        return { kind: 'number', value: Math.sqrt(variance) };
+      }
+    }
+
+    if (name === 'COUNTA') {
+      const flat = collectFlattenedRangeValues(args, branchVisited);
+      if (!flat.ok) return makeError(flat.error);
+      let cnt = 0;
+      for (const v of flat.vals) {
+        if (v.kind === 'error') return v;
+        if (v.kind !== 'empty' && !(v.kind === 'string' && v.value === '')) cnt++;
+      }
+      return { kind: 'number', value: cnt };
+    }
+
+    if (name === 'COUNTBLANK') {
+      if (args.length === 0) return makeError('#VALUE!');
+      const flat = collectFlattenedRangeValues(args, branchVisited);
+      if (!flat.ok) return makeError(flat.error);
+      let cnt = 0;
+      for (const v of flat.vals) {
+        if (v.kind === 'error') return v;
+        if (v.kind === 'empty' || (v.kind === 'string' && v.value === '')) cnt++;
+      }
+      return { kind: 'number', value: cnt };
+    }
+
+    if (name === 'SUMPRODUCT') {
+      if (args.length === 0) return makeError('#VALUE!');
+      const extentHint = computeSharedExtentHint(args);
+      const matrices: RangeMatrix[] = [];
+      for (const arg of args) {
+        const m = resolveRangeMatrix(arg, branchVisited, extentHint);
+        if (typeof m === 'string') return makeError(m);
+        if (matrices.length > 0 && (m.rows !== matrices[0].rows || m.cols !== matrices[0].cols)) {
+          return makeError('#VALUE!');
+        }
+        matrices.push(m);
+      }
+      let total = 0;
+      const base = matrices[0];
+      for (let r = 0; r < base.rows; r++) {
+        for (let c = 0; c < base.cols; c++) {
+          let prod = 1;
+          for (const m of matrices) {
+            const cell = m.values[r][c];
+            if (cell.kind === 'error') return cell;
+            const n = cell.kind === 'number' ? cell.value : cell.kind === 'string' && cell.value.trim() !== '' && Number.isFinite(Number(cell.value)) ? Number(cell.value) : 0;
+            prod *= n;
+          }
+          total += prod;
+        }
+      }
+      return { kind: 'number', value: total };
+    }
+
+    // ------------------------------------------------------------------
+    // Scalar Math & VICO Financial Helpers
+    // ------------------------------------------------------------------
+    if (name === 'MARGIN' || name === 'MARGEN') {
+      const rev = reqNum(0, 0);
+      const cost = reqNum(1, 0);
+      if (!rev.ok) return makeError(rev.error);
+      if (!cost.ok) return makeError(cost.error);
+      if (rev.value === 0) return { kind: 'number', value: 0 };
+      return { kind: 'number', value: ((rev.value - cost.value) / rev.value) * 100 };
+    }
+    if (name === 'TAX' || name === 'IVA') {
+      const base = reqNum(0, 0);
+      const rateRes = args.length >= 2 ? reqNum(1, 21) : { ok: true as const, value: 21 };
+      if (!base.ok) return makeError(base.error);
+      if (!rateRes.ok) return makeError(rateRes.error);
+      const rate = rateRes.value > 1 ? rateRes.value / 100 : rateRes.value;
+      return { kind: 'number', value: base.value * rate };
+    }
+    if (name === 'ROUND' || name === 'ROUNDUP' || name === 'ROUNDDOWN' || name === 'TRUNC') {
+      const val = reqNum(0);
+      const digits = reqNum(1, 0);
+      if (!val.ok) return makeError(val.error);
+      if (!digits.ok) return makeError(digits.error);
+      const d = Math.max(-8, Math.min(8, Math.trunc(digits.value)));
+      const factor = Math.pow(10, d);
+      if (name === 'ROUND') {
+        const sign = val.value < 0 ? -1 : 1;
+        return { kind: 'number', value: (sign * Math.round((Math.abs(val.value) + Number.EPSILON) * factor)) / factor };
+      }
+      if (name === 'ROUNDUP') {
+        const sign = val.value < 0 ? -1 : 1;
+        return { kind: 'number', value: (sign * Math.ceil(Math.abs(val.value) * factor - 1e-12)) / factor };
+      }
+      // ROUNDDOWN & TRUNC
+      return { kind: 'number', value: Math.trunc(val.value * factor) / factor };
+    }
+    if (name === 'INT') {
+      const n = reqNum(0);
+      return n.ok ? { kind: 'number', value: Math.floor(n.value) } : makeError(n.error);
+    }
+    if (name === 'CEILING') {
+      const n = reqNum(0);
+      const sig = reqNum(1, 1);
+      if (!n.ok) return makeError(n.error);
+      if (!sig.ok) return makeError(sig.error);
+      if (sig.value === 0) return { kind: 'number', value: 0 };
+      return { kind: 'number', value: Math.ceil(n.value / sig.value) * sig.value };
+    }
+    if (name === 'FLOOR') {
+      const n = reqNum(0);
+      const sig = reqNum(1, 1);
+      if (!n.ok) return makeError(n.error);
+      if (!sig.ok) return makeError(sig.error);
+      if (sig.value === 0) return makeError('#DIV/0!');
+      return { kind: 'number', value: Math.floor(n.value / sig.value) * sig.value };
+    }
+    if (name === 'MROUND') {
+      const n = reqNum(0);
+      const mult = reqNum(1);
+      if (!n.ok) return makeError(n.error);
+      if (!mult.ok) return makeError(mult.error);
+      if (mult.value === 0) return { kind: 'number', value: 0 };
+      return { kind: 'number', value: Math.round(n.value / mult.value) * mult.value };
+    }
+    if (name === 'ABS') {
+      const n = reqNum(0);
+      return n.ok ? { kind: 'number', value: Math.abs(n.value) } : makeError(n.error);
+    }
+    if (name === 'SIGN') {
+      const n = reqNum(0);
+      return n.ok ? { kind: 'number', value: Math.sign(n.value) } : makeError(n.error);
+    }
+    if (name === 'SQRT') {
+      const n = reqNum(0);
+      if (!n.ok) return makeError(n.error);
+      if (n.value < 0) return makeError('#NUM!');
+      return { kind: 'number', value: Math.sqrt(n.value) };
+    }
+    if (name === 'POWER') {
+      const b = reqNum(0);
+      const e = reqNum(1);
+      if (!b.ok) return makeError(b.error);
+      if (!e.ok) return makeError(e.error);
+      const res = Math.pow(b.value, e.value);
+      return Number.isFinite(res) ? { kind: 'number', value: res } : makeError('#NUM!');
+    }
+    if (name === 'MOD') {
+      const a = reqNum(0);
+      const b = reqNum(1);
+      if (!a.ok) return makeError(a.error);
+      if (!b.ok) return makeError(b.error);
+      if (b.value === 0) return makeError('#DIV/0!');
+      // Excel MOD keeps sign of divisor
+      const res = a.value - b.value * Math.floor(a.value / b.value);
+      return { kind: 'number', value: res };
+    }
+    if (name === 'QUOTIENT') {
+      const a = reqNum(0);
+      const b = reqNum(1);
+      if (!a.ok) return makeError(a.error);
+      if (!b.ok) return makeError(b.error);
+      if (b.value === 0) return makeError('#DIV/0!');
+      return { kind: 'number', value: Math.trunc(a.value / b.value) };
+    }
+    if (name === 'PI') return { kind: 'number', value: Math.PI };
+    if (name === 'EXP') {
+      const n = reqNum(0);
+      if (!n.ok) return makeError(n.error);
+      const res = Math.exp(n.value);
+      return Number.isFinite(res) ? { kind: 'number', value: res } : makeError('#NUM!');
+    }
+    if (name === 'LN') {
+      const n = reqNum(0);
+      if (!n.ok) return makeError(n.error);
+      if (n.value <= 0) return makeError('#NUM!');
+      return { kind: 'number', value: Math.log(n.value) };
+    }
+    if (name === 'LOG') {
+      const n = reqNum(0);
+      const base = reqNum(1, 10);
+      if (!n.ok) return makeError(n.error);
+      if (!base.ok) return makeError(base.error);
+      if (n.value <= 0 || base.value <= 0 || base.value === 1) return makeError('#NUM!');
+      return { kind: 'number', value: Math.log(n.value) / Math.log(base.value) };
+    }
+    if (name === 'LOG10') {
+      const n = reqNum(0);
+      if (!n.ok) return makeError(n.error);
+      if (n.value <= 0) return makeError('#NUM!');
+      return { kind: 'number', value: Math.log10(n.value) };
+    }
+    if (name === 'SIN') {
+      const n = reqNum(0);
+      return n.ok ? { kind: 'number', value: Math.sin(n.value) } : makeError(n.error);
+    }
+    if (name === 'COS') {
+      const n = reqNum(0);
+      return n.ok ? { kind: 'number', value: Math.cos(n.value) } : makeError(n.error);
+    }
+    if (name === 'TAN') {
+      const n = reqNum(0);
+      return n.ok ? { kind: 'number', value: Math.tan(n.value) } : makeError(n.error);
+    }
+    if (name === 'RAND') return { kind: 'number', value: Math.random() };
+    if (name === 'RANDBETWEEN') {
+      const lo = reqNum(0);
+      const hi = reqNum(1);
+      if (!lo.ok) return makeError(lo.error);
+      if (!hi.ok) return makeError(hi.error);
+      const min = Math.ceil(lo.value);
+      const max = Math.floor(hi.value);
+      if (min > max) return makeError('#NUM!');
+      return { kind: 'number', value: Math.floor(Math.random() * (max - min + 1)) + min };
+    }
+
+    // ------------------------------------------------------------------
+    // Text Functions
+    // ------------------------------------------------------------------
+    if (name === 'LEN') {
+      const s = reqStr(0, '');
+      return s.ok ? { kind: 'number', value: s.value.length } : makeError(s.error);
+    }
+    if (name === 'UPPER') {
+      const s = reqStr(0, '');
+      return s.ok ? { kind: 'string', value: s.value.toUpperCase() } : makeError(s.error);
+    }
+    if (name === 'LOWER') {
+      const s = reqStr(0, '');
+      return s.ok ? { kind: 'string', value: s.value.toLowerCase() } : makeError(s.error);
+    }
+    if (name === 'PROPER') {
+      const s = reqStr(0, '');
+      if (!s.ok) return makeError(s.error);
+      const prop = s.value.replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.slice(1).toLowerCase());
+      return { kind: 'string', value: prop };
+    }
+    if (name === 'TRIM') {
+      const s = reqStr(0, '');
+      if (!s.ok) return makeError(s.error);
+      return { kind: 'string', value: s.value.trim().replace(/\s+/g, ' ') };
+    }
+    if (name === 'CLEAN') {
+      const s = reqStr(0, '');
+      if (!s.ok) return makeError(s.error);
+      // eslint-disable-next-line no-control-regex
+      return { kind: 'string', value: s.value.replace(/[\x00-\x1F]/g, '') };
+    }
+    if (name === 'CONCATENATE' || name === 'CONCAT') {
+      const flat = collectFlattenedRangeValues(args, branchVisited);
+      if (!flat.ok) return makeError(flat.error);
+      const parts: string[] = [];
+      for (const v of flat.vals) {
+        if (v.kind === 'error') return v;
+        parts.push(cellValToString(v));
+      }
+      return { kind: 'string', value: parts.join('') };
+    }
+    if (name === 'TEXTJOIN') {
+      if (args.length < 3) return makeError('#VALUE!');
+      const delim = reqStr(0, '');
+      if (!delim.ok) return makeError(delim.error);
+      const ign = cellValToBoolean(evalNode(args[1], branchVisited));
+      if (!ign.ok) return makeError(ign.error);
+      const flat = collectFlattenedRangeValues(args.slice(2), branchVisited);
+      if (!flat.ok) return makeError(flat.error);
+      const parts: string[] = [];
+      for (const v of flat.vals) {
+        if (v.kind === 'error') return v;
+        const s = cellValToString(v);
+        if (ign.value && s === '') continue;
+        parts.push(s);
+      }
+      return { kind: 'string', value: parts.join(delim.value) };
+    }
+    if (name === 'LEFT') {
+      const s = reqStr(0, '');
+      const n = reqNum(1, 1);
+      if (!s.ok) return makeError(s.error);
+      if (!n.ok) return makeError(n.error);
+      if (n.value < 0) return makeError('#VALUE!');
+      return { kind: 'string', value: s.value.slice(0, Math.trunc(n.value)) };
+    }
+    if (name === 'RIGHT') {
+      const s = reqStr(0, '');
+      const n = reqNum(1, 1);
+      if (!s.ok) return makeError(s.error);
+      if (!n.ok) return makeError(n.error);
+      if (n.value < 0) return makeError('#VALUE!');
+      const count = Math.trunc(n.value);
+      return { kind: 'string', value: count === 0 ? '' : s.value.slice(-count) };
+    }
+    if (name === 'MID') {
+      const s = reqStr(0, '');
+      const start = reqNum(1);
+      const len = reqNum(2);
+      if (!s.ok) return makeError(s.error);
+      if (!start.ok) return makeError(start.error);
+      if (!len.ok) return makeError(len.error);
+      if (start.value < 1 || len.value < 0) return makeError('#VALUE!');
+      const st = Math.trunc(start.value) - 1;
+      return { kind: 'string', value: s.value.slice(st, st + Math.trunc(len.value)) };
+    }
+    if (name === 'FIND' || name === 'SEARCH') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const needle = reqStr(0);
+      const haystack = reqStr(1);
+      const startRes = reqNum(2, 1);
+      if (!needle.ok) return makeError(needle.error);
+      if (!haystack.ok) return makeError(haystack.error);
+      if (!startRes.ok) return makeError(startRes.error);
+      const startIdx = Math.trunc(startRes.value) - 1;
+      if (startIdx < 0 || startIdx > haystack.value.length) return makeError('#VALUE!');
+      if (name === 'FIND') {
+        const pos = haystack.value.indexOf(needle.value, startIdx);
+        return pos >= 0 ? { kind: 'number', value: pos + 1 } : makeError('#VALUE!');
+      }
+      const sub = haystack.value.slice(startIdx);
+      if (needle.value.includes('*') || needle.value.includes('?')) {
+        const pat = needle.value.replace(/([.+^${}()|[\]\\])/g, '\\$1').replace(/\*/g, '.*').replace(/\?/g, '.');
+        const m = new RegExp(pat, 'i').exec(sub);
+        return m ? { kind: 'number', value: startIdx + m.index + 1 } : makeError('#VALUE!');
+      }
+      const pos = sub.toLowerCase().indexOf(needle.value.toLowerCase());
+      return pos >= 0 ? { kind: 'number', value: startIdx + pos + 1 } : makeError('#VALUE!');
+    }
+    if (name === 'REPLACE') {
+      if (args.length < 4) return makeError('#VALUE!');
+      const s = reqStr(0);
+      const start = reqNum(1);
+      const num = reqNum(2);
+      const rep = reqStr(3);
+      if (!s.ok) return makeError(s.error);
+      if (!start.ok) return makeError(start.error);
+      if (!num.ok) return makeError(num.error);
+      if (!rep.ok) return makeError(rep.error);
+      if (start.value < 1 || num.value < 0) return makeError('#VALUE!');
+      const st = Math.trunc(start.value) - 1;
+      const cnt = Math.trunc(num.value);
+      return { kind: 'string', value: s.value.slice(0, st) + rep.value + s.value.slice(st + cnt) };
+    }
+    if (name === 'SUBSTITUTE') {
+      if (args.length < 3) return makeError('#VALUE!');
+      const s = reqStr(0);
+      const oldS = reqStr(1);
+      const newS = reqStr(2);
+      if (!s.ok) return makeError(s.error);
+      if (!oldS.ok) return makeError(oldS.error);
+      if (!newS.ok) return makeError(newS.error);
+      if (!oldS.value) return { kind: 'string', value: s.value };
+      if (args.length >= 4) {
+        const instRes = reqNum(3);
+        if (!instRes.ok) return makeError(instRes.error);
+        const inst = Math.trunc(instRes.value);
+        if (inst < 1) return makeError('#VALUE!');
+        let idx = -1;
+        let count = 0;
+        let from = 0;
+        while ((idx = s.value.indexOf(oldS.value, from)) !== -1) {
+          count++;
+          if (count === inst) {
+            return {
+              kind: 'string',
+              value: s.value.slice(0, idx) + newS.value + s.value.slice(idx + oldS.value.length),
+            };
+          }
+          from = idx + oldS.value.length;
+        }
+        return { kind: 'string', value: s.value };
+      }
+      return { kind: 'string', value: s.value.split(oldS.value).join(newS.value) };
+    }
+    if (name === 'REPT') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const s = reqStr(0);
+      const n = reqNum(1);
+      if (!s.ok) return makeError(s.error);
+      if (!n.ok) return makeError(n.error);
+      if (n.value < 0 || n.value > 5000) return makeError('#VALUE!');
+      return { kind: 'string', value: s.value.repeat(Math.trunc(n.value)) };
+    }
+    if (name === 'EXACT') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const a = reqStr(0);
+      const b = reqStr(1);
+      if (!a.ok) return makeError(a.error);
+      if (!b.ok) return makeError(b.error);
+      return { kind: 'boolean', value: a.value === b.value };
+    }
+    if (name === 'CHAR') {
+      const n = reqNum(0);
+      if (!n.ok) return makeError(n.error);
+      const code = Math.trunc(n.value);
+      if (code < 1 || code > 65535) return makeError('#VALUE!');
+      return { kind: 'string', value: String.fromCharCode(code) };
+    }
+    if (name === 'CODE') {
+      const s = reqStr(0);
+      if (!s.ok) return makeError(s.error);
+      if (!s.value) return makeError('#VALUE!');
+      return { kind: 'number', value: s.value.charCodeAt(0) };
+    }
+    if (name === 'VALUE') {
+      const s = reqStr(0, '');
+      if (!s.ok) return makeError(s.error);
+      const cleaned = s.value.trim().replace(/[$€¥,\s]/g, '');
+      if (cleaned.endsWith('%')) {
+        const pct = Number(cleaned.slice(0, -1));
+        return Number.isFinite(pct) ? { kind: 'number', value: pct / 100 } : makeError('#VALUE!');
+      }
+      const num = Number(cleaned);
+      return Number.isFinite(num) && cleaned !== '' ? { kind: 'number', value: num } : makeError('#VALUE!');
+    }
+    if (name === 'TEXT') {
+      if (args.length === 0) return makeError('#VALUE!');
+      const v = evalNode(args[0], branchVisited);
+      if (v.kind === 'error') return v;
+      const fmt = args.length >= 2 ? reqStr(1, '') : { ok: true as const, value: '' };
+      if (!fmt.ok) return makeError(fmt.error);
+      const f = fmt.value;
+      if (!f) return { kind: 'string', value: cellValToString(v) };
+      if (/y|m|d/i.test(f) && !f.includes('#') && !f.includes('0')) {
+        const dt = parseFlexibleDate(v);
+        if (dt) {
+          const yyyy = String(dt.getFullYear());
+          const mm = String(dt.getMonth() + 1).padStart(2, '0');
+          const dd = String(dt.getDate()).padStart(2, '0');
+          return {
+            kind: 'string',
+            value: f
+              .replace(/yyyy/gi, yyyy)
+              .replace(/yy/gi, yyyy.slice(-2))
+              .replace(/mm/gi, mm)
+              .replace(/dd/gi, dd),
+          };
+        }
+      }
+      const numRes = cellValToNumber(v);
+      if (!numRes.ok) return { kind: 'string', value: cellValToString(v) };
+      const num = numRes.value;
+      if (f.includes('%')) {
+        const decMatch = /\.([0#]+)/.exec(f);
+        const decimals = decMatch ? decMatch[1].length : 0;
+        return { kind: 'string', value: `${(num * 100).toFixed(decimals)}%` };
+      }
+      if (/^0+$/.test(f)) {
+        return { kind: 'string', value: String(Math.round(num)).padStart(f.length, '0') };
+      }
+      const decMatch = /\.([0#]+)/.exec(f);
+      const decimals = decMatch ? decMatch[1].length : 0;
+      const prefixMatch = /^([^0#.,-]+)/.exec(f);
+      const prefix = prefixMatch ? prefixMatch[1] : '';
+      const formatted = f.includes(',')
+        ? num.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+        : num.toFixed(decimals);
+      return { kind: 'string', value: `${prefix}${formatted}` };
+    }
+    if (name === 'T') {
+      if (args.length === 0) return { kind: 'string', value: '' };
+      const v = evalNode(args[0], branchVisited);
+      if (v.kind === 'error') return v;
+      return { kind: 'string', value: v.kind === 'string' ? v.value : '' };
+    }
+    if (name === 'N') {
+      if (args.length === 0) return { kind: 'number', value: 0 };
+      const v = evalNode(args[0], branchVisited);
+      if (v.kind === 'error') return v;
+      if (v.kind === 'number') return v;
+      if (v.kind === 'boolean') return { kind: 'number', value: v.value ? 1 : 0 };
+      return { kind: 'number', value: 0 };
+    }
+
+    // ------------------------------------------------------------------
+    // Date & Time Functions
+    // ------------------------------------------------------------------
+    if (name === 'TODAY') {
+      return { kind: 'string', value: formatIsoDateLocal(new Date()) };
+    }
+    if (name === 'NOW') {
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      return { kind: 'string', value: `${formatIsoDateLocal(now)} ${hh}:${mm}` };
+    }
+    if (name === 'DATE') {
+      const y = reqNum(0);
+      const m = reqNum(1);
+      const d = reqNum(2);
+      if (!y.ok) return makeError(y.error);
+      if (!m.ok) return makeError(m.error);
+      if (!d.ok) return makeError(d.error);
+      const dt = new Date(Math.trunc(y.value), Math.trunc(m.value) - 1, Math.trunc(d.value));
+      return { kind: 'string', value: formatIsoDateLocal(dt) };
+    }
+    if (name === 'TIME') {
+      const h = reqNum(0, 0);
+      const m = reqNum(1, 0);
+      const s = reqNum(2, 0);
+      if (!h.ok) return makeError(h.error);
+      if (!m.ok) return makeError(m.error);
+      if (!s.ok) return makeError(s.error);
+      const total = Math.trunc(h.value) * 3600 + Math.trunc(m.value) * 60 + Math.trunc(s.value);
+      const norm = ((total % 86400) + 86400) % 86400;
+      const hh = String(Math.floor(norm / 3600)).padStart(2, '0');
+      const mm = String(Math.floor((norm % 3600) / 60)).padStart(2, '0');
+      const ss = String(norm % 60).padStart(2, '0');
+      return { kind: 'string', value: `${hh}:${mm}:${ss}` };
+    }
+    if (name === 'YEAR' || name === 'MONTH' || name === 'DAY' || name === 'HOUR' || name === 'MINUTE' || name === 'SECOND' || name === 'WEEKDAY' || name === 'ISOWEEKNUM' || name === 'DATEVALUE') {
+      if (args.length === 0) return makeError('#VALUE!');
+      const v = evalNode(args[0], branchVisited);
+      if (v.kind === 'error') return v;
+      const dt = parseFlexibleDate(v);
+      if (!dt) return makeError('#VALUE!');
+      if (name === 'YEAR') return { kind: 'number', value: dt.getFullYear() };
+      if (name === 'MONTH') return { kind: 'number', value: dt.getMonth() + 1 };
+      if (name === 'DAY') return { kind: 'number', value: dt.getDate() };
+      if (name === 'HOUR') return { kind: 'number', value: dt.getHours() };
+      if (name === 'MINUTE') return { kind: 'number', value: dt.getMinutes() };
+      if (name === 'SECOND') return { kind: 'number', value: dt.getSeconds() };
+      if (name === 'WEEKDAY') {
+        const retTypeRes = reqNum(1, 1);
+        if (!retTypeRes.ok) return makeError(retTypeRes.error);
+        const dow = dt.getDay(); // 0=Sun..6=Sat
+        const rt = Math.trunc(retTypeRes.value);
+        if (rt === 2) return { kind: 'number', value: dow === 0 ? 7 : dow };
+        if (rt === 3) return { kind: 'number', value: dow === 0 ? 6 : dow - 1 };
+        return { kind: 'number', value: dow + 1 };
+      }
+      if (name === 'ISOWEEKNUM') {
+        const tmp = new Date(Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()));
+        const dayNum = tmp.getUTCDay() || 7;
+        tmp.setUTCDate(tmp.getUTCDate() + 4 - dayNum);
+        const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(), 0, 1));
+        return { kind: 'number', value: Math.ceil(((tmp.getTime() - yearStart.getTime()) / 86400000 + 1) / 7) };
+      }
+      if (name === 'DATEVALUE') {
+        const utc = Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate());
+        const epoch = Date.UTC(1899, 11, 30);
+        return { kind: 'number', value: Math.round((utc - epoch) / 86400000) };
+      }
+    }
+    if (name === 'DAYS') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const endV = evalNode(args[0], branchVisited);
+      const startV = evalNode(args[1], branchVisited);
+      if (endV.kind === 'error') return endV;
+      if (startV.kind === 'error') return startV;
+      const dEnd = parseFlexibleDate(endV);
+      const dStart = parseFlexibleDate(startV);
+      if (!dEnd || !dStart) return makeError('#VALUE!');
+      const utcEnd = Date.UTC(dEnd.getFullYear(), dEnd.getMonth(), dEnd.getDate());
+      const utcStart = Date.UTC(dStart.getFullYear(), dStart.getMonth(), dStart.getDate());
+      return { kind: 'number', value: Math.round((utcEnd - utcStart) / 86400000) };
+    }
+    if (name === 'DATEDIF') {
+      if (args.length < 3) return makeError('#VALUE!');
+      const startV = evalNode(args[0], branchVisited);
+      const endV = evalNode(args[1], branchVisited);
+      const unitRes = reqStr(2);
+      if (startV.kind === 'error') return startV;
+      if (endV.kind === 'error') return endV;
+      if (!unitRes.ok) return makeError(unitRes.error);
+      const dStart = parseFlexibleDate(startV);
+      const dEnd = parseFlexibleDate(endV);
+      if (!dStart || !dEnd) return makeError('#VALUE!');
+      if (dStart.getTime() > dEnd.getTime()) return makeError('#NUM!');
+      const u = unitRes.value.toUpperCase();
+      if (u === 'D') {
+        const utcEnd = Date.UTC(dEnd.getFullYear(), dEnd.getMonth(), dEnd.getDate());
+        const utcStart = Date.UTC(dStart.getFullYear(), dStart.getMonth(), dStart.getDate());
+        return { kind: 'number', value: Math.round((utcEnd - utcStart) / 86400000) };
+      }
+      if (u === 'M') {
+        let months = (dEnd.getFullYear() - dStart.getFullYear()) * 12 + (dEnd.getMonth() - dStart.getMonth());
+        if (dEnd.getDate() < dStart.getDate()) months--;
+        return { kind: 'number', value: Math.max(0, months) };
+      }
+      if (u === 'Y') {
+        let years = dEnd.getFullYear() - dStart.getFullYear();
+        if (
+          dEnd.getMonth() < dStart.getMonth() ||
+          (dEnd.getMonth() === dStart.getMonth() && dEnd.getDate() < dStart.getDate())
+        ) {
+          years--;
+        }
+        return { kind: 'number', value: Math.max(0, years) };
+      }
+      return makeError('#NUM!');
+    }
+    if (name === 'EDATE' || name === 'EOMONTH') {
+      if (args.length < 2) return makeError('#VALUE!');
+      const startV = evalNode(args[0], branchVisited);
+      const mRes = reqNum(1);
+      if (startV.kind === 'error') return startV;
+      if (!mRes.ok) return makeError(mRes.error);
+      const dStart = parseFlexibleDate(startV);
+      if (!dStart) return makeError('#VALUE!');
+      const months = Math.trunc(mRes.value);
+      if (name === 'EOMONTH') {
+        const dt = new Date(dStart.getFullYear(), dStart.getMonth() + months + 1, 0);
+        return { kind: 'string', value: formatIsoDateLocal(dt) };
+      }
+      const targetMonth = dStart.getMonth() + months;
+      const dt = new Date(dStart.getFullYear(), targetMonth, dStart.getDate());
+      // Clamp end-of-month overflow cleanly
+      const expectedMonth = ((targetMonth % 12) + 12) % 12;
+      if (dt.getMonth() !== expectedMonth) {
+        dt.setDate(0);
+      }
+      return { kind: 'string', value: formatIsoDateLocal(dt) };
+    }
+
+    return makeError('#NAME?');
+  };
+
+  const evalNode = (node: ExprNode, branchVisited: Set<string>): CellVal => {
+    switch (node.kind) {
+      case 'literal':
+        return node.val;
+      case 'cell':
+        return resolveCellVal(node.raw, branchVisited);
+      case 'range':
+      case 'colRange':
+      case 'rowRange':
+        // Standalone range evaluated as scalar -> #VALUE!
+        return makeError('#VALUE!');
+      case 'unary': {
+        const inner = evalNode(node.expr, branchVisited);
+        const numRes = cellValToNumber(inner);
+        if (!numRes.ok) return makeError(numRes.error);
+        if (node.op === '-') return { kind: 'number', value: -numRes.value };
+        if (node.op === '%') return { kind: 'number', value: numRes.value / 100 };
+        return { kind: 'number', value: numRes.value };
+      }
+      case 'binary': {
+        const left = evalNode(node.left, branchVisited);
+        if (left.kind === 'error') return left;
+        const right = evalNode(node.right, branchVisited);
+        if (right.kind === 'error') return right;
+
+        if (node.op === '&') {
+          return { kind: 'string', value: cellValToString(left) + cellValToString(right) };
+        }
+        if (['=', '<>', '!=', '<', '<=', '>', '>='].includes(node.op)) {
+          const cmp = compareScalarValues(left, right);
+          if (node.op === '=') return { kind: 'boolean', value: cmp === 0 };
+          if (node.op === '<>' || node.op === '!=') return { kind: 'boolean', value: cmp !== 0 };
+          if (node.op === '<') return { kind: 'boolean', value: cmp < 0 };
+          if (node.op === '<=') return { kind: 'boolean', value: cmp <= 0 };
+          if (node.op === '>') return { kind: 'boolean', value: cmp > 0 };
+          return { kind: 'boolean', value: cmp >= 0 };
+        }
+
+        const ln = cellValToNumber(left);
+        if (!ln.ok) return makeError(ln.error);
+        const rn = cellValToNumber(right);
+        if (!rn.ok) return makeError(rn.error);
+        if (node.op === '+') return { kind: 'number', value: ln.value + rn.value };
+        if (node.op === '-') return { kind: 'number', value: ln.value - rn.value };
+        if (node.op === '*') return { kind: 'number', value: ln.value * rn.value };
+        if (node.op === '/') {
+          if (rn.value === 0) return makeError('#DIV/0!');
+          return { kind: 'number', value: ln.value / rn.value };
+        }
+        if (node.op === '^') {
+          const res = Math.pow(ln.value, rn.value);
+          return Number.isFinite(res) ? { kind: 'number', value: res } : makeError('#NUM!');
+        }
+        return makeError('#ERR');
+      }
+      case 'call':
+        return evalCall(node.name, node.args, branchVisited);
+    }
   };
 
   try {
-    // Handle standalone quoted literal after IF expansion
-    if (/^["'][^"']*["']$/.test(expr)) {
-      return stripQuotes(expr);
-    }
-
-    // Recursively resolve nested function calls from outermost
-    let working = expr;
-    let guard = 0;
-    while (guard++ < 16) {
-      const fnMatch = /\b(IF|ROUND|MARGIN|MARGEN|TAX|IVA|ABS|SQRT|POWER|MOD|LEN|UPPER|LOWER|TRIM|CONCATENATE|LEFT|RIGHT|MID|TODAY|NOW|YEAR|MONTH|DAY|AND|OR|NOT|VALUE|TEXT|PROPER|REPLACE|SUBSTITUTE|VLOOKUP|IFERROR|SUMIF|COUNTIF|AVERAGEIF)\s*\(/i.exec(working);
-      if (!fnMatch) break;
-      const fnName = fnMatch[1].toUpperCase();
-      const openIdx = fnMatch.index + fnMatch[0].length - 1;
-      const closeIdx = findMatchingParen(working, openIdx);
-      if (closeIdx === -1) return '#ERR';
-      const inner = working.slice(openIdx + 1, closeIdx);
-      const args = splitTopLevelArgs(inner);
-      let replacement = '0';
-
-      if (fnName === 'IF') {
-        const [condExpr = '0', trueExpr = '""', falseExpr = '""'] = args;
-        const passed = evaluateCondition(condExpr, cells, visited);
-        const chosen = passed ? trueExpr : falseExpr;
-        const evaluated = evaluateScalarArg(chosen, cells, visited);
-        if (
-          fnMatch.index === 0 &&
-          closeIdx === working.length - 1 &&
-          Number.isNaN(Number(evaluated))
-        ) {
-          return evaluated;
-        }
-        replacement = Number.isFinite(Number(evaluated)) && evaluated.trim() !== ''
-          ? evaluated
-          : `"${evaluated}"`;
-      } else if (fnName === 'ROUND') {
-        const val = Number(evaluateScalarArg(args[0] || '0', cells, visited));
-        const digits = Number(evaluateScalarArg(args[1] || '0', cells, visited));
-        const d = Number.isFinite(digits) ? Math.max(0, Math.min(8, Math.round(digits))) : 0;
-        if (!Number.isFinite(val)) return '#ERR';
-        const factor = Math.pow(10, d);
-        replacement = String(Math.round((val + Number.EPSILON) * factor) / factor);
-      } else if (fnName === 'MARGIN' || fnName === 'MARGEN') {
-        const revenue = Number(evaluateScalarArg(args[0] || '0', cells, visited));
-        const cost = Number(evaluateScalarArg(args[1] || '0', cells, visited));
-        if (!Number.isFinite(revenue) || revenue === 0 || !Number.isFinite(cost)) {
-          replacement = '0';
-        } else {
-          replacement = String(((revenue - cost) / revenue) * 100);
-        }
-      } else if (fnName === 'TAX' || fnName === 'IVA') {
-        const base = Number(evaluateScalarArg(args[0] || '0', cells, visited));
-        const rawRate = args[1] ? Number(evaluateScalarArg(args[1], cells, visited)) : 21;
-        const rate = rawRate > 1 ? rawRate / 100 : rawRate;
-        replacement = Number.isFinite(base) && Number.isFinite(rate) ? String(base * rate) : '0';
-      } else if (fnName === 'ABS') {
-        const n = Number(evaluateScalarArg(args[0] || '0', cells, visited));
-        replacement = Number.isFinite(n) ? String(Math.abs(n)) : '#ERR';
-      } else if (fnName === 'SQRT') {
-        const n = Number(evaluateScalarArg(args[0] || '0', cells, visited));
-        replacement = Number.isFinite(n) && n >= 0 ? String(Math.sqrt(n)) : '#ERR';
-      } else if (fnName === 'POWER') {
-        const base = Number(evaluateScalarArg(args[0] || '0', cells, visited));
-        const exp = Number(evaluateScalarArg(args[1] || '1', cells, visited));
-        replacement = Number.isFinite(base) && Number.isFinite(exp) ? String(Math.pow(base, exp)) : '#ERR';
-      } else if (fnName === 'MOD') {
-        const a = Number(evaluateScalarArg(args[0] || '0', cells, visited));
-        const b = Number(evaluateScalarArg(args[1] || '1', cells, visited));
-        replacement = Number.isFinite(a) && Number.isFinite(b) && b !== 0 ? String(a % b) : '#ERR';
-      } else if (fnName === 'LEN') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        replacement = String(s.length);
-      } else if (fnName === 'UPPER') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        replacement = `"${s.toUpperCase()}"`;
-      } else if (fnName === 'LOWER') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        replacement = `"${s.toLowerCase()}"`;
-      } else if (fnName === 'TRIM') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        replacement = `"${s.trim()}"`;
-      } else if (fnName === 'CONCATENATE') {
-        const joined = args.map((a) => stripQuotes(evaluateScalarArg(a, cells, visited))).join('');
-        replacement = `"${joined}"`;
-      } else if (fnName === 'LEFT') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        const n = Number(evaluateScalarArg(args[1] || '1', cells, visited));
-        replacement = `"${s.slice(0, Math.max(0, n))}"`;
-      } else if (fnName === 'RIGHT') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        const n = Number(evaluateScalarArg(args[1] || '1', cells, visited));
-        replacement = `"${s.slice(-Math.max(0, n))}"`;
-      } else if (fnName === 'MID') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        const start = Number(evaluateScalarArg(args[1] || '1', cells, visited)) - 1;
-        const len = Number(evaluateScalarArg(args[2] || '1', cells, visited));
-        replacement = `"${s.slice(Math.max(0, start), Math.max(0, start) + Math.max(0, len))}"`;
-      } else if (fnName === 'TODAY') {
-        replacement = `"${new Date().toISOString().slice(0, 10)}"`;
-      } else if (fnName === 'NOW') {
-        replacement = `"${new Date().toLocaleString()}"`;
-      } else if (fnName === 'YEAR') {
-        const dStr = evaluateScalarArg(args[0] || '', cells, visited);
-        const yr = new Date(dStr).getFullYear();
-        replacement = Number.isNaN(yr) ? '2026' : String(yr);
-      } else if (fnName === 'MONTH') {
-        const dStr = evaluateScalarArg(args[0] || '', cells, visited);
-        const mo = new Date(dStr).getMonth() + 1;
-        replacement = Number.isNaN(mo) ? '1' : String(mo);
-      } else if (fnName === 'DAY') {
-        const dStr = evaluateScalarArg(args[0] || '', cells, visited);
-        const day = new Date(dStr).getDate();
-        replacement = Number.isNaN(day) ? '1' : String(day);
-      } else if (fnName === 'AND') {
-        const allOk = args.every((a) => evaluateCondition(a, cells, visited));
-        replacement = allOk ? '1' : '0';
-      } else if (fnName === 'OR') {
-        const anyOk = args.some((a) => evaluateCondition(a, cells, visited));
-        replacement = anyOk ? '1' : '0';
-      } else if (fnName === 'NOT') {
-        const ok = evaluateCondition(args[0] || '0', cells, visited);
-        replacement = ok ? '0' : '1';
-      } else if (fnName === 'VALUE') {
-        const n = Number(evaluateScalarArg(args[0] || '0', cells, visited));
-        replacement = Number.isFinite(n) ? String(n) : '0';
-      } else if (fnName === 'TEXT') {
-        const val = evaluateScalarArg(args[0] || '', cells, visited);
-        replacement = `"${val}"`;
-      } else if (fnName === 'PROPER') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        const prop = s.replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.substr(1).toLowerCase());
-        replacement = `"${prop}"`;
-      } else if (fnName === 'REPLACE') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        const start = Number(evaluateScalarArg(args[1] || '1', cells, visited)) - 1;
-        const num = Number(evaluateScalarArg(args[2] || '0', cells, visited));
-        const rep = stripQuotes(evaluateScalarArg(args[3] || '', cells, visited));
-        const res = s.slice(0, Math.max(0, start)) + rep + s.slice(Math.max(0, start) + Math.max(0, num));
-        replacement = `"${res}"`;
-      } else if (fnName === 'SUBSTITUTE') {
-        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
-        const oldS = stripQuotes(evaluateScalarArg(args[1] || '', cells, visited));
-        const newS = stripQuotes(evaluateScalarArg(args[2] || '', cells, visited));
-        const res = oldS ? s.split(oldS).join(newS) : s;
-        replacement = `"${res}"`;
-      } else if (fnName === 'IFERROR') {
-        const val = evaluateScalarArg(args[0] || '', cells, visited);
-        const fallback = evaluateScalarArg(args[1] || '', cells, visited);
-        const resolvedVal = !val || val === '#ERR' ? fallback : val;
-        replacement = Number.isFinite(Number(resolvedVal)) && resolvedVal.trim() !== ''
-          ? resolvedVal
-          : `"${resolvedVal}"`;
-      } else if (fnName === 'VLOOKUP') {
-        const lookupVal = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited)).toLowerCase();
-        const rangeStr = args[1] || '';
-        const colIdx = Number(evaluateScalarArg(args[2] || '2', cells, visited)) - 1;
-        const parts = rangeStr.split(':');
-        if (parts.length !== 2) {
-          replacement = '"#ERR"';
-        } else {
-          const s = cellRefToCoords(parts[0]);
-          const e = cellRefToCoords(parts[1]);
-          let found = '';
-          if (s && e) {
-            for (let r = Math.min(s.r, e.r); r <= Math.max(s.r, e.r); r++) {
-              const firstKey = coordsToCellRef(r, s.c);
-              const cellVal = stripQuotes(evaluateSheetCell(cells[firstKey], cells, visited)).toLowerCase();
-              if (cellVal === lookupVal) {
-                const targetKey = coordsToCellRef(r, s.c + Math.max(0, colIdx));
-                found = evaluateSheetCell(cells[targetKey], cells, visited);
-                break;
-              }
-            }
-          }
-          replacement = found !== '' ? (Number.isFinite(Number(found)) ? found : `"${found}"`) : '"#N/A"';
-        }
-      } else if (fnName === 'SUMIF') {
-        const rangeStr = args[0] || '';
-        const criteria = stripQuotes(evaluateScalarArg(args[1] || '', cells, visited));
-        const sumRangeStr = args[2] || rangeStr;
-        const parts = rangeStr.split(':');
-        if (parts.length !== 2) {
-          replacement = '0';
-        } else {
-          const s = cellRefToCoords(parts[0]);
-          const e = cellRefToCoords(parts[1]);
-          const sumParts = sumRangeStr.split(':');
-          const ss = cellRefToCoords(sumParts[0]) || s;
-          let sum = 0;
-          if (s && e && ss) {
-            const rMin = Math.min(s.r, e.r);
-            const rMax = Math.max(s.r, e.r);
-            const cMin = Math.min(s.c, e.c);
-            const cMax = Math.max(s.c, e.c);
-            for (let r = rMin; r <= rMax; r++) {
-              for (let c = cMin; c <= cMax; c++) {
-                const key = coordsToCellRef(r, c);
-                const val = evaluateSheetCell(cells[key], cells, visited);
-                const offsetR = r - rMin;
-                const offsetC = c - cMin;
-                const sumKey = coordsToCellRef(ss.r + offsetR, ss.c + offsetC);
-                const sumVal = Number(evaluateSheetCell(cells[sumKey], cells, visited));
-                const match = evaluateCondition(`${JSON.stringify(val)}${criteria}`, cells, visited) || (val.toLowerCase() === criteria.toLowerCase()) || (Number(val) === Number(criteria));
-                if (match && Number.isFinite(sumVal)) {
-                  sum += sumVal;
-                }
-              }
-            }
-          }
-          replacement = String(sum);
-        }
-      } else if (fnName === 'COUNTIF') {
-        const rangeStr = args[0] || '';
-        const criteria = stripQuotes(evaluateScalarArg(args[1] || '', cells, visited));
-        const parts = rangeStr.split(':');
-        if (parts.length !== 2) {
-          replacement = '0';
-        } else {
-          const s = cellRefToCoords(parts[0]);
-          const e = cellRefToCoords(parts[1]);
-          let count = 0;
-          if (s && e) {
-            for (let r = Math.min(s.r, e.r); r <= Math.max(s.r, e.r); r++) {
-              for (let c = Math.min(s.c, e.c); c <= Math.max(s.c, e.c); c++) {
-                const key = coordsToCellRef(r, c);
-                const val = evaluateSheetCell(cells[key], cells, visited);
-                const match = (val.toLowerCase() === criteria.toLowerCase()) || (Number(val) === Number(criteria));
-                if (match) count++;
-              }
-            }
-          }
-          replacement = String(count);
-        }
-      } else if (fnName === 'AVERAGEIF') {
-        const rangeStr = args[0] || '';
-        const criteria = stripQuotes(evaluateScalarArg(args[1] || '', cells, visited));
-        const avgRangeStr = args[2] || rangeStr;
-        const parts = rangeStr.split(':');
-        if (parts.length !== 2) {
-          replacement = '0';
-        } else {
-          const s = cellRefToCoords(parts[0]);
-          const e = cellRefToCoords(parts[1]);
-          const avgParts = avgRangeStr.split(':');
-          const ss = cellRefToCoords(avgParts[0]) || s;
-          let sum = 0;
-          let count = 0;
-          if (s && e && ss) {
-            const rMin = Math.min(s.r, e.r);
-            const rMax = Math.max(s.r, e.r);
-            const cMin = Math.min(s.c, e.c);
-            const cMax = Math.max(s.c, e.c);
-            for (let r = rMin; r <= rMax; r++) {
-              for (let c = cMin; c <= cMax; c++) {
-                const key = coordsToCellRef(r, c);
-                const val = evaluateSheetCell(cells[key], cells, visited);
-                const offsetR = r - rMin;
-                const offsetC = c - cMin;
-                const avgKey = coordsToCellRef(ss.r + offsetR, ss.c + offsetC);
-                const avgVal = Number(evaluateSheetCell(cells[avgKey], cells, visited));
-                const match = (val.toLowerCase() === criteria.toLowerCase()) || (Number(val) === Number(criteria));
-                if (match && Number.isFinite(avgVal)) {
-                  sum += avgVal;
-                  count++;
-                }
-              }
-            }
-          }
-          replacement = count === 0 ? '0' : String(sum / count);
-        }
-      }
-
-      working = working.slice(0, fnMatch.index) + replacement + working.slice(closeIdx + 1);
-    }
-
-    // If working resolved cleanly to a single quoted string
-    if (/^["'][^"']*["']$/.test(working.trim())) {
-      return stripQuotes(working.trim());
-    }
-
-    // Aggregate range functions
-    let transformed = working.replace(
-      /\b(SUM|AVERAGE|AVG|MIN|MAX|COUNT)\s*\(\s*([A-Z]+\d+)\s*:\s*([A-Z]+\d+)\s*\)/gi,
-      (_m, fn: string, a: string, b: string) => {
-        const nums = expandRange(a, b);
-        const upper = fn.toUpperCase();
-        if (upper === 'COUNT') return String(nums.length);
-        if (nums.length === 0) return '0';
-        if (upper === 'SUM') return String(nums.reduce((acc, x) => acc + x, 0));
-        if (upper === 'AVERAGE' || upper === 'AVG')
-          return String(nums.reduce((acc, x) => acc + x, 0) / nums.length);
-        if (upper === 'MIN') return String(Math.min(...nums));
-        if (upper === 'MAX') return String(Math.max(...nums));
-        return '0';
-      }
-    );
-
-    // Comma-separated scalar aggregates e.g. SUM(A1,B1,C1) or MIN(10, 20)
-    transformed = transformed.replace(
-      /\b(SUM|AVERAGE|AVG|MIN|MAX|COUNT)\s*\(([^():]+)\)/gi,
-      (_m, fn: string, innerArgs: string) => {
-        const nums = splitTopLevelArgs(innerArgs)
-          .map((arg) => Number(evaluateScalarArg(arg, cells, visited)))
-          .filter((n) => Number.isFinite(n));
-        const upper = fn.toUpperCase();
-        if (upper === 'COUNT') return String(nums.length);
-        if (nums.length === 0) return '0';
-        if (upper === 'SUM') return String(nums.reduce((acc, x) => acc + x, 0));
-        if (upper === 'AVERAGE' || upper === 'AVG')
-          return String(nums.reduce((acc, x) => acc + x, 0) / nums.length);
-        if (upper === 'MIN') return String(Math.min(...nums));
-        if (upper === 'MAX') return String(Math.max(...nums));
-        return '0';
-      }
-    );
-
-    transformed = transformed.replace(/\b([A-Z]+\d+)\b/gi, (_m, ref: string) => {
-      const upper = ref.toUpperCase();
-      if (visited.has(upper)) return '0';
-      const subVisited = new Set(visited);
-      subVisited.add(upper);
-      const val = evaluateSheetCell(cells[upper], cells, subVisited);
-      const n = Number(val);
-      return Number.isFinite(n) && val.trim() !== '' ? String(n) : '0';
-    });
-
-    if (!/^[0-9+\-*/().\s]+$/.test(transformed)) {
-      if (/^["'][^"']*["']$/.test(transformed.trim())) return stripQuotes(transformed.trim());
-      return '#ERR';
-    }
-    const result = Function(`"use strict"; return (${transformed})`)();
-    if (typeof result === 'number' && Number.isFinite(result)) {
-      return formatFormulaNumber(result);
-    }
-    return '#ERR';
+    const tokens = tokenizeFormula(expr);
+    if (typeof tokens === 'string') return tokens;
+    const parser = new FormulaParser(tokens);
+    const ast = parser.parse();
+    if (typeof ast === 'string') return ast;
+    const result = evalNode(ast, rootVisited);
+    return cellValToString(result);
   } catch {
     return '#ERR';
   }
+}
+
+export interface SheetFormulaDiagnostic {
+  cellRef: string;
+  raw: string;
+  error: SpreadsheetErrorCode;
+}
+
+export function collectSheetFormulaErrors(
+  cells: Record<string, string>,
+  aiOverrides?: Record<string, string>,
+  options?: Pick<EvaluateCellOptions, 'maxRows' | 'maxCols'>
+): SheetFormulaDiagnostic[] {
+  if (!cells || typeof cells !== 'object') return [];
+  const diagnostics: SheetFormulaDiagnostic[] = [];
+  for (const [ref, raw] of Object.entries(cells)) {
+    if (typeof raw !== 'string' || !raw.startsWith('=')) continue;
+    const evaluated = evaluateSheetCell(raw, cells, undefined, aiOverrides, {
+      ...options,
+      currentCell: ref,
+    });
+    if (isSpreadsheetErrorToken(evaluated)) {
+      diagnostics.push({ cellRef: ref, raw, error: evaluated });
+    }
+  }
+  diagnostics.sort((a, b) => {
+    const ca = cellRefToCoords(a.cellRef) || { r: 0, c: 0 };
+    const cb = cellRefToCoords(b.cellRef) || { r: 0, c: 0 };
+    return ca.r !== cb.r ? ca.r - cb.r : ca.c - cb.c;
+  });
+  return diagnostics;
 }
 
 export function formatCellDisplayValue(
@@ -621,14 +2647,94 @@ export function formatCellDisplayValue(
   return evaluated;
 }
 
+/**
+ * Replaces cell references inside a formula string while leaving quoted string literals intact.
+ */
+function mapFormulaCellTokens(
+  raw: string,
+  mapper: (token: string, parts: ParsedCellRefParts, rangePeerParts?: ParsedCellRefParts | null) => string
+): string {
+  if (!raw || !raw.startsWith('=')) return raw;
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+      const closeQ = ch === '“' ? '”' : ch === '‘' ? '’' : ch;
+      let j = i + 1;
+      while (j < raw.length) {
+        if (raw[j] === closeQ || (ch === '“' && raw[j] === '"') || (ch === '‘' && raw[j] === "'")) {
+          if (raw[j + 1] === raw[j]) {
+            j += 2;
+            continue;
+          }
+          j++;
+          break;
+        }
+        j++;
+      }
+      out += raw.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (ch === '$' || /[A-Za-z]/.test(ch)) {
+      const slice = raw.slice(i);
+      const rangeMatch = /^(\$?[A-Za-z]+\$?\d+)\s*:\s*(\$?[A-Za-z]+\$?\d+)(?!\s*\(|[A-Za-z0-9_])/.exec(slice);
+      if (rangeMatch) {
+        const p1 = parseCellRefParts(rangeMatch[1]);
+        const p2 = parseCellRefParts(rangeMatch[2]);
+        if (p1 && p2) {
+          out += `${mapper(rangeMatch[1], p1, p2)}:${mapper(rangeMatch[2], p2, p1)}`;
+          i += rangeMatch[0].length;
+          continue;
+        }
+      }
+      const cellMatch = /^(\$?[A-Za-z]+\$?\d+)(?!\s*\(|[A-Za-z0-9_])/.exec(slice);
+      if (cellMatch) {
+        const prev = i > 0 ? raw[i - 1] : '';
+        if (!/[A-Za-z0-9_.]/.test(prev)) {
+          const p = parseCellRefParts(cellMatch[1]);
+          if (p) {
+            out += mapper(cellMatch[1], p, null);
+            i += cellMatch[1].length;
+            continue;
+          }
+        }
+      }
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 export function shiftFormulaReferences(raw: string, dCol: number, dRow: number): string {
   if (!raw || !raw.startsWith('=')) return raw;
-  return raw.replace(/\b([A-Z]+)(\d+)\b/gi, (full, colStr: string, rowStr: string) => {
-    const coords = cellRefToCoords(`${colStr}${rowStr}`);
-    if (!coords) return full;
-    const nextC = Math.max(0, coords.c + dCol);
-    const nextR = Math.max(0, coords.r + dRow);
-    return coordsToCellRef(nextR, nextC);
+  return mapFormulaCellTokens(raw, (_tok, parts) => {
+    const nextC = parts.lockCol ? parts.c : Math.max(0, parts.c + dCol);
+    const nextR = parts.lockRow ? parts.r : Math.max(0, parts.r + dRow);
+    return `${parts.lockCol ? '$' : ''}${colIndexToName(nextC)}${parts.lockRow ? '$' : ''}${nextR + 1}`;
+  });
+}
+
+function relocateFormulaReferencesForMove(
+  raw: string,
+  fromRange: NormalizedRange,
+  dCol: number,
+  dRow: number
+): string {
+  if (!raw || !raw.startsWith('=')) return raw;
+  return mapFormulaCellTokens(raw, (tok, parts, rangePeerParts) => {
+    const selfInside = isCoordsInRange(parts.r, parts.c, fromRange);
+    if (rangePeerParts) {
+      const peerInside = isCoordsInRange(rangePeerParts.r, rangePeerParts.c, fromRange);
+      if (!(selfInside && peerInside)) return tok;
+    } else if (!selfInside) {
+      return tok;
+    }
+    const nextC = Math.max(0, parts.c + dCol);
+    const nextR = Math.max(0, parts.r + dRow);
+    return `${parts.lockCol ? '$' : ''}${colIndexToName(nextC)}${parts.lockRow ? '$' : ''}${nextR + 1}`;
   });
 }
 
@@ -637,8 +2743,17 @@ export function applyRangeOperation(
   fromRange: NormalizedRange,
   targetStartRef: string,
   mode: 'copy' | 'move'
-): Pick<SpreadsheetSheet, 'cells' | 'styles'> {
-  const targetStart = cellRefToCoords(targetStartRef) || { r: 0, c: 0 };
+): Pick<SpreadsheetSheet, 'cells' | 'styles' | 'mergedRanges'> & {
+  rows?: number;
+  cols?: number;
+} {
+  const rowSpan = fromRange.endRow - fromRange.startRow;
+  const colSpan = fromRange.endCol - fromRange.startCol;
+  const rawTarget = cellRefToCoords(targetStartRef) || { r: 0, c: 0 };
+  const targetStart = {
+    r: Math.max(0, rawTarget.r),
+    c: Math.max(0, Math.min(25 - colSpan, rawTarget.c)),
+  };
   const dRow = targetStart.r - fromRange.startRow;
   const dCol = targetStart.c - fromRange.startCol;
 
@@ -670,6 +2785,13 @@ export function applyRangeOperation(
       delete nextCells[oldRef];
       delete nextStyles[oldRef];
     }
+
+    // Realign formulas outside the moved range that point inside the moved range
+    for (const [cellKey, cellRaw] of Object.entries(nextCells)) {
+      if (cellRaw && cellRaw.startsWith('=')) {
+        nextCells[cellKey] = relocateFormulaReferencesForMove(cellRaw, fromRange, dCol, dRow);
+      }
+    }
   }
 
   for (const item of snapshotEntries) {
@@ -686,7 +2808,57 @@ export function applyRangeOperation(
     }
   }
 
-  return { cells: nextCells, styles: nextStyles };
+  // Keep merged ranges aligned when moving/copying
+  let nextMerged = sheet.mergedRanges ? sheet.mergedRanges.map((mr) => ({ ...mr })) : [];
+  if (mode === 'move' && nextMerged.length > 0) {
+    const destRange: NormalizedRange = {
+      startRow: targetStart.r,
+      endRow: targetStart.r + rowSpan,
+      startCol: targetStart.c,
+      endCol: targetStart.c + colSpan,
+    };
+    nextMerged = nextMerged
+      .map((mr) => {
+        const insideSource =
+          mr.startRow >= fromRange.startRow &&
+          mr.endRow <= fromRange.endRow &&
+          mr.startCol >= fromRange.startCol &&
+          mr.endCol <= fromRange.endCol;
+        if (insideSource) {
+          return {
+            ...mr,
+            startRow: mr.startRow + dRow,
+            endRow: mr.endRow + dRow,
+            startCol: mr.startCol + dCol,
+            endCol: mr.endCol + dCol,
+          };
+        }
+        return mr;
+      })
+      .filter((mr, idx, arr) => {
+        // Drop overwritten non-moved merges overlapping destination
+        const overlapsDest =
+          !(
+            mr.endRow < destRange.startRow ||
+            mr.startRow > destRange.endRow ||
+            mr.endCol < destRange.startCol ||
+            mr.startCol > destRange.endCol
+          );
+        if (!overlapsDest) return true;
+        return arr.findIndex((x) => x.id === mr.id) === idx;
+      });
+  }
+
+  const requiredRows = Math.max(sheet.rows || 101, targetStart.r + rowSpan + 1);
+  const requiredCols = Math.min(26, Math.max(sheet.cols || 10, targetStart.c + colSpan + 1));
+
+  return {
+    cells: nextCells,
+    styles: nextStyles,
+    mergedRanges: nextMerged,
+    rows: requiredRows,
+    cols: requiredCols,
+  };
 }
 
 export function deleteRangeCells(
@@ -1144,7 +3316,6 @@ export function computeMindMapBoundingBox(
   for (const n of nodes) {
     const hw = Math.max(40, (n.width || 140) / 2);
     const hh = Math.max(20, (n.height || 48) / 2);
-    // Account for rotation margin cleanly
     const margin = Math.abs(n.rotation || 0) > 1 ? Math.max(hw, hh) * 0.25 : 0;
     minX = Math.min(minX, n.x - hw - margin);
     maxX = Math.max(maxX, n.x + hw + margin);

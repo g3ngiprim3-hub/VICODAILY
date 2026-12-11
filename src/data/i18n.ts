@@ -321,6 +321,34 @@ export interface Translations {
     accountTitle: string;
     switchAccount: string;
   };
+  attachments: {
+    title: string;
+    attachImage: string;
+    attachPdf: string;
+    recordVoice: string;
+    stopRecording: string;
+    uploadAudio: string;
+    addLink: string;
+    urlPlaceholder: string;
+    linkTitlePlaceholder: string;
+    confirmLink: string;
+    preview: string;
+    download: string;
+    openLink: string;
+    remove: string;
+    retrySync: string;
+    statusLocal: string;
+    statusSynced: string;
+    statusPending: string;
+    statusError: string;
+    loading: string;
+    empty: string;
+    recording: string;
+    compressing: string;
+    compressedBadge: string;
+    errMicUnavailable: string;
+    errMicDenied: string;
+  };
 }
 
 export const I18N: Record<LangCode, Translations> = {
@@ -645,6 +673,34 @@ export const I18N: Record<LangCode, Translations> = {
       accountTitle: 'Cuenta y Pantalla de Bienvenida',
       switchAccount: 'Volver a pantalla de acceso',
     },
+    attachments: {
+      title: 'Adjuntos',
+      attachImage: 'Imagen',
+      attachPdf: 'PDF ligero',
+      recordVoice: 'Nota de voz',
+      stopRecording: 'Detener',
+      uploadAudio: 'Subir audio',
+      addLink: 'Enlace',
+      urlPlaceholder: 'https://ejemplo.com/recurso',
+      linkTitlePlaceholder: 'Título opcional del enlace',
+      confirmLink: 'Añadir',
+      preview: 'Vista previa',
+      download: 'Descargar',
+      openLink: 'Abrir enlace',
+      remove: 'Quitar',
+      retrySync: 'Reintentar sync',
+      statusLocal: 'Local',
+      statusSynced: 'Sincronizado',
+      statusPending: 'Pendiente',
+      statusError: 'Error',
+      loading: 'Procesando adjuntos en IndexedDB…',
+      empty: 'Sin adjuntos todavía. Añade una imagen comprimida, PDF ligero, nota de voz o enlace.',
+      recording: 'Grabando nota de voz…',
+      compressing: 'Comprimiendo imagen…',
+      compressedBadge: 'Comprimida',
+      errMicUnavailable: 'El micrófono o la grabación de voz no están disponibles en este navegador.',
+      errMicDenied: 'Permiso de micrófono denegado. Habilítalo para grabar notas de voz.',
+    },
   },
   en: {
     brand: 'VICO DAILY',
@@ -967,6 +1023,34 @@ export const I18N: Record<LangCode, Translations> = {
       accountTitle: 'Account & Welcome Screen',
       switchAccount: 'Return to sign-in screen',
     },
+    attachments: {
+      title: 'Attachments',
+      attachImage: 'Image',
+      attachPdf: 'Light PDF',
+      recordVoice: 'Voice note',
+      stopRecording: 'Stop',
+      uploadAudio: 'Upload audio',
+      addLink: 'Link',
+      urlPlaceholder: 'https://example.com/resource',
+      linkTitlePlaceholder: 'Optional link title',
+      confirmLink: 'Add',
+      preview: 'Preview',
+      download: 'Download',
+      openLink: 'Open link',
+      remove: 'Remove',
+      retrySync: 'Retry sync',
+      statusLocal: 'Local',
+      statusSynced: 'Synced',
+      statusPending: 'Pending',
+      statusError: 'Error',
+      loading: 'Processing attachments in IndexedDB…',
+      empty: 'No attachments yet. Add a compressed image, light PDF, voice note, or link.',
+      recording: 'Recording voice note…',
+      compressing: 'Compressing image…',
+      compressedBadge: 'Compressed',
+      errMicUnavailable: 'Microphone recording is unavailable in this browser.',
+      errMicDenied: 'Microphone permission denied. Enable it to record voice notes.',
+    },
   },
   zh: {
     brand: 'VICO DAILY',
@@ -1288,6 +1372,34 @@ export const I18N: Record<LangCode, Translations> = {
       restoreCreated: '恢复点已保存至本地 IndexedDB。',
       accountTitle: '账号与欢迎页',
       switchAccount: '返回登录欢迎页',
+    },
+    attachments: {
+      title: '附件',
+      attachImage: '图片',
+      attachPdf: '轻量 PDF',
+      recordVoice: '语音笔记',
+      stopRecording: '停止',
+      uploadAudio: '上传音频',
+      addLink: '链接',
+      urlPlaceholder: 'https://example.com/resource',
+      linkTitlePlaceholder: '链接标题（可选）',
+      confirmLink: '添加',
+      preview: '预览',
+      download: '下载',
+      openLink: '打开链接',
+      remove: '移除',
+      retrySync: '重试同步',
+      statusLocal: '本地',
+      statusSynced: '已同步',
+      statusPending: '待同步',
+      statusError: '错误',
+      loading: '正在本地 IndexedDB 处理附件…',
+      empty: '暂无附件。可添加压缩图片、轻量 PDF、语音笔记或网页链接。',
+      recording: '正在录制语音笔记…',
+      compressing: '正在压缩图片…',
+      compressedBadge: '已压缩',
+      errMicUnavailable: '当前浏览器不支持麦克风录音。',
+      errMicDenied: '麦克风权限被拒绝，请开启后录制语音笔记。',
     },
   },
 };

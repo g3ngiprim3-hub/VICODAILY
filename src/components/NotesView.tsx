@@ -1,21 +1,26 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
-  Download,
   Edit3,
   Eye,
   EyeOff,
-  FileText,
   Layers,
-  Paperclip,
   Pin,
   Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
-import type { NoteAttachment, NoteColorId, NoteItem, ThemeId } from '../types';
+import type {
+  AttachmentSyncStatus,
+  LangCode,
+  NoteAttachment,
+  NoteColorId,
+  NoteItem,
+  ThemeId,
+} from '../types';
 import type { Translations } from '../data/i18n';
 import { generateId } from '../utils/core';
+import { AttachmentsPanel } from './AttachmentsPanel';
 
 export const NOTE_COLORS: Record<
   NoteColorId,
@@ -62,32 +67,42 @@ const CATEGORIES = ['Trabajo', 'Producto', 'Personal', 'Ideas', 'Privado'];
 
 interface NotesViewProps {
   t: Translations;
+  lang: LangCode;
   theme: ThemeId;
   notes: NoteItem[];
   showAllFloating: boolean;
   canEdit: boolean;
+  canSyncCloud?: boolean;
+  defaultAttachmentStatus?: AttachmentSyncStatus;
+  isAttachmentsLoading?: boolean;
   focusedNoteId: string | null;
   onClearFocus: () => void;
   onSaveNote: (note: NoteItem) => void;
   onDeleteNote: (id: string) => void;
   onToggleFloat: (id: string) => void;
   onToggleAllFloating: () => void;
+  onRetryAttachmentSync?: () => void;
   onNotify: (msg: string) => void;
   onHaptic: () => void;
 }
 
 export const NotesView: React.FC<NotesViewProps> = ({
   t,
+  lang,
   theme,
   notes,
   showAllFloating,
   canEdit,
+  canSyncCloud = false,
+  defaultAttachmentStatus = 'local',
+  isAttachmentsLoading = false,
   focusedNoteId,
   onClearFocus,
   onSaveNote,
   onDeleteNote,
   onToggleFloat,
   onToggleAllFloating,
+  onRetryAttachmentSync,
   onNotify,
   onHaptic,
 }) => {
@@ -106,7 +121,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [date, setDate] = useState('');
   const [attachments, setAttachments] = useState<NoteAttachment[]>([]);
   const [formError, setFormError] = useState('');
-  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const openNew = () => {
     onHaptic();
@@ -137,29 +151,6 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setFormError('');
     setIsComposerOpen(true);
     if (focusedNoteId === note.id) onClearFocus();
-  };
-
-  const handleFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    files.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          setAttachments((prev) => [
-            ...prev,
-            {
-              id: generateId('att'),
-              name: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              size: file.size,
-              dataUrl: reader.result as string,
-            },
-          ]);
-        }
-      };
-      reader.readAsDataURL(file);
-    });
-    e.target.value = '';
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -303,42 +294,23 @@ export const NotesView: React.FC<NotesViewProps> = ({
           {note.content}
         </p>
 
-        {/* Attachments preview & download */}
-        {note.attachments && note.attachments.length > 0 && (
-          <div className="space-y-2 pt-1">
-            {note.attachments.map((att) =>
-              att.mimeType.startsWith('image/') ? (
-                <div key={att.id} className="relative rounded-xl overflow-hidden border border-black/10">
-                  <img
-                    src={att.dataUrl}
-                    alt={att.name}
-                    className="w-full max-h-40 object-cover"
-                  />
-                  <a
-                    href={att.dataUrl}
-                    download={att.name}
-                    aria-label={`Download ${att.name}`}
-                    className="absolute bottom-2 right-2 p-1.5 rounded-lg bg-black/65 text-white hover:bg-black/85"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                  </a>
-                </div>
-              ) : (
-                <a
-                  key={att.id}
-                  href={att.dataUrl}
-                  download={att.name}
-                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs border border-black/10 bg-black/5 dark:bg-white/5 hover:opacity-80"
-                >
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    <FileText className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{att.name}</span>
-                  </span>
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                </a>
-              )
-            )}
-          </div>
+        {/* Attachments preview & status */}
+        {(isAttachmentsLoading || (note.attachments && note.attachments.length > 0)) && (
+          <AttachmentsPanel
+            t={t}
+            lang={lang}
+            targetType="note"
+            attachments={note.attachments || []}
+            mode="view"
+            compact
+            canEdit={false}
+            isLoading={isAttachmentsLoading}
+            defaultSyncStatus={defaultAttachmentStatus}
+            canSyncCloud={canSyncCloud}
+            onRetrySync={onRetryAttachmentSync}
+            onNotify={onNotify}
+            onHaptic={onHaptic}
+          />
         )}
 
         {/* Card Action Footer */}
@@ -668,7 +640,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               }}
             />
 
-            {/* 5 Elegant Colors + Pin + Attach */}
+            {/* 5 Elegant Colors + Pin */}
             <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
               <div className="flex items-center gap-2" role="radiogroup" aria-label="Note color">
                 {(Object.keys(NOTE_COLORS) as NoteColorId[]).map((cid) => (
@@ -687,62 +659,37 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 ))}
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPinned((p) => !p)}
-                  aria-pressed={pinned}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer"
-                  style={
-                    pinned
-                      ? { background: 'var(--vico-accent-soft)', borderColor: 'var(--vico-accent)', color: 'var(--vico-accent)' }
-                      : { borderColor: 'var(--vico-border)' }
-                  }
-                >
-                  <Pin className="w-3.5 h-3.5" />
-                  <span>{t.notes.pinnedSection}</span>
-                </button>
-
-                <input
-                  ref={fileRef}
-                  type="file"
-                  multiple
-                  onChange={handleFiles}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer"
-                  style={{ borderColor: 'var(--vico-border)' }}
-                >
-                  <Paperclip className="w-3.5 h-3.5" />
-                  <span>{t.notes.attachFile}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setPinned((p) => !p)}
+                aria-pressed={pinned}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer"
+                style={
+                  pinned
+                    ? { background: 'var(--vico-accent-soft)', borderColor: 'var(--vico-accent)', color: 'var(--vico-accent)' }
+                    : { borderColor: 'var(--vico-border)' }
+                }
+              >
+                <Pin className="w-3.5 h-3.5" />
+                <span>{t.notes.pinnedSection}</span>
+              </button>
             </div>
 
-            {attachments.length > 0 && (
-              <div className="space-y-1.5">
-                {attachments.map((att) => (
-                  <div
-                    key={att.id}
-                    className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-lg text-xs border"
-                    style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
-                  >
-                    <span className="truncate">{att.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
-                      aria-label={`Remove ${att.name}`}
-                      className="text-rose-500 hover:underline cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+            <AttachmentsPanel
+              t={t}
+              lang={lang}
+              targetType="note"
+              attachments={attachments}
+              mode="edit"
+              canEdit={canEdit}
+              isLoading={isAttachmentsLoading}
+              defaultSyncStatus={defaultAttachmentStatus}
+              canSyncCloud={canSyncCloud}
+              onChange={setAttachments}
+              onRetrySync={onRetryAttachmentSync}
+              onNotify={onNotify}
+              onHaptic={onHaptic}
+            />
 
             <div className="flex justify-end gap-2 pt-2 border-t" style={{ borderColor: 'var(--vico-border)' }}>
               <button

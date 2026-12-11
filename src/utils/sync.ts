@@ -213,6 +213,25 @@ export function mergeLocalAndCloudSnapshots(
     }
 
     const mergedMap = new Map<string, Record<string, unknown> & { id: string }>();
+    const attachmentBundles = new Map<string, { updatedAt: number; attachments: NoteAttachment[] }>();
+
+    if (store === 'reminders' || store === 'alarms') {
+      for (const [remoteId, remoteRec] of remoteMap.entries()) {
+        if (remoteId.startsWith('att_') && remoteRec.payload) {
+          const targetId =
+            typeof remoteRec.payload.targetId === 'string'
+              ? remoteRec.payload.targetId
+              : remoteId.slice(4);
+          const atts = Array.isArray(remoteRec.payload.attachments)
+            ? (remoteRec.payload.attachments as NoteAttachment[])
+            : [];
+          attachmentBundles.set(targetId, {
+            updatedAt: remoteRec.clientUpdatedAt || getRecordTimestamp(remoteRec.payload),
+            attachments: atts,
+          });
+        }
+      }
+    }
 
     for (const localItem of localList) {
       if (!localItem || typeof localItem.id !== 'string') continue;
@@ -239,11 +258,37 @@ export function mergeLocalAndCloudSnapshots(
     }
 
     for (const [remoteId, remoteRec] of remoteMap.entries()) {
+      if ((store === 'reminders' || store === 'alarms') && remoteId.startsWith('att_')) {
+        continue;
+      }
       if (!mergedMap.has(remoteId) && remoteRec.payload) {
         mergedMap.set(remoteId, {
           ...(remoteRec.payload as Record<string, unknown>),
           id: remoteId,
         });
+      }
+    }
+
+    if (attachmentBundles.size > 0) {
+      for (const [targetId, bundle] of attachmentBundles.entries()) {
+        const target = mergedMap.get(targetId);
+        if (!target) continue;
+        const localAtts = Array.isArray(target.attachments)
+          ? (target.attachments as NoteAttachment[])
+          : [];
+        const localAttMaxTs = localAtts.reduce(
+          (max, a) => Math.max(max, a.updatedAt || a.createdAt || 0),
+          0
+        );
+        if (bundle.updatedAt > localAttMaxTs || localAtts.length === 0) {
+          mergedMap.set(targetId, {
+            ...target,
+            attachments: bundle.attachments.map((a) => ({
+              ...a,
+              syncStatus: a.syncStatus || 'synced',
+            })),
+          });
+        }
       }
     }
 

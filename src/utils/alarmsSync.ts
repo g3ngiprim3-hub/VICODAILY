@@ -280,9 +280,14 @@ export function loadAlarmsLocalBackup(): AlarmLocalBackupPayload {
 export function saveAlarmsLocalBackup(alarms: AlarmItem[], reminders: ReminderItem[]): void {
   if (typeof localStorage === 'undefined') return;
   try {
+    const stripAtts = <T extends { attachments?: unknown }>(item: T): T => {
+      if (!item.attachments) return item;
+      const { attachments: _omitted, ...rest } = item;
+      return rest as T;
+    };
     const payload: AlarmLocalBackupPayload = {
-      alarms,
-      reminders,
+      alarms: alarms.map(stripAtts),
+      reminders: reminders.map(stripAtts),
       updatedAt: Date.now(),
     };
     localStorage.setItem(ALARMS_LOCAL_BACKUP_KEY, JSON.stringify(payload));
@@ -317,8 +322,13 @@ function savePendingAlarmOps(ops: PendingAlarmSyncOp[]): void {
 }
 
 export function enqueuePendingAlarmOp(op: PendingAlarmSyncOp): void {
-  const current = loadPendingAlarmOps().filter((entry) => !(entry.id === op.id && entry.kind === op.kind));
-  current.push(op);
+  let cleanOp = op;
+  if (op.item && 'attachments' in op.item && op.item.attachments) {
+    const { attachments: _omitted, ...rest } = op.item;
+    cleanOp = { ...op, item: rest as AlarmItem | ReminderItem };
+  }
+  const current = loadPendingAlarmOps().filter((entry) => !(entry.id === cleanOp.id && entry.kind === cleanOp.kind));
+  current.push(cleanOp);
   savePendingAlarmOps(current);
 }
 
@@ -347,7 +357,10 @@ export function reconcileLocalAlarmSources(
     if (!b?.id || pendingDeletes.has(`alarm:${b.id}`)) continue;
     const existing = alarmMap.get(b.id);
     if (!existing || getAlarmUpdatedAt(b) > getAlarmUpdatedAt(existing)) {
-      alarmMap.set(b.id, b);
+      alarmMap.set(b.id, {
+        ...b,
+        ...(existing?.attachments && !b.attachments ? { attachments: existing.attachments } : {}),
+      });
       changedFromBackup = true;
     }
   }
@@ -360,7 +373,10 @@ export function reconcileLocalAlarmSources(
     if (!b?.id || pendingDeletes.has(`reminder:${b.id}`)) continue;
     const existing = reminderMap.get(b.id);
     if (!existing || getAlarmUpdatedAt(b) > getAlarmUpdatedAt(existing)) {
-      reminderMap.set(b.id, b);
+      reminderMap.set(b.id, {
+        ...b,
+        ...(existing?.attachments && !b.attachments ? { attachments: existing.attachments } : {}),
+      });
       changedFromBackup = true;
     }
   }
@@ -450,7 +466,12 @@ export function resolveAlarmsByUpdatedAt(params: {
       const localAlarm = alarmMap.get(remoteAlarm.id);
       const localTs = getAlarmUpdatedAt(localAlarm);
       if (!localAlarm || remote.updatedAt > localTs) {
-        alarmMap.set(remoteAlarm.id, remoteAlarm);
+        alarmMap.set(remoteAlarm.id, {
+          ...remoteAlarm,
+          ...(localAlarm?.attachments?.length && !remoteAlarm.attachments?.length
+            ? { attachments: localAlarm.attachments }
+            : {}),
+        });
         changedLocal = true;
       } else if (localTs > remote.updatedAt) {
         alarmsToPush.push(localAlarm);
@@ -460,7 +481,12 @@ export function resolveAlarmsByUpdatedAt(params: {
       const localRem = reminderMap.get(remoteRem.id);
       const localTs = getAlarmUpdatedAt(localRem);
       if (!localRem || remote.updatedAt > localTs) {
-        reminderMap.set(remoteRem.id, remoteRem);
+        reminderMap.set(remoteRem.id, {
+          ...remoteRem,
+          ...(localRem?.attachments?.length && !remoteRem.attachments?.length
+            ? { attachments: localRem.attachments }
+            : {}),
+        });
         changedLocal = true;
       } else if (localTs > remote.updatedAt) {
         remindersToPush.push(localRem);

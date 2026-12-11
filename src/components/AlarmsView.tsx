@@ -27,7 +27,9 @@ import type {
   AlarmItem,
   AlarmRepeatType,
   AlarmSyncState,
+  AttachmentSyncStatus,
   LangCode,
+  NoteAttachment,
   ReminderItem,
 } from '../types';
 import type { Translations } from '../data/i18n';
@@ -42,6 +44,7 @@ import {
   getMobileLockScreenHint,
   parseLocalDateTimeMs,
 } from '../utils/notifications';
+import { AttachmentsPanel } from './AttachmentsPanel';
 import { WheelPicker } from './WheelPicker';
 
 interface AlarmsViewProps {
@@ -55,6 +58,8 @@ interface AlarmsViewProps {
   syncError?: string | null;
   pendingSyncCount?: number;
   activePopup?: ActiveAlarmPopupData | null;
+  canSyncAttachments?: boolean;
+  defaultAttachmentStatus?: AttachmentSyncStatus;
   onSaveAlarm: (alarm: AlarmItem) => void;
   onDeleteAlarm: (id: string) => void;
   onSaveReminder: (rem: ReminderItem) => void;
@@ -65,6 +70,7 @@ interface AlarmsViewProps {
   onSnoozeActivePopup?: (minutes: 5 | 10 | 15) => void;
   onTurnOffActivePopup?: () => void;
   onRetrySync?: () => void;
+  onRetryAttachmentSync?: () => void;
   onHaptic: () => void;
   onNotify: (msg: string) => void;
 }
@@ -95,6 +101,8 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   syncError = null,
   pendingSyncCount = 0,
   activePopup = null,
+  canSyncAttachments = false,
+  defaultAttachmentStatus = 'local',
   onSaveAlarm,
   onDeleteAlarm,
   onSaveReminder,
@@ -105,6 +113,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   onSnoozeActivePopup,
   onTurnOffActivePopup,
   onRetrySync,
+  onRetryAttachmentSync,
   onHaptic,
   onNotify,
 }) => {
@@ -119,6 +128,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   const [toneId, setToneId] = useState(ALARM_TONES[0].id);
   const [repeat, setRepeat] = useState<AlarmRepeatType>('once');
   const [customDays, setCustomDays] = useState<number[]>(() => [new Date().getDay()]);
+  const [attachments, setAttachments] = useState<NoteAttachment[]>([]);
   const [playingTone, setPlayingTone] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
   const [notifStatus, setNotifStatus] = useState<string>(() =>
@@ -135,6 +145,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
     setToneId(ALARM_TONES[0].id);
     setRepeat('once');
     setCustomDays([d.getDay()]);
+    setAttachments([]);
     setFormError('');
   };
 
@@ -154,6 +165,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
         ? normalizeCustomDays(alarm.customDays)
         : [fallbackDay]
     );
+    setAttachments(alarm.attachments || []);
     setFormError('');
     formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
@@ -174,6 +186,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
         ? normalizeCustomDays(rem.customDays)
         : [fallbackDay]
     );
+    setAttachments(rem.attachments || []);
     setFormError('');
     formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
@@ -327,6 +340,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
         enabled: existingAlarm ? existingAlarm.enabled : true,
         repeat,
         ...(cleanCustomDays ? { customDays: cleanCustomDays } : { customDays: undefined }),
+        attachments,
         lastTriggeredKey: existingAlarm?.dateTime === dateTime ? existingAlarm.lastTriggeredKey : undefined,
         snoozedUntil: undefined,
         createdAt: existingAlarm ? existingAlarm.createdAt : now,
@@ -344,6 +358,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
         triggered: existingRem?.dateTime === dateTime ? existingRem.triggered : false,
         repeat,
         ...(cleanCustomDays ? { customDays: cleanCustomDays } : { customDays: undefined }),
+        attachments,
         snoozedUntil: undefined,
         createdAt: existingRem ? existingRem.createdAt : now,
         updatedAt: now,
@@ -913,6 +928,23 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
             </div>
           </div>
 
+          <AttachmentsPanel
+            t={t}
+            lang={lang}
+            targetType={tab === 'alarms' ? 'alarm' : 'reminder'}
+            attachments={attachments}
+            mode="edit"
+            compact
+            canEdit={canEdit}
+            isLoading={isLoading}
+            defaultSyncStatus={defaultAttachmentStatus}
+            canSyncCloud={canSyncAttachments}
+            onChange={setAttachments}
+            onRetrySync={onRetryAttachmentSync}
+            onNotify={onNotify}
+            onHaptic={onHaptic}
+          />
+
           {canEdit && (
             <div className="flex items-center gap-2">
               <button
@@ -1118,6 +1150,23 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                           )}
                         </div>
                       )}
+
+                      {alarm.attachments && alarm.attachments.length > 0 && (
+                        <AttachmentsPanel
+                          t={t}
+                          lang={lang}
+                          targetType="alarm"
+                          attachments={alarm.attachments}
+                          mode="view"
+                          compact
+                          canEdit={false}
+                          defaultSyncStatus={defaultAttachmentStatus}
+                          canSyncCloud={canSyncAttachments}
+                          onRetrySync={onRetryAttachmentSync}
+                          onNotify={onNotify}
+                          onHaptic={onHaptic}
+                        />
+                      )}
                     </div>
                   );
                 })}
@@ -1283,6 +1332,25 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                               {t.cancel}
                             </button>
                           )}
+                        </div>
+                      )}
+
+                      {rem.attachments && rem.attachments.length > 0 && (
+                        <div className="pl-10">
+                          <AttachmentsPanel
+                            t={t}
+                            lang={lang}
+                            targetType="reminder"
+                            attachments={rem.attachments}
+                            mode="view"
+                            compact
+                            canEdit={false}
+                            defaultSyncStatus={defaultAttachmentStatus}
+                            canSyncCloud={canSyncAttachments}
+                            onRetrySync={onRetryAttachmentSync}
+                            onNotify={onNotify}
+                            onHaptic={onHaptic}
+                          />
                         </div>
                       )}
                     </div>

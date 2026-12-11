@@ -17,12 +17,39 @@ export type RoleType = 'viewer' | 'editor' | 'guest_admin';
 
 export type NoteColorId = 'sky' | 'indigo' | 'emerald' | 'amber' | 'rose';
 
+export type AttachmentKind = 'image' | 'pdf' | 'audio' | 'link';
+
+export type AttachmentSyncStatus = 'local' | 'pending' | 'synced' | 'error';
+
+export type AttachmentTargetType = 'note' | 'reminder' | 'alarm';
+
 export interface NoteAttachment {
   id: string;
   name: string;
   mimeType: string;
   size: number;
-  dataUrl: string; // Stored locally in IndexedDB as Base64 data URL
+  dataUrl: string; // Stored locally in IndexedDB as Base64 data URL (or URL for link)
+  kind?: AttachmentKind;
+  url?: string;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  compressed?: boolean;
+  originalSize?: number;
+  syncStatus?: AttachmentSyncStatus;
+  syncedAt?: number;
+  createdAt?: number;
+  updatedAt?: number;
+  errorMessage?: string;
+  targetType?: AttachmentTargetType;
+  targetId?: string;
+}
+
+export interface StoredAttachmentRecord extends NoteAttachment {
+  targetType: AttachmentTargetType;
+  targetId: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface NoteItem {
@@ -70,6 +97,7 @@ export interface ReminderItem {
   repeat?: AlarmRepeatType;
   customDays?: number[]; // 0 (Sun) .. 6 (Sat)
   snoozedUntil?: number;
+  attachments?: NoteAttachment[];
   createdAt: number;
   updatedAt?: number;
 }
@@ -85,6 +113,7 @@ export interface AlarmItem {
   customDays?: number[]; // 0 (Sun) .. 6 (Sat) for 'custom' recurrence
   lastTriggeredKey?: string;
   snoozedUntil?: number;
+  attachments?: NoteAttachment[];
   createdAt: number;
   updatedAt?: number;
 }

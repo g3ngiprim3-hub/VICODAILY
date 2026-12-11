@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   AlignCenter,
   AlignLeft,
   AlignRight,
@@ -26,6 +27,7 @@ import {
   GitBranch,
   Image as ImageIcon,
   Italic,
+  Loader2,
   Lock,
   Maximize2,
   Minimize2,
@@ -71,6 +73,7 @@ import {
   applyRangeOperation,
   cellRefToCoords,
   colIndexToName,
+  collectSheetFormulaErrors,
   coordsToCellRef,
   deleteRangeCells,
   evaluateSheetCell,
@@ -79,6 +82,7 @@ import {
   formatRangeLabel,
   getMergedLookup,
   isCoordsInRange,
+  isSpreadsheetErrorToken,
   iterateRangeRefs,
   normalizeSelectionRange,
   sortSheetByColumn,
@@ -102,6 +106,7 @@ interface BrainSpreadsheetsProps {
   docs: SpreadsheetDoc[];
   mindmaps?: MindMapDoc[];
   canEdit: boolean;
+  isLoading?: boolean;
   agentOpen?: boolean;
   multiApiConfig?: MultiApiConfig;
   localAiConfig?: LocalAiConfig;
@@ -228,6 +233,9 @@ const FORMULA_CHIPS = [
   'AVERAGE',
   'COUNT',
   'IF',
+  'IFERROR',
+  'VLOOKUP',
+  'SUMIF',
   'ROUND',
   'MIN',
   'MAX',
@@ -245,6 +253,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
   docs,
   mindmaps = [],
   canEdit,
+  isLoading = false,
   agentOpen,
   multiApiConfig,
   localAiConfig,
@@ -283,17 +292,40 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
   );
 
   const effectiveRows = Math.max(101, activeSheet.rows || 101);
+  const effectiveCols = Math.max(1, activeSheet.cols || 10);
 
-  // Selection state (supports drag multi-cell, Shift+click, border-drag move)
+  // Selection & draft edit session state
   const [anchorCell, setAnchorCell] = useState<string>('A1');
   const [focusCell, setFocusCell] = useState<string>('A1');
   const [editingCell, setEditingCell] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<string>('');
+  const editingSessionRef = useRef<{
+    cell: string;
+    value: string;
+    originalValue: string;
+    mode: 'quick' | 'edit';
+  } | null>(null);
+  const [formulaBarEditing, setFormulaBarEditing] = useState(false);
+  const [formulaBarDraft, setFormulaBarDraft] = useState('');
+  const formulaBarSessionRef = useRef<{
+    cell: string;
+    value: string;
+    originalValue: string;
+  } | null>(null);
+  const formulaBarInputRef = useRef<HTMLInputElement | null>(null);
   const isSelectingRef = useRef(false);
+  const cellInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   // Range border drag move state
   const [isMovingRange, setIsMovingRange] = useState(false);
   const moveRangeSourceRef = useRef<NormalizedRange | null>(null);
   const [dropTargetCell, setDropTargetCell] = useState<string | null>(null);
+  const dropTargetCellRef = useRef<string | null>(null);
+  dropTargetCellRef.current = dropTargetCell;
+
+  // Loading & UI Error states
+  const [busyState, setBusyState] = useState<'import' | 'export' | null>(null);
+  const [uiError, setUiError] = useState<string | null>(null);
 
   // Internal clipboard buffer
   const [clipboardRange, setClipboardRange] = useState<{
@@ -387,6 +419,14 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
 
   const handleUndoSheet = () => {
     if (!canEdit) return;
+    if (editingSessionRef.current) {
+      cancelCellEdit();
+      return;
+    }
+    if (formulaBarSessionRef.current) {
+      cancelFormulaBarEdit();
+      return;
+    }
     const undoStack = undoStacksRef.current[sheetHistoryKey];
     if (!undoStack || undoStack.length === 0) return;
     onHaptic();
@@ -403,6 +443,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
 
   const handleRedoSheet = () => {
     if (!canEdit) return;
+    commitAllPendingEdits();
     const redoStack = redoStacksRef.current[sheetHistoryKey];
     if (!redoStack || redoStack.length === 0) return;
     onHaptic();
@@ -459,33 +500,188 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     };
   }, [activeSheet.cells, aiOverrides, airGap, lang, localAiConfig, multiApiConfig]);
 
-  // Global mouseup to end drag-select or range-move cleanly
+  const beginCellEdit = (
+    key: string,
+    initialValue: string,
+    mode: 'quick' | 'edit' = 'edit'
+  ) => {
+    if (editingSessionRef.current && editingSessionRef.current.cell !== key) {
+      commitCellEdit();
+    }
+    const originalValue = activeSheet.cells[key] || '';
+    editingSessionRef.current = {
+      cell: key,
+      value: initialValue,
+      originalValue,
+      mode,
+    };
+    setEditingCell(key);
+    setEditDraft(initialValue);
+  };
+
+  const updateCellDraft = (key: string, val: string) => {
+    if (!editingSessionRef.current || editingSessionRef.current.cell !== key) {
+      editingSessionRef.current = {
+        cell: key,
+        value: val,
+        originalValue: activeSheet.cells[key] || '',
+        mode: 'quick',
+      };
+    } else {
+      editingSessionRef.current.value = val;
+    }
+    setEditingCell(key);
+    setEditDraft(val);
+  };
+
+  const commitCellEdit = (targetKey?: string): boolean => {
+    const session = editingSessionRef.current;
+    if (!session) return false;
+    if (targetKey && session.cell !== targetKey) return false;
+    editingSessionRef.current = null;
+    setEditingCell(null);
+    setEditDraft('');
+    if (session.value !== session.originalValue) {
+      handleCellChange(session.cell, session.value);
+    }
+    return true;
+  };
+
+  const cancelCellEdit = () => {
+    if (!editingSessionRef.current) {
+      setEditingCell(null);
+      setEditDraft('');
+      return;
+    }
+    editingSessionRef.current = null;
+    setEditingCell(null);
+    setEditDraft('');
+  };
+
+  const commitFormulaBarEdit = (): boolean => {
+    const session = formulaBarSessionRef.current;
+    if (!session) return false;
+    formulaBarSessionRef.current = null;
+    setFormulaBarEditing(false);
+    setFormulaBarDraft('');
+    if (session.value !== session.originalValue) {
+      handleCellChange(session.cell, session.value);
+    }
+    return true;
+  };
+
+  const cancelFormulaBarEdit = () => {
+    formulaBarSessionRef.current = null;
+    setFormulaBarEditing(false);
+    setFormulaBarDraft('');
+  };
+
+  const commitAllPendingEdits = () => {
+    commitCellEdit();
+    commitFormulaBarEdit();
+  };
+
+  const focusCellWithCaret = (
+    ref: string,
+    opts: {
+      caretAt?: 'start' | 'end' | 'selectAll';
+      enterInlineEdit?: boolean;
+      editMode?: 'quick' | 'edit';
+      initialDraft?: string;
+      keepAnchor?: boolean;
+    } = {}
+  ) => {
+    const coords = cellRefToCoords(ref);
+    if (!coords) return;
+    const clampedRef = coordsToCellRef(
+      Math.max(0, Math.min(effectiveRows - 1, coords.r)),
+      Math.max(0, Math.min(effectiveCols - 1, coords.c))
+    );
+    if (opts.keepAnchor) {
+      setFocusCell(clampedRef);
+    } else {
+      setAnchorCell(clampedRef);
+      setFocusCell(clampedRef);
+    }
+    if (opts.enterInlineEdit) {
+      beginCellEdit(
+        clampedRef,
+        opts.initialDraft ?? (activeSheet.cells[clampedRef] || ''),
+        opts.editMode ?? 'edit'
+      );
+    } else {
+      editingSessionRef.current = null;
+      setEditingCell(null);
+      setEditDraft('');
+    }
+    requestAnimationFrame(() => {
+      const el = cellInputRefs.current[clampedRef];
+      if (!el || el.disabled) return;
+      el.focus({ preventScroll: false });
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      try {
+        const len = el.value.length;
+        if (opts.caretAt === 'selectAll') {
+          el.setSelectionRange(0, len);
+        } else if (opts.caretAt === 'start') {
+          el.setSelectionRange(0, 0);
+        } else {
+          el.setSelectionRange(len, len);
+        }
+      } catch {
+        // Ignore if input type does not support setSelectionRange
+      }
+    });
+  };
+
+  // Global mouseup to end drag-select or range-move cleanly (populated & empty cells)
   useEffect(() => {
     const handleMouseUp = () => {
       isSelectingRef.current = false;
-      if (moveRangeSourceRef.current && dropTargetCell) {
-        const srcRange = moveRangeSourceRef.current;
-        const targetCoords = cellRefToCoords(dropTargetCell);
-        if (
-          targetCoords &&
-          (targetCoords.r !== srcRange.startRow || targetCoords.c !== srcRange.startCol)
-        ) {
-          onHaptic();
-          updateActiveSheet((s) => {
-            const updated = applyRangeOperation(s, srcRange, dropTargetCell, 'move');
-            return { ...s, ...updated };
-          });
-          const rowSpan = srcRange.endRow - srcRange.startRow;
-          const colSpan = srcRange.endCol - srcRange.startCol;
-          setAnchorCell(dropTargetCell);
-          setFocusCell(coordsToCellRef(targetCoords.r + rowSpan, targetCoords.c + colSpan));
-          onNotify(
-            L(
-              `Rango movido a ${dropTargetCell}.`,
-              `Range moved to ${dropTargetCell}.`,
-              `已移动选区至 ${dropTargetCell}。`
-            )
-          );
+      const srcRange = moveRangeSourceRef.current;
+      const targetRef = dropTargetCellRef.current;
+      if (srcRange && targetRef) {
+        const rawCoords = cellRefToCoords(targetRef);
+        const colSpan = srcRange.endCol - srcRange.startCol;
+        const rowSpan = srcRange.endRow - srcRange.startRow;
+        if (rawCoords) {
+          const safeStartRow = Math.max(0, rawCoords.r);
+          const safeStartCol = Math.max(0, Math.min(25 - colSpan, rawCoords.c));
+          if (safeStartRow !== srcRange.startRow || safeStartCol !== srcRange.startCol) {
+            const safeTargetRef = coordsToCellRef(safeStartRow, safeStartCol);
+            onHaptic();
+            updateActiveSheet((s) => {
+              const updated = applyRangeOperation(s, srcRange, safeTargetRef, 'move');
+              return {
+                ...s,
+                cells: updated.cells,
+                styles: updated.styles,
+                mergedRanges: updated.mergedRanges ?? s.mergedRanges,
+                rows: Math.max(s.rows || 101, updated.rows || 101),
+                cols: Math.min(26, Math.max(s.cols || 10, updated.cols || 10)),
+              };
+            });
+            setAnchorCell(safeTargetRef);
+            setFocusCell(coordsToCellRef(safeStartRow + rowSpan, safeStartCol + colSpan));
+            requestAnimationFrame(() => {
+              const el = cellInputRefs.current[safeTargetRef];
+              if (el) {
+                el.focus({ preventScroll: false });
+                try {
+                  el.setSelectionRange(el.value.length, el.value.length);
+                } catch {
+                  // noop
+                }
+              }
+            });
+            onNotify(
+              L(
+                `Rango movido a ${safeTargetRef} sin perder valores ni fórmulas.`,
+                `Range moved to ${safeTargetRef} cleanly.`,
+                `已将选区移动至 ${safeTargetRef}。`
+              )
+            );
+          }
         }
       }
       moveRangeSourceRef.current = null;
@@ -495,17 +691,27 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     window.addEventListener('mouseup', handleMouseUp);
     return () => window.removeEventListener('mouseup', handleMouseUp);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dropTargetCell, activeSheet, currentDoc.id]);
+  }, [activeSheet, currentDoc.id]);
 
   const handleCellChange = (key: string, val: string) => {
-    updateActiveSheet((s) => ({
-      ...s,
-      cells: { ...s.cells, [key]: val },
-    }));
+    setUiError(null);
+    updateActiveSheet((s) => {
+      const nextCells = { ...s.cells };
+      if (val === '') {
+        delete nextCells[key];
+      } else {
+        nextCells[key] = val;
+      }
+      return {
+        ...s,
+        cells: nextCells,
+      };
+    });
   };
 
   const handleDeleteSelection = () => {
     if (!canEdit) return;
+    commitAllPendingEdits();
     onHaptic();
     updateActiveSheet((s) => ({
       ...s,
@@ -522,6 +728,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
 
   const applyStyleToSelection = (patch: Partial<SpreadsheetCellStyle>) => {
     if (!canEdit) return;
+    commitAllPendingEdits();
     onHaptic();
     updateActiveSheet((s) => {
       const nextStyles = { ...s.styles };
@@ -533,8 +740,19 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     });
   };
 
+  // Reset ephemeral edit drafts cleanly when switching sheet tabs or workbooks
+  useEffect(() => {
+    editingSessionRef.current = null;
+    setEditingCell(null);
+    setEditDraft('');
+    formulaBarSessionRef.current = null;
+    setFormulaBarEditing(false);
+    setFormulaBarDraft('');
+  }, [sheetHistoryKey]);
+
   // Clipboard helpers
   const copySelectionToClipboard = async (mode: 'copy' | 'cut') => {
+    commitAllPendingEdits();
     onHaptic();
     setClipboardRange({
       range: selectionRange,
@@ -546,7 +764,13 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       const cols: string[] = [];
       for (let c = selectionRange.startCol; c <= selectionRange.endCol; c++) {
         const ref = coordsToCellRef(r, c);
-        cols.push(evaluateSheetCell(activeSheet.cells[ref], activeSheet.cells));
+        cols.push(
+          evaluateSheetCell(activeSheet.cells[ref], activeSheet.cells, undefined, aiOverrides, {
+            maxRows: effectiveRows,
+            maxCols: effectiveCols,
+            currentCell: ref,
+          })
+        );
       }
       tsvRows.push(cols.join('\t'));
     }
@@ -712,6 +936,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
 
   const handleSortColumn = (dir: 'asc' | 'desc') => {
     if (!canEdit) return;
+    commitAllPendingEdits();
     onHaptic();
     const colIdx = selectionRange.startCol;
     updateActiveSheet((s) => ({
@@ -729,6 +954,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
 
   const handleInsertQuickBlock = (kind: QuickBlockKind) => {
     if (!canEdit) return;
+    commitAllPendingEdits();
     const tpl = ACCOUNTING_QUICK_BLOCKS.find((b) => b.kind === kind);
     if (!tpl) return;
     onHaptic();
@@ -781,25 +1007,49 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
 
   const handleInsertFormulaChip = (fn: (typeof FORMULA_CHIPS)[number]) => {
     if (!canEdit) return;
+    commitAllPendingEdits();
     onHaptic();
-    const rangeStr =
+    const isSingleCell =
       selectionRange.startRow === selectionRange.endRow &&
-      selectionRange.startCol === selectionRange.endCol
-        ? `B${selectionRange.startRow + 1}:C${selectionRange.startRow + 1}`
-        : selectionLabel;
+      selectionRange.startCol === selectionRange.endCol;
+    const rowNum = selectionRange.startRow + 1;
+    const fallbackRange =
+      selectionRange.startCol >= 2
+        ? `${coordsToCellRef(selectionRange.startRow, selectionRange.startCol - 2)}:${coordsToCellRef(selectionRange.startRow, selectionRange.startCol - 1)}`
+        : selectionRange.startRow > 0
+        ? `A1:${coordsToCellRef(selectionRange.startRow - 1, Math.max(0, selectionRange.startCol))}`
+        : `B${rowNum}:C${rowNum}`;
+    const rangeStr = isSingleCell ? fallbackRange : selectionLabel;
+    const safeSingleRef =
+      selectionRange.startCol > 0
+        ? coordsToCellRef(selectionRange.startRow, selectionRange.startCol - 1)
+        : selectionRange.startRow > 0
+        ? coordsToCellRef(selectionRange.startRow - 1, selectionRange.startCol)
+        : 'B1';
+    const refArg = isSingleCell ? safeSingleRef : coordsToCellRef(selectionRange.startRow, selectionRange.startCol);
+
     let formula = `=${fn}(${rangeStr})`;
     if (fn === 'IF') {
-      const firstRef = coordsToCellRef(selectionRange.startRow, selectionRange.startCol);
-      formula = `=IF(${firstRef}>0,"OK","CHECK")`;
+      formula = `=IF(${refArg}>0,"OK","CHECK")`;
+    } else if (fn === 'IFERROR') {
+      formula = `=IFERROR(${refArg}/1,0)`;
+    } else if (fn === 'VLOOKUP') {
+      const lookupKey = selectionRange.startCol === 0 ? `B${Math.max(2, rowNum)}` : `A${Math.max(2, rowNum)}`;
+      const lookupTable = selectionRange.startCol === 0 ? 'C2:E10' : 'A2:C10';
+      formula = `=VLOOKUP(${lookupKey},${lookupTable},2,FALSE)`;
+    } else if (fn === 'SUMIF') {
+      formula = `=SUMIF(A2:A10,"<>",B2:B10)`;
     } else if (fn === 'ROUND') {
-      const firstRef = coordsToCellRef(selectionRange.startRow, selectionRange.startCol);
-      formula = `=ROUND(${firstRef},2)`;
+      formula = `=ROUND(${refArg},2)`;
     } else if (fn === 'MARGIN') {
       const r = selectionRange.startRow;
-      formula = `=MARGIN(${coordsToCellRef(r, Math.max(0, selectionRange.startCol - 2))},${coordsToCellRef(r, Math.max(0, selectionRange.startCol - 1))})`;
+      const revRef = selectionRange.startCol >= 2 ? coordsToCellRef(r, selectionRange.startCol - 2) : 'B2';
+      const costRef = selectionRange.startCol >= 1 ? coordsToCellRef(r, selectionRange.startCol - 1) : 'C2';
+      formula = `=MARGIN(${revRef},${costRef})`;
     } else if (fn === 'TAX') {
       const r = selectionRange.startRow;
-      formula = `=ROUND(TAX(${coordsToCellRef(r, Math.max(0, selectionRange.startCol - 1))},21),2)`;
+      const baseRef = selectionRange.startCol >= 1 ? coordsToCellRef(r, selectionRange.startCol - 1) : 'B2';
+      formula = `=ROUND(TAX(${baseRef},21),2)`;
     } else if (fn === 'AI') {
       const target =
         selectionRange.endRow > selectionRange.startRow ||
@@ -810,10 +1060,17 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       formula = `=AI("${hint}", ${target})`;
     }
     handleCellChange(anchorCell, formula);
+    focusCellWithCaret(anchorCell, {
+      enterInlineEdit: true,
+      editMode: 'edit',
+      initialDraft: formula,
+      caretAt: 'end',
+    });
   };
 
   const handleCreateDoc = () => {
     if (!canEdit) return;
+    commitAllPendingEdits();
     onHaptic();
     const fresh = createStarterSpreadsheet(lang);
     fresh.activeSheetId = fresh.sheets[0].id;
@@ -1010,6 +1267,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
 
   const handleAddTab = () => {
     if (!canEdit) return;
+    commitAllPendingEdits();
     onHaptic();
     const num = currentDoc.sheets.length + 1;
     const nextTab = createEmptySheet(L(`Hoja ${num}`, `Sheet ${num}`, `工作表 ${num}`), false);
@@ -1021,74 +1279,99 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
   };
 
   const handleExport = async (format: 'xlsx' | 'png4k' | 'csv' | 'json') => {
+    commitAllPendingEdits();
     onHaptic();
+    setUiError(null);
+    setBusyState('export');
     const safeName = (currentDoc.title || 'vico-sheet').replace(/[^a-zA-Z0-9_-]+/g, '-');
 
-    if (format === 'png4k') {
-      const blob = await renderSpreadsheetFull4KPngBlob(currentDoc, activeSheet, lang);
-      if (!blob) {
-        onNotify(L('No se pudo renderizar el PNG 4K.', 'Could not render 4K PNG.', '无法生成 4K PNG。'));
+    try {
+      if (format === 'png4k') {
+        const blob = await renderSpreadsheetFull4KPngBlob(currentDoc, activeSheet, lang);
+        if (!blob) {
+          const msg = L('No se pudo renderizar el PNG 4K.', 'Could not render 4K PNG.', '无法生成 4K PNG。');
+          setUiError(msg);
+          onNotify(msg);
+          return;
+        }
+        const res = await saveBlobWithPicker(blob, `${safeName}-4K.png`, 'PNG 4K Image', '.png');
+        if (res !== 'cancelled') {
+          onNotify(
+            L(
+              `Vista completa exportada en PNG 4K (${safeName}-4K.png).`,
+              `Full view exported as 4K PNG (${safeName}-4K.png).`,
+              `已导出完整 4K PNG 视图 (${safeName}-4K.png)。`
+            )
+          );
+        }
         return;
       }
-      const res = await saveBlobWithPicker(blob, `${safeName}-4K.png`, 'PNG 4K Image', '.png');
+
+      let blob: Blob;
+      let ext = '.xlsx';
+      let label = 'Excel Workbook (.xlsx)';
+
+      if (format === 'json') {
+        blob = new Blob([JSON.stringify(currentDoc, null, 2)], { type: 'application/json' });
+        ext = '.json';
+        label = 'VICO Spreadsheet JSON';
+      } else if (format === 'csv') {
+        const lines: string[] = [];
+        for (let r = 0; r < effectiveRows; r++) {
+          const rowVals: string[] = [];
+          for (let c = 0; c < activeSheet.cols; c++) {
+            const key = `${colIndexToName(c)}${r + 1}`;
+            const val = evaluateSheetCell(activeSheet.cells[key], activeSheet.cells, undefined, aiOverrides, {
+              maxRows: effectiveRows,
+              maxCols: activeSheet.cols,
+              currentCell: key,
+            });
+            rowVals.push(`"${val.replace(/"/g, '""')}"`);
+          }
+          if (rowVals.some((v) => v !== '""')) lines.push(rowVals.join(','));
+        }
+        blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+        ext = '.csv';
+        label = 'CSV File';
+      } else {
+        const bytes = buildRealXlsxBytes(currentDoc, lang);
+        blob = new Blob([bytes.buffer as ArrayBuffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        ext = '.xlsx';
+        label = 'Excel Workbook (.xlsx)';
+      }
+
+      const res = await saveBlobWithPicker(blob, `${safeName}${ext}`, label, ext);
       if (res !== 'cancelled') {
         onNotify(
           L(
-            `Vista completa exportada en PNG 4K (${safeName}-4K.png).`,
-            `Full view exported as 4K PNG (${safeName}-4K.png).`,
-            `已导出完整 4K PNG 视图 (${safeName}-4K.png)。`
+            `Archivo real guardado en tu dispositivo (${safeName}${ext}).`,
+            `File saved to your device (${safeName}${ext}).`,
+            `文件已保存到设备 (${safeName}${ext})。`
           )
         );
       }
-      return;
-    }
-
-    let blob: Blob;
-    let ext = '.xlsx';
-    let label = 'Excel Workbook (.xlsx)';
-
-    if (format === 'json') {
-      blob = new Blob([JSON.stringify(currentDoc, null, 2)], { type: 'application/json' });
-      ext = '.json';
-      label = 'VICO Spreadsheet JSON';
-    } else if (format === 'csv') {
-      const lines: string[] = [];
-      for (let r = 0; r < effectiveRows; r++) {
-        const rowVals: string[] = [];
-        for (let c = 0; c < activeSheet.cols; c++) {
-          const key = `${colIndexToName(c)}${r + 1}`;
-          const val = evaluateSheetCell(activeSheet.cells[key], activeSheet.cells, undefined, aiOverrides);
-          rowVals.push(`"${val.replace(/"/g, '""')}"`);
-        }
-        if (rowVals.some((v) => v !== '""')) lines.push(rowVals.join(','));
-      }
-      blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-      ext = '.csv';
-      label = 'CSV File';
-    } else {
-      const bytes = buildRealXlsxBytes(currentDoc, lang);
-      blob = new Blob([bytes.buffer as ArrayBuffer], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      });
-      ext = '.xlsx';
-      label = 'Excel Workbook (.xlsx)';
-    }
-
-    const res = await saveBlobWithPicker(blob, `${safeName}${ext}`, label, ext);
-    if (res !== 'cancelled') {
-      onNotify(
-        L(
-          `Archivo real guardado en tu dispositivo (${safeName}${ext}).`,
-          `File saved to your device (${safeName}${ext}).`,
-          `文件已保存到设备 (${safeName}${ext})。`
-        )
-      );
+    } catch {
+      const msg = L('Error al exportar la hoja de cálculo.', 'Failed to export spreadsheet.', '导出电子表格失败。');
+      setUiError(msg);
+      onNotify(msg);
+    } finally {
+      setBusyState(null);
     }
   };
 
   const handleImportFile = async (file: File) => {
+    setUiError(null);
+    setBusyState('import');
     try {
       const text = await file.text();
+      if (!text.trim()) {
+        const msg = L('El archivo seleccionado está vacío.', 'Selected file is empty.', '所选文件为空。');
+        setUiError(msg);
+        onNotify(msg);
+        return;
+      }
       if (file.name.toLowerCase().endsWith('.json')) {
         const parsed = JSON.parse(text) as SpreadsheetDoc;
         if (parsed && Array.isArray(parsed.sheets) && parsed.sheets.length > 0) {
@@ -1115,7 +1398,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
           maxCols = Math.max(maxCols, tds.length);
           tds.forEach((td, cIdx) => {
             const val = (td.textContent || '').trim();
-            if (val) cells[`${colIndexToName(cIdx)}${rIdx + 1}`] = val;
+            if (val && cIdx < 26) cells[`${colIndexToName(cIdx)}${rIdx + 1}`] = val;
           });
         });
       } else {
@@ -1126,7 +1409,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
           maxCols = Math.max(maxCols, cols.length);
           cols.forEach((rawCell, cIdx) => {
             const clean = rawCell.trim().replace(/^"|"$/g, '').replace(/""/g, '"');
-            if (clean) cells[`${colIndexToName(cIdx)}${rIdx + 1}`] = clean;
+            if (clean && cIdx < 26) cells[`${colIndexToName(cIdx)}${rIdx + 1}`] = clean;
           });
         });
       }
@@ -1162,7 +1445,11 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         )
       );
     } catch {
-      onNotify(L('No se pudo leer el archivo.', 'Could not read file.', '无法读取文件。'));
+      const msg = L('No se pudo leer el archivo importado.', 'Could not read imported file.', '无法读取导入的文件。');
+      setUiError(msg);
+      onNotify(msg);
+    } finally {
+      setBusyState(null);
     }
   };
 
@@ -1202,9 +1489,13 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     const lines: string[] = [];
     for (let r = 0; r < effectiveRows; r++) {
       const row: string[] = [];
-      for (let c = 0; c < activeSheet.cols; c++) {
+      for (let c = 0; c < effectiveCols; c++) {
         const k = `${colIndexToName(c)}${r + 1}`;
-        const v = evaluateSheetCell(activeSheet.cells[k], activeSheet.cells);
+        const v = evaluateSheetCell(activeSheet.cells[k], activeSheet.cells, undefined, aiOverrides, {
+          maxRows: effectiveRows,
+          maxCols: effectiveCols,
+          currentCell: k,
+        });
         if (v) row.push(`${k}: ${v}`);
       }
       if (row.length > 0) lines.push(row.join(' | '));
@@ -1241,7 +1532,11 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       for (let c = 0; c < activeSheet.cols; c++) {
         const ref = coordsToCellRef(r, c);
         const raw = activeSheet.cells[ref] || '';
-        const evalStr = evaluateSheetCell(raw, activeSheet.cells);
+        const evalStr = evaluateSheetCell(raw, activeSheet.cells, undefined, aiOverrides, {
+          maxRows: effectiveRows,
+          maxCols: activeSheet.cols,
+          currentCell: ref,
+        });
         if (
           raw.toLowerCase().includes(q) ||
           evalStr.toLowerCase().includes(q)
@@ -1253,7 +1548,38 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       if (matches) rows.push(r);
     }
     return rows;
-  }, [activeSheet.cells, activeSheet.cols, activeSheet.filterText, effectiveRows]);
+  }, [activeSheet.cells, activeSheet.cols, activeSheet.filterText, aiOverrides, effectiveRows]);
+
+  const formulaDiagnostics = useMemo(
+    () =>
+      collectSheetFormulaErrors(activeSheet.cells, aiOverrides, {
+        maxRows: effectiveRows,
+        maxCols: activeSheet.cols,
+      }),
+    [activeSheet.cells, activeSheet.cols, aiOverrides, effectiveRows]
+  );
+
+  const hasPopulatedCells = useMemo(
+    () => Object.values(activeSheet.cells).some((v) => typeof v === 'string' && v.trim() !== ''),
+    [activeSheet.cells]
+  );
+
+  const dropPreviewRange = useMemo<NormalizedRange | null>(() => {
+    if (!isMovingRange || !dropTargetCell || !moveRangeSourceRef.current) return null;
+    const src = moveRangeSourceRef.current;
+    const rowSpan = src.endRow - src.startRow;
+    const colSpan = src.endCol - src.startCol;
+    const coords = cellRefToCoords(dropTargetCell);
+    if (!coords) return null;
+    const safeRow = Math.max(0, coords.r);
+    const safeCol = Math.max(0, Math.min(25 - colSpan, coords.c));
+    return {
+      startRow: safeRow,
+      endRow: safeRow + rowSpan,
+      startCol: safeCol,
+      endCol: safeCol + colSpan,
+    };
+  }, [dropTargetCell, isMovingRange]);
 
   // Compute dynamic height for the lower floating workspace (exclude charts moved into table grid)
   const canvasCharts = useMemo(
@@ -1399,19 +1725,25 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     [activeSheet.mergedRanges, selectionRange]
   );
 
-  // Cross-platform keyboard shortcuts (Windows / Linux Ctrl + Mac Cmd)
+  // Cross-platform keyboard shortcuts & Excel-style navigation + blinking caret sync
   const handleGridKeyDown = (e: React.KeyboardEvent) => {
     const isMod = e.ctrlKey || e.metaKey;
     const activeEl = document.activeElement as HTMLElement | null;
     const activeTag = activeEl?.tagName;
+    const isCellInputFocused =
+      activeTag === 'INPUT' && Boolean(activeEl?.getAttribute('aria-label')?.startsWith('Cell '));
     const isTextInputNotGridCell =
-      activeTag === 'INPUT' && !activeEl?.getAttribute('aria-label')?.startsWith('Cell ');
+      (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') &&
+      !isCellInputFocused;
     const selText = window.getSelection()?.toString() || '';
 
     if (isTextInputNotGridCell) return;
 
     if (isMod) {
       const k = e.key.toLowerCase();
+      const isEditingActiveInput = Boolean(
+        editingSessionRef.current && editingSessionRef.current.cell === anchorCell
+      );
       if (k === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedoSheet();
@@ -1423,18 +1755,17 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         handleRedoSheet();
         return;
       }
-      if (k === 'c' && !selText) {
+      if (k === 'c' && !selText && !isEditingActiveInput) {
         e.preventDefault();
         void copySelectionToClipboard('copy');
         return;
       }
-      if (k === 'x' && canEdit && !selText) {
+      if (k === 'x' && canEdit && !selText && !isEditingActiveInput) {
         e.preventDefault();
         void copySelectionToClipboard('cut');
         return;
       }
-      // Support BOTH Ctrl/Cmd+V and Ctrl/Cmd+B for paste; Ctrl/Cmd+Shift+B toggles Bold
-      if ((k === 'v' || (k === 'b' && !e.shiftKey)) && canEdit && !selText) {
+      if ((k === 'v' || (k === 'b' && !e.shiftKey)) && canEdit && !selText && !isEditingActiveInput) {
         e.preventDefault();
         void pasteClipboardAtSelection();
         return;
@@ -1462,58 +1793,142 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     }
 
     if (e.key === 'Escape') {
-      setEditingCell(null);
+      if (isMovingRange) {
+        moveRangeSourceRef.current = null;
+        setIsMovingRange(false);
+        setDropTargetCell(null);
+      }
+      cancelCellEdit();
       setActionsPopupOpen(false);
+      focusCellWithCaret(anchorCell, { caretAt: 'end' });
       return;
     }
 
     if (e.key === 'F2' && canEdit) {
       e.preventDefault();
-      setEditingCell(anchorCell);
+      focusCellWithCaret(anchorCell, {
+        enterInlineEdit: true,
+        editMode: 'edit',
+        caretAt: 'end',
+      });
       return;
     }
 
-    if ((e.key === 'Delete' || e.key === 'Backspace') && !editingCell && canEdit) {
+    const activeEditSession = editingSessionRef.current;
+    const isInlineTextEditing = Boolean(activeEditSession && activeEditSession.cell === anchorCell);
+    const isExplicitCaretEdit = Boolean(isInlineTextEditing && activeEditSession?.mode === 'edit');
+
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !isInlineTextEditing && canEdit) {
       e.preventDefault();
       handleDeleteSelection();
+      focusCellWithCaret(anchorCell, { caretAt: 'end' });
       return;
     }
 
-    if (!editingCell && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.key)) {
+    // Enter / Shift+Enter / Tab / Shift+Tab always commit & move active cell + blinking caret
+    if (e.key === 'Enter' || e.key === 'Tab') {
       e.preventDefault();
+      commitCellEdit(anchorCell);
+      const coords = cellRefToCoords(anchorCell) || { r: 0, c: 0 };
+      let nr = coords.r;
+      let nc = coords.c;
+      if (e.key === 'Tab') {
+        nc = e.shiftKey
+          ? Math.max(0, coords.c - 1)
+          : Math.min(effectiveCols - 1, coords.c + 1);
+      } else {
+        const visIdx = visibleRowIndices.indexOf(coords.r);
+        if (visIdx !== -1) {
+          const nextVisIdx = e.shiftKey
+            ? Math.max(0, visIdx - 1)
+            : Math.min(visibleRowIndices.length - 1, visIdx + 1);
+          nr = visibleRowIndices[nextVisIdx];
+        } else {
+          nr = e.shiftKey
+            ? Math.max(0, coords.r - 1)
+            : Math.min(effectiveRows - 1, coords.r + 1);
+        }
+      }
+      const nextRef = coordsToCellRef(nr, nc);
+      focusCellWithCaret(nextRef, { caretAt: 'end' });
+      return;
+    }
+
+    // Arrow navigation:
+    // - In navigation or quick-typing mode: all 4 arrows commit pending draft & move between cells.
+    // - In inline F2/double-click text mode: ArrowUp/Down commits and moves row; ArrowLeft/Right moves caret inside cell text naturally.
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      if (isExplicitCaretEdit && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        return;
+      }
+      e.preventDefault();
+      commitCellEdit(anchorCell);
       const baseRef = e.shiftKey ? focusCell : anchorCell;
       const cur = cellRefToCoords(baseRef) || { r: 0, c: 0 };
       let nr = cur.r;
       let nc = cur.c;
-      if (e.key === 'ArrowUp') nr = Math.max(0, cur.r - 1);
-      if (e.key === 'ArrowDown') nr = Math.min(effectiveRows - 1, cur.r + 1);
-      if (e.key === 'ArrowLeft') nc = Math.max(0, cur.c - 1);
-      if (e.key === 'ArrowRight' || e.key === 'Tab') nc = Math.min(activeSheet.cols - 1, cur.c + 1);
-      const nextRef = coordsToCellRef(nr, nc);
-      if (e.shiftKey && e.key !== 'Tab') {
-        setFocusCell(nextRef);
-      } else {
-        setAnchorCell(nextRef);
-        setFocusCell(nextRef);
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        const visIdx = visibleRowIndices.indexOf(cur.r);
+        if (visIdx !== -1) {
+          const nextVisIdx =
+            e.key === 'ArrowUp'
+              ? Math.max(0, visIdx - 1)
+              : Math.min(visibleRowIndices.length - 1, visIdx + 1);
+          nr = visibleRowIndices[nextVisIdx];
+        } else {
+          nr =
+            e.key === 'ArrowUp'
+              ? Math.max(0, cur.r - 1)
+              : Math.min(effectiveRows - 1, cur.r + 1);
+        }
       }
+      if (e.key === 'ArrowLeft') nc = Math.max(0, cur.c - 1);
+      if (e.key === 'ArrowRight') nc = Math.min(effectiveCols - 1, cur.c + 1);
+      const nextRef = coordsToCellRef(nr, nc);
+      focusCellWithCaret(nextRef, {
+        keepAnchor: e.shiftKey,
+        caretAt: 'end',
+      });
       return;
     }
 
-    if (activeTag === 'INPUT' && editingCell === anchorCell) {
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault();
-        setEditingCell(null);
-        const coords = cellRefToCoords(anchorCell);
-        if (coords) {
-          const next =
-            e.key === 'Tab'
-              ? coordsToCellRef(coords.r, Math.min(activeSheet.cols - 1, coords.c + 1))
-              : coordsToCellRef(Math.min(effectiveRows - 1, coords.r + 1), coords.c);
-          setAnchorCell(next);
-          setFocusCell(next);
-        }
-      }
+    if ((e.key === 'Home' || e.key === 'End') && !isInlineTextEditing) {
+      e.preventDefault();
+      const cur = cellRefToCoords(anchorCell) || { r: 0, c: 0 };
+      const nc = e.key === 'Home' ? 0 : effectiveCols - 1;
+      focusCellWithCaret(coordsToCellRef(cur.r, nc), { caretAt: 'end' });
       return;
+    }
+
+    // Direct typing on a formula/formatted cell switches smoothly into raw inline draft editing
+    if (
+      canEdit &&
+      !isInlineTextEditing &&
+      !isMod &&
+      !e.altKey &&
+      e.key.length === 1 &&
+      isCellInputFocused
+    ) {
+      const raw = activeSheet.cells[anchorCell] || '';
+      if (
+        raw.startsWith('=') ||
+        (activeSheet.styles[anchorCell]?.numberFormat &&
+          activeSheet.styles[anchorCell]?.numberFormat !== 'general')
+      ) {
+        e.preventDefault();
+        beginCellEdit(anchorCell, e.key, 'quick');
+        requestAnimationFrame(() => {
+          const el = cellInputRefs.current[anchorCell];
+          if (el) {
+            el.focus();
+            try {
+              el.setSelectionRange(1, 1);
+            } catch {
+              // noop
+            }
+          }
+        });
+      }
     }
   };
 
@@ -1541,7 +1956,10 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
           {docs.length > 1 && (
             <select
               value={currentDoc.id}
-              onChange={(e) => setSelectedDocId(e.target.value)}
+              onChange={(e) => {
+                commitAllPendingEdits();
+                setSelectedDocId(e.target.value);
+              }}
               className="px-2.5 py-1 rounded-lg text-xs border"
               style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
             >
@@ -1952,11 +2370,67 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
           )}
 
           <input
+            ref={formulaBarInputRef}
             type="text"
-            value={currentCellRaw}
+            value={
+              formulaBarEditing
+                ? formulaBarDraft
+                : editingCell === anchorCell
+                ? editDraft
+                : currentCellRaw
+            }
             disabled={!canEdit}
-            onChange={(e) => handleCellChange(anchorCell, e.target.value)}
-            placeholder="fx  =SUM(B2:B3)  ·  =IF(B2>100,&quot;OK&quot;,&quot;LOW&quot;)  ·  =AI(&quot;Resume&quot;,A1:D4)"
+            onFocus={() => {
+              commitCellEdit();
+              formulaBarSessionRef.current = {
+                cell: anchorCell,
+                value: currentCellRaw,
+                originalValue: currentCellRaw,
+              };
+              setFormulaBarEditing(true);
+              setFormulaBarDraft(currentCellRaw);
+            }}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              if (!formulaBarSessionRef.current || formulaBarSessionRef.current.cell !== anchorCell) {
+                formulaBarSessionRef.current = {
+                  cell: anchorCell,
+                  value: nextVal,
+                  originalValue: currentCellRaw,
+                };
+              } else {
+                formulaBarSessionRef.current.value = nextVal;
+              }
+              setFormulaBarEditing(true);
+              setFormulaBarDraft(nextVal);
+            }}
+            onBlur={() => {
+              commitFormulaBarEdit();
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitFormulaBarEdit();
+                const coords = cellRefToCoords(anchorCell) || { r: 0, c: 0 };
+                const nr = e.shiftKey
+                  ? Math.max(0, coords.r - 1)
+                  : Math.min(effectiveRows - 1, coords.r + 1);
+                focusCellWithCaret(coordsToCellRef(nr, coords.c), { caretAt: 'end' });
+              } else if (e.key === 'Tab') {
+                e.preventDefault();
+                commitFormulaBarEdit();
+                const coords = cellRefToCoords(anchorCell) || { r: 0, c: 0 };
+                const nc = e.shiftKey
+                  ? Math.max(0, coords.c - 1)
+                  : Math.min(effectiveCols - 1, coords.c + 1);
+                focusCellWithCaret(coordsToCellRef(coords.r, nc), { caretAt: 'end' });
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelFormulaBarEdit();
+                focusCellWithCaret(anchorCell, { caretAt: 'end' });
+              }
+            }}
+            placeholder="fx  =SUM(B2:B3)  ·  =VLOOKUP(A2,A2:C10,2,FALSE)  ·  =IF(B2>100,&quot;OK&quot;,&quot;LOW&quot;)"
             data-testid="sheet-formula-input"
             className="flex-1 min-w-[180px] px-3 py-1 rounded-lg text-xs font-mono-code border"
             style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
@@ -2408,6 +2882,104 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         </div>
       </div>
 
+      {/* Loading, Error, Formula Diagnostic & Empty States */}
+      {(isLoading || busyState !== null) && (
+        <div
+          role="status"
+          data-testid="sheet-loading-state"
+          className="no-print flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold"
+          style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border-strong)' }}
+        >
+          <Loader2 className="w-4 h-4 text-sky-500 animate-spin shrink-0" />
+          <span>
+            {busyState === 'import'
+              ? L('Importando hoja de cálculo...', 'Importing spreadsheet...', '正在导入电子表格...')
+              : busyState === 'export'
+              ? L('Preparando exportación...', 'Preparing export...', '正在生成导出文件...')
+              : L('Cargando hoja de cálculo...', 'Loading spreadsheet...', '正在加载电子表格...')}
+          </span>
+        </div>
+      )}
+
+      {uiError && (
+        <div
+          role="alert"
+          data-testid="sheet-ui-error"
+          className="no-print flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-500 text-xs font-semibold"
+        >
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{uiError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setUiError(null)}
+            className="p-0.5 rounded hover:bg-rose-500/20 cursor-pointer"
+            aria-label={L('Cerrar error', 'Dismiss error', '关闭错误提示')}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {formulaDiagnostics.length > 0 && (
+        <div
+          role="status"
+          data-testid="sheet-formula-error-banner"
+          className="no-print flex items-center justify-between gap-2 flex-wrap px-3 py-2 rounded-xl border border-rose-500/35 bg-rose-500/8 text-xs"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold text-rose-500">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {L(
+                `${formulaDiagnostics.length} error(es) de fórmula detectado(s):`,
+                `${formulaDiagnostics.length} formula error(s) detected:`,
+                `检测到 ${formulaDiagnostics.length} 个公式错误：`
+              )}
+            </span>
+          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {formulaDiagnostics.slice(0, 6).map((diag) => (
+              <button
+                key={diag.cellRef}
+                type="button"
+                onClick={() => focusCellWithCaret(diag.cellRef, { enterInlineEdit: true, caretAt: 'end' })}
+                className="px-2 py-0.5 rounded-md font-mono-code text-[11px] font-bold bg-rose-500/15 text-rose-500 hover:bg-rose-500/25 cursor-pointer"
+                title={diag.raw}
+              >
+                {diag.cellRef}: {diag.error}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!isLoading && !hasPopulatedCells && !(activeSheet.filterText || '').trim() && (
+        <div
+          data-testid="sheet-empty-state"
+          className="no-print flex items-center justify-between gap-3 flex-wrap px-3 py-2.5 rounded-xl border text-xs"
+          style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+        >
+          <span className="opacity-80">
+            {L(
+              'Esta hoja está vacía. Haz clic en cualquier celda para escribir o inserta un bloque rápido contable.',
+              'This sheet is empty. Click any cell to start typing or insert a quick accounting block.',
+              '当前工作表为空。点击任意单元格开始输入，或插入下方快捷会计模块。'
+            )}
+          </span>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => handleInsertQuickBlock('kpi')}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer"
+              style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
+            >
+              + {L('Cargar KPIs de ejemplo', 'Load sample KPIs', '填充示例 KPI')}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* PRINTABLE COMPLETE SHEET STAGE (Grid + Floating Charts + Floating Blocks + 4K Mind Maps) */}
       <div id="vico-printable-sheet" className="space-y-4">
         {/* Spreadsheet Grid (Default 101 Rows) with Optional In-Grid Floating Charts Overlay */}
@@ -2458,12 +3030,19 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
                       const inRange = isCoordsInRange(r, c, selectionRange);
                       const isPrimary = anchorCell === key;
                       const isEditing = editingCell === key;
-                      const isDropTarget = isMovingRange && dropTargetCell === key;
+                      const isDropFootprint = Boolean(
+                        dropPreviewRange && isCoordsInRange(r, c, dropPreviewRange)
+                      );
                       const raw = activeSheet.cells[key] || '';
-                      const evalVal = evaluateSheetCell(raw, activeSheet.cells, undefined, aiOverrides);
+                      const evalVal = evaluateSheetCell(raw, activeSheet.cells, undefined, aiOverrides, {
+                        maxRows: effectiveRows,
+                        maxCols: effectiveCols,
+                        currentCell: key,
+                      });
+                      const isErrorCell = isSpreadsheetErrorToken(evalVal);
                       const st = activeSheet.styles[key] || {};
                       const display = isEditing
-                        ? raw
+                        ? editDraft
                         : formatCellDisplayValue(evalVal, st.numberFormat, lang);
 
                       const baseBorderColor = isPrimary
@@ -2481,6 +3060,16 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
                           ? '#0284c7'
                           : baseBorderColor;
 
+                      const startBorderMove = (e: React.MouseEvent) => {
+                        if (!canEdit) return;
+                        e.stopPropagation();
+                        e.preventDefault();
+                        commitAllPendingEdits();
+                        moveRangeSourceRef.current = selectionRange;
+                        setIsMovingRange(true);
+                        setDropTargetCell(key);
+                      };
+
                       return (
                         <td
                           key={key}
@@ -2490,23 +3079,31 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
                           onContextMenu={(e) => {
                             if (!canEdit) return;
                             e.preventDefault();
+                            commitAllPendingEdits();
                             if (!inRange) {
-                              setAnchorCell(key);
-                              setFocusCell(key);
+                              focusCellWithCaret(key, { caretAt: 'end' });
                             }
                             setActionsPopupOpen(true);
                           }}
                           onMouseDown={(e) => {
                             if (isMovingRange) return;
                             if (e.shiftKey) {
-                              setFocusCell(key);
-                              setEditingCell(null);
+                              commitAllPendingEdits();
+                              focusCellWithCaret(key, { keepAnchor: true, caretAt: 'end' });
                               return;
+                            }
+                            if (editingSessionRef.current && editingSessionRef.current.cell !== key) {
+                              commitCellEdit();
+                            }
+                            if (formulaBarSessionRef.current && formulaBarSessionRef.current.cell !== key) {
+                              commitFormulaBarEdit();
                             }
                             isSelectingRef.current = true;
                             setAnchorCell(key);
                             setFocusCell(key);
-                            setEditingCell(null);
+                            if (editingSessionRef.current?.cell !== key) {
+                              setEditingCell(null);
+                            }
                           }}
                           onMouseEnter={() => {
                             if (isMovingRange) {
@@ -2519,19 +3116,21 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
                           }}
                           onDoubleClick={() => {
                             if (!canEdit) return;
-                            setAnchorCell(key);
-                            setFocusCell(key);
-                            setEditingCell(key);
+                            focusCellWithCaret(key, {
+                              enterInlineEdit: true,
+                              editMode: 'edit',
+                              caretAt: 'end',
+                            });
                           }}
                           className={`relative p-0 transition-colors ${
-                            isDropTarget
-                              ? 'ring-2 ring-amber-500 bg-amber-500/20'
+                            isDropFootprint
+                              ? 'ring-2 ring-amber-500 bg-amber-500/20 z-10'
                               : isPrimary
                               ? 'ring-2 ring-sky-500 z-10'
                               : inRange
                               ? 'bg-sky-500/12'
                               : ''
-                          }`}
+                          } ${isMovingRange && inRange ? 'opacity-60' : ''}`}
                           style={{
                             borderStyle: 'solid',
                             borderTopWidth: sideWidth,
@@ -2544,49 +3143,88 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
                             borderBottomColor: bottomColor,
                             background:
                               st.bg ||
-                              (inRange && !st.bg ? 'rgba(14, 165, 233, 0.10)' : undefined),
+                              (isErrorCell && !isEditing
+                                ? 'rgba(244, 63, 94, 0.08)'
+                                : inRange && !st.bg
+                                ? 'rgba(14, 165, 233, 0.10)'
+                                : undefined),
                           }}
                         >
                           <input
+                            ref={(el) => {
+                              cellInputRefs.current[key] = el;
+                            }}
                             type="text"
                             value={display}
                             readOnly={!isEditing && canEdit && selectionRefs.length > 1}
                             disabled={!canEdit}
                             onFocus={() => {
-                              if (!isSelectingRef.current) {
-                                setEditingCell(key);
+                              if (!isSelectingRef.current && anchorCell !== key) {
+                                setAnchorCell(key);
+                                setFocusCell(key);
                               }
                             }}
                             onChange={(e) => {
-                              setEditingCell(key);
-                              handleCellChange(key, e.target.value);
+                              updateCellDraft(key, e.target.value);
+                            }}
+                            onBlur={() => {
+                              commitCellEdit(key);
                             }}
                             aria-label={`Cell ${key}`}
-                            className="w-full px-2 py-1.5 bg-transparent outline-none text-xs cursor-cell focus:cursor-text"
+                            className={`w-full px-2 py-1.5 bg-transparent outline-none text-xs cursor-cell focus:cursor-text caret-sky-500 ${
+                              isErrorCell && !isEditing ? 'font-mono-code font-bold text-rose-500' : ''
+                            }`}
                             style={{
                               fontWeight: st.bold ? 700 : 400,
                               fontStyle: st.italic ? 'italic' : 'normal',
                               textAlign:
                                 st.align ||
                                 (raw.startsWith('=') ||
+                                (isEditing && editDraft.startsWith('=')) ||
                                 (st.numberFormat && st.numberFormat !== 'general')
                                   ? 'right'
                                   : 'left'),
-                              color: st.color || 'var(--vico-text)',
+                              color: isErrorCell && !isEditing ? '#f43f5e' : st.color || 'var(--vico-text)',
                             }}
                           />
-                          {/* Bottom-right edge drag-to-move border handle on selection corner */}
+                          {/* Excel-style draggable perimeter borders on active selection (works with empty or populated cells) */}
+                          {canEdit && inRange && r === selectionRange.startRow && (
+                            <span
+                              onMouseDown={startBorderMove}
+                              data-testid={`selection-drag-top-${key}`}
+                              title={L('Arrastra borde para mover rango', 'Drag border to move range', '拖动边框移动选区')}
+                              className="no-print absolute top-0 left-0 right-0 h-[3px] cursor-grab active:cursor-grabbing z-20"
+                            />
+                          )}
+                          {canEdit && inRange && r === selectionRange.endRow && (
+                            <span
+                              onMouseDown={startBorderMove}
+                              data-testid={`selection-drag-bottom-${key}`}
+                              title={L('Arrastra borde para mover rango', 'Drag border to move range', '拖动边框移动选区')}
+                              className="no-print absolute bottom-0 left-0 right-0 h-[3px] cursor-grab active:cursor-grabbing z-20"
+                            />
+                          )}
+                          {canEdit && inRange && c === selectionRange.startCol && (
+                            <span
+                              onMouseDown={startBorderMove}
+                              data-testid={`selection-drag-left-${key}`}
+                              title={L('Arrastra borde para mover rango', 'Drag border to move range', '拖动边框移动选区')}
+                              className="no-print absolute top-0 bottom-0 left-0 w-[3px] cursor-grab active:cursor-grabbing z-20"
+                            />
+                          )}
+                          {canEdit && inRange && c === selectionRange.endCol && (
+                            <span
+                              onMouseDown={startBorderMove}
+                              data-testid={`selection-drag-right-${key}`}
+                              title={L('Arrastra borde para mover rango', 'Drag border to move range', '拖动边框移动选区')}
+                              className="no-print absolute top-0 bottom-0 right-0 w-[3px] cursor-grab active:cursor-grabbing z-20"
+                            />
+                          )}
                           {canEdit &&
                             r === selectionRange.endRow &&
                             c === selectionRange.endCol && (
                               <span
-                                onMouseDown={(e) => {
-                                  e.stopPropagation();
-                                  e.preventDefault();
-                                  moveRangeSourceRef.current = selectionRange;
-                                  setIsMovingRange(true);
-                                  setDropTargetCell(anchorCell);
-                                }}
+                                onMouseDown={startBorderMove}
                                 title={L('Arrastra borde para mover rango', 'Drag border to move range', '拖动边框移动选区')}
                                 className="no-print absolute -bottom-1 -right-1 w-2.5 h-2.5 rounded-sm bg-sky-500 border border-white cursor-grab z-20"
                               />
@@ -2597,6 +3235,35 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
                   </tr>
                 );
               })}
+
+              {Boolean((activeSheet.filterText || '').trim()) && visibleRowIndices.length <= 1 && (
+                <tr data-testid="sheet-empty-filter-state">
+                  <td
+                    colSpan={activeSheet.cols + 1}
+                    className="px-4 py-6 text-center text-xs opacity-80"
+                  >
+                    <div className="inline-flex items-center gap-3 flex-wrap justify-center">
+                      <span>
+                        {L(
+                          `No hay filas que coincidan con "${activeSheet.filterText}".`,
+                          `No rows match "${activeSheet.filterText}".`,
+                          `没有匹配「${activeSheet.filterText}」的数据行。`
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateActiveSheet((s) => ({ ...s, filterText: '' }), { recordHistory: false })
+                        }
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer"
+                        style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+                      >
+                        {L('Limpiar filtro', 'Clear filter', '清除筛选')}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
 
@@ -2810,7 +3477,10 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
                           lang={lang}
                           cells={activeSheet.cells}
                           evaluateFn={(raw, allCells) =>
-                            evaluateSheetCell(raw, allCells, undefined, aiOverrides)
+                            evaluateSheetCell(raw, allCells, undefined, aiOverrides, {
+                              maxRows: effectiveRows,
+                              maxCols: effectiveCols,
+                            })
                           }
                           canEdit={canEdit}
                           onToggleLiveCells={(cid, useLive) =>
@@ -2925,7 +3595,11 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
                                   const ref = coordsToCellRef(coords.r + rOff, coords.c + cOff);
                                   const raw = activeSheet.cells[ref] || '';
                                   const st = activeSheet.styles[ref] || {};
-                                  const ev = evaluateSheetCell(raw, activeSheet.cells, undefined, aiOverrides);
+                                  const ev = evaluateSheetCell(raw, activeSheet.cells, undefined, aiOverrides, {
+                                    maxRows: effectiveRows,
+                                    maxCols: effectiveCols,
+                                    currentCell: ref,
+                                  });
                                   const disp = formatCellDisplayValue(ev, st.numberFormat, lang);
                                   return (
                                     <td
@@ -3063,7 +3737,10 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
             <button
               key={s.id}
               type="button"
-              onClick={() => commitDoc({ ...currentDoc, activeSheetId: s.id })}
+              onClick={() => {
+                commitAllPendingEdits();
+                commitDoc({ ...currentDoc, activeSheetId: s.id });
+              }}
               className="px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer"
               style={
                 active
