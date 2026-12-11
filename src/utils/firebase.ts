@@ -46,6 +46,11 @@ import {
   toSafeFirestoreDocId,
   type CloudWorkspaceRecord,
 } from './sync';
+import {
+  evaluateRoomSubscriptionEligibility,
+  isValidFirestoreRoomId,
+  type RoomEligibilityResult,
+} from './collabSecurity';
 
 const app = initializeApp(firebaseConfig);
 const configuredDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
@@ -433,36 +438,207 @@ export async function saveCollabRoomCloud(room: CollabRoom): Promise<void> {
   const safeId = room.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
   const path = `rooms/${safeId}`;
   const ref = doc(db, 'rooms', safeId);
+  const ownerId = (auth.currentUser?.uid || room.ownerUid).slice(0, 128);
   try {
     const snap = await getDoc(ref);
     const payload: Record<string, unknown> = {
       id: safeId,
-      name: room.name.slice(0, 120),
-      ownerUid: room.ownerUid,
-      ownerEmail: room.ownerEmail.slice(0, 320),
-      ownerName: room.ownerName.slice(0, 160),
+      name: (room.name || safeId).slice(0, 120),
+      ownerUid: ownerId,
+      ownerId,
+      ownerEmail: (room.ownerEmail || auth.currentUser?.email || 'host@vico.local').slice(0, 320),
+      ownerName: (room.ownerName || auth.currentUser?.displayName || 'Owner').slice(0, 160),
       maxParticipants: Math.max(2, Math.min(50, Math.round(room.maxParticipants || 10))),
       requireLogin: room.requireLogin,
       defaultRole: room.defaultRole,
       updatedAt: serverTimestamp(),
     };
-      if (room.topic) payload.topic = room.topic.slice(0, 300);
-      if (room.accessPin && room.accessPin.trim()) {
-        payload.accessPin = room.accessPin.trim().slice(0, 32);
-      } else if (snap.exists()) {
-        payload.accessPin = deleteField();
-      }
-      if (!snap.exists()) {
-        payload.createdAt = serverTimestamp();
-        await setDoc(ref, payload);
-      } else {
-        payload.createdAt = snap.data().createdAt || serverTimestamp();
-        await updateDoc(ref, payload);
-      }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, path);
+    if (room.topic) payload.topic = room.topic.slice(0, 300);
+    if (room.accessPin && room.accessPin.trim()) {
+      payload.accessPin = room.accessPin.trim().slice(0, 32);
+    } else if (snap.exists()) {
+      payload.accessPin = deleteField();
     }
+    if (!snap.exists()) {
+      payload.createdAt = serverTimestamp();
+      await setDoc(ref, payload);
+    } else {
+      payload.createdAt = snap.data().createdAt || serverTimestamp();
+      await updateDoc(ref, payload);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function upsertRoomOwnerMemberCloud(roomId: string, user: User): Promise<void> {
+  const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const safeMember = user.uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const path = `rooms/${safeRoom}/members/${safeMember}`;
+  const ref = doc(db, 'rooms', safeRoom, 'members', safeMember);
+  try {
+    const snap = await getDoc(ref);
+    const existingData = snap.exists() ? snap.data() : null;
+    const existingRole = existingData && typeof existingData.role === 'string' ? existingData.role : null;
+    const keepWriteRole =
+      existingRole === 'owner' || existingRole === 'editor' || existingRole === 'guest_admin'
+        ? existingRole
+        : 'guest_admin';
+    await setDoc(
+      ref,
+      {
+        uid: safeMember,
+        name: (user.displayName || user.email?.split('@')[0] || 'Owner').slice(0, 160),
+        email: (user.email || '').slice(0, 320),
+        channel: 'google',
+        role: keepWriteRole,
+        status: 'online',
+        color: '#0284c7',
+        joinedAt: existingData && typeof existingData.joinedAt === 'number' ? existingData.joinedAt : Date.now(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Ensures the room document (with ownerId == uid) and the owner's `/rooms/{roomId}/members/{uid}` document
+ * are written sequentially BEFORE activating subcollection `onSnapshot` listeners.
+ */
+export async function saveOwnedRoomWithMemberCloud(room: CollabRoom, user: User): Promise<void> {
+  const normalizedRoom: CollabRoom = {
+    ...room,
+    ownerUid: user.uid,
+    ownerEmail: user.email || room.ownerEmail,
+    ownerName: user.displayName || room.ownerName || 'Owner',
+  };
+  await saveCollabRoomCloud(normalizedRoom);
+  await upsertRoomOwnerMemberCloud(normalizedRoom.id, user);
+}
+
+export interface VerifiedRoomCheckResult {
+  eligibility: RoomEligibilityResult;
+  room: CollabRoom | null;
+}
+
+/**
+ * Verifies `/rooms/{roomId}` exists and the signed-in user is either the room owner or a confirmed member
+ * (or self-joins when entering via an explicit invite link to an existing room) BEFORE subscribing to
+ * `/members`, `/messages`, `/checkpoints`, or `/live_state`.
+ */
+export async function verifyAndPrepareRoomSubscriptionCloud(
+  roomId: string,
+  user: User,
+  joinedViaLink: boolean
+): Promise<VerifiedRoomCheckResult> {
+  if (!isValidFirestoreRoomId(roomId)) {
+    return {
+      eligibility: evaluateRoomSubscriptionEligibility({
+        roomExists: false,
+        currentUid: user.uid,
+        memberExists: false,
+        joinedViaLink,
+      }),
+      room: null,
+    };
+  }
+
+  const safeRoom = roomId.trim().slice(0, 128);
+  const roomSnap = await getDoc(doc(db, 'rooms', safeRoom));
+  if (!roomSnap.exists()) {
+    return {
+      eligibility: evaluateRoomSubscriptionEligibility({
+        roomExists: false,
+        currentUid: user.uid,
+        memberExists: false,
+        joinedViaLink,
+      }),
+      room: null,
+    };
+  }
+
+  const roomData = roomSnap.data();
+  const roomOwnerUid = roomData.ownerUid ? String(roomData.ownerUid) : undefined;
+  const roomOwnerId = roomData.ownerId ? String(roomData.ownerId) : undefined;
+  const room: CollabRoom = {
+    id: roomSnap.id,
+    name: String(roomData.name || roomSnap.id),
+    topic: roomData.topic ? String(roomData.topic) : undefined,
+    ownerUid: roomOwnerUid || roomOwnerId || '',
+    ownerEmail: String(roomData.ownerEmail || ''),
+    ownerName: String(roomData.ownerName || ''),
+    maxParticipants: Number(roomData.maxParticipants || 10),
+    requireLogin: roomData.requireLogin !== false,
+    defaultRole: (roomData.defaultRole || 'viewer') as RoleType,
+    accessPin: roomData.accessPin ? String(roomData.accessPin) : undefined,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  const memberSnap = await getDoc(doc(db, 'rooms', safeRoom, 'members', user.uid));
+  const memberData = memberSnap.exists() ? memberSnap.data() : null;
+
+  const eligibility = evaluateRoomSubscriptionEligibility({
+    roomExists: true,
+    roomOwnerUid,
+    roomOwnerId,
+    currentUid: user.uid,
+    memberExists: memberSnap.exists(),
+    memberStatus: memberData?.status ? String(memberData.status) : null,
+    memberRole: memberData?.role ? String(memberData.role) : null,
+    joinedViaLink,
+  });
+
+  if (!eligibility.allowed) {
+    return { eligibility, room: null };
+  }
+
+  if (eligibility.needsOwnerMemberBootstrap) {
+    await upsertRoomOwnerMemberCloud(safeRoom, user);
+  } else if (eligibility.needsSelfJoinBootstrap) {
+    await joinRoomMemberIfAbsentCloud(safeRoom, {
+      id: user.uid,
+      uid: user.uid,
+      name: user.displayName || user.email?.split('@')[0] || 'Invitado',
+      email: user.email || '',
+      channel: 'google',
+      role: 'viewer',
+      status: 'online',
+      joinedAt: Date.now(),
+      color: '#0284c7',
+    });
+  }
+
+  return { eligibility, room };
+}
+
+export async function fetchOwnedRoomsOnceCloud(ownerUid: string): Promise<CollabRoom[]> {
+  if (!auth.currentUser) return [];
+  const q = query(collection(db, 'rooms'), where('ownerUid', '==', ownerUid), limit(10));
+  const snap = await getDocs(q);
+  const out: CollabRoom[] = [];
+  snap.forEach((d) => {
+    const data = d.data();
+    out.push({
+      id: d.id,
+      name: String(data.name || d.id),
+      topic: data.topic ? String(data.topic) : undefined,
+      ownerUid: String(data.ownerUid || data.ownerId || ownerUid),
+      ownerEmail: String(data.ownerEmail || ''),
+      ownerName: String(data.ownerName || ''),
+      maxParticipants: Number(data.maxParticipants || 10),
+      requireLogin: data.requireLogin !== false,
+      defaultRole: (data.defaultRole || 'viewer') as RoleType,
+      accessPin: data.accessPin ? String(data.accessPin) : undefined,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    });
+  });
+  return out;
+}
 
 export async function deleteCollabRoomCloud(roomId: string): Promise<void> {
   const safeId = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -490,7 +666,7 @@ export function subscribeOwnedRoomsCloud(
           id: d.id,
           name: String(data.name || d.id),
           topic: data.topic ? String(data.topic) : undefined,
-          ownerUid: String(data.ownerUid || ownerUid),
+          ownerUid: String(data.ownerUid || data.ownerId || ownerUid),
           ownerEmail: String(data.ownerEmail || ''),
           ownerName: String(data.ownerName || ''),
           maxParticipants: Number(data.maxParticipants || 10),
@@ -509,7 +685,8 @@ export function subscribeOwnedRoomsCloud(
 
 export function subscribeRoomDocCloud(
   roomId: string,
-  onRoom: (room: CollabRoom | null) => void
+  onRoom: (room: CollabRoom | null) => void,
+  onError?: (err: unknown) => void
 ): () => void {
   if (!auth.currentUser) return () => {};
   const safeId = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -525,7 +702,7 @@ export function subscribeRoomDocCloud(
         id: snap.id,
         name: String(data.name || snap.id),
         topic: data.topic ? String(data.topic) : undefined,
-        ownerUid: String(data.ownerUid || ''),
+        ownerUid: String(data.ownerUid || data.ownerId || ''),
         ownerEmail: String(data.ownerEmail || ''),
         ownerName: String(data.ownerName || ''),
         maxParticipants: Number(data.maxParticipants || 10),
@@ -536,7 +713,10 @@ export function subscribeRoomDocCloud(
         updatedAt: Date.now(),
       });
     },
-    (err) => console.warn('Active room doc listener paused:', err)
+    (err) => {
+      if (onError) onError(err);
+      else console.warn('Active room doc listener paused:', err);
+    }
   );
 }
 
@@ -548,7 +728,7 @@ export async function upsertRoomMemberCloud(roomId: string, member: Collaborator
   try {
     const payload: Record<string, unknown> = {
       uid: safeMember,
-      name: member.name.slice(0, 160),
+      name: (member.name || 'Guest').slice(0, 160),
       email: (member.email || '').slice(0, 320),
       role: member.role,
       status: member.status,
@@ -580,7 +760,7 @@ export async function joinRoomMemberIfAbsentCloud(
     }
     await setDoc(ref, {
       uid: safeMember,
-      name: member.name.slice(0, 160),
+      name: (member.name || 'Invitado').slice(0, 160),
       email: (member.email || '').slice(0, 320),
       channel: member.channel || 'google',
       role: 'viewer',
@@ -607,7 +787,8 @@ export async function deleteRoomMemberCloud(roomId: string, memberId: string): P
 
 export function subscribeRoomMembersCloud(
   roomId: string,
-  onMembers: (list: Collaborator[]) => void
+  onMembers: (list: Collaborator[]) => void,
+  onError?: (err: unknown) => void
 ): () => void {
   if (!auth.currentUser) return () => {};
   const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -625,7 +806,7 @@ export function subscribeRoomMembersCloud(
           email: String(data.email || ''),
           phone: data.phone ? String(data.phone) : undefined,
           channel: (data.channel || 'google') as 'email' | 'whatsapp' | 'google',
-          role: (data.role || 'viewer') as RoleType,
+          role: (data.role === 'owner' ? 'guest_admin' : data.role || 'viewer') as RoleType,
           status: (data.status || 'pending') as Collaborator['status'],
           verifyCode: data.verifyCode ? String(data.verifyCode) : undefined,
           color: String(data.color || '#0284c7'),
@@ -634,7 +815,10 @@ export function subscribeRoomMembersCloud(
       });
       onMembers(list);
     },
-    (err) => console.warn('Room members listener paused:', err)
+    (err) => {
+      if (onError) onError(err);
+      else console.warn('Room members listener paused:', err);
+    }
   );
 }
 
@@ -657,7 +841,7 @@ export async function sendTeamChatMessageCloud(roomId: string, msg: TeamChatMess
       id: safeMsgId,
       roomId: safeRoom,
       senderUid: msg.senderUid,
-      senderName: msg.senderName.slice(0, 120),
+      senderName: (msg.senderName || 'User').slice(0, 120),
       senderEmail: (msg.senderEmail || '').slice(0, 320),
       senderRole: msg.senderRole,
       text: msg.text.slice(0, 16000),
@@ -697,7 +881,7 @@ export async function saveTeamChatCheckpointCloud(
       id: m.id.slice(0, 128),
       roomId: safeRoom,
       senderUid: m.senderUid,
-      senderName: m.senderName.slice(0, 120),
+      senderName: (m.senderName || 'User').slice(0, 120),
       senderRole: m.senderRole,
       text: m.text.slice(0, 4000),
       createdAt: m.createdAt,
@@ -707,7 +891,7 @@ export async function saveTeamChatCheckpointCloud(
       id: safeCpId,
       roomId: safeRoom,
       createdByUid,
-      label: cp.label.slice(0, 160),
+      label: (cp.label || 'Checkpoint').slice(0, 160),
       messageCount: cp.messageCount,
       messages: cleanMessages,
       clientCreatedAt: cp.createdAt,
@@ -720,7 +904,8 @@ export async function saveTeamChatCheckpointCloud(
 
 export function subscribeTeamChatCheckpointsCloud(
   roomId: string,
-  onCheckpoints: (cps: TeamChatCheckpoint[]) => void
+  onCheckpoints: (cps: TeamChatCheckpoint[]) => void,
+  onError?: (err: unknown) => void
 ): () => void {
   if (!auth.currentUser) return () => {};
   const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -746,13 +931,17 @@ export function subscribeTeamChatCheckpointsCloud(
       });
       onCheckpoints(out);
     },
-    (err) => console.warn('Team checkpoints listener paused:', err)
+    (err) => {
+      if (onError) onError(err);
+      else console.warn('Team checkpoints listener paused:', err);
+    }
   );
 }
 
 export function subscribeTeamChatCloud(
   roomId: string,
-  onMessages: (msgs: TeamChatMessage[]) => void
+  onMessages: (msgs: TeamChatMessage[]) => void,
+  onError?: (err: unknown) => void
 ): () => void {
   if (!auth.currentUser) return () => {};
   const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -773,7 +962,7 @@ export function subscribeTeamChatCloud(
           senderUid: String(data.senderUid || ''),
           senderName: String(data.senderName || 'User'),
           senderEmail: data.senderEmail ? String(data.senderEmail) : undefined,
-          senderRole: (data.senderRole || 'viewer') as RoleType,
+          senderRole: (data.senderRole === 'owner' ? 'guest_admin' : data.senderRole || 'viewer') as RoleType,
           text: String(data.text || ''),
           attachments: Array.isArray(data.attachments) ? data.attachments : [],
           createdAt: Number(data.clientCreatedAt || Date.now()),
@@ -782,7 +971,10 @@ export function subscribeTeamChatCloud(
       });
       onMessages(out);
     },
-    (err) => console.warn('Team chat listener paused:', err)
+    (err) => {
+      if (onError) onError(err);
+      else console.warn('Team chat listener paused:', err);
+    }
   );
 }
 
@@ -793,10 +985,10 @@ export async function publishRoomLiveStateCloud(state: RoomLiveScreenState): Pro
     await setDoc(doc(db, 'rooms', safeRoom, 'live_state', 'current'), {
       roomId: safeRoom,
       adminUid: state.adminUid,
-      adminName: state.adminName.slice(0, 120),
-      activeSection: state.activeSection,
-      activeSummary: state.activeSummary.slice(0, 300),
-      boardCards: state.boardCards.slice(0, 40),
+      adminName: (state.adminName || 'Admin').slice(0, 120),
+      activeSection: state.activeSection || 'collab',
+      activeSummary: (state.activeSummary || '').slice(0, 300),
+      boardCards: (state.boardCards || []).slice(0, 40),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -806,7 +998,8 @@ export async function publishRoomLiveStateCloud(state: RoomLiveScreenState): Pro
 
 export function subscribeRoomLiveStateCloud(
   roomId: string,
-  onState: (state: RoomLiveScreenState | null) => void
+  onState: (state: RoomLiveScreenState | null) => void,
+  onError?: (err: unknown) => void
 ): () => void {
   if (!auth.currentUser) return () => {};
   const safeRoom = roomId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -828,7 +1021,10 @@ export function subscribeRoomLiveStateCloud(
         updatedAt: Date.now(),
       });
     },
-    (err) => console.warn('Room live state listener paused:', err)
+    (err) => {
+      if (onError) onError(err);
+      else console.warn('Room live state listener paused:', err);
+    }
   );
 }
 

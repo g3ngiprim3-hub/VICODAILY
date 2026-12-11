@@ -244,11 +244,11 @@ export function evaluateSheetCell(
       return stripQuotes(expr);
     }
 
-    // Recursively resolve nested function calls (IF, ROUND, MARGIN, TAX, IVA) from outermost
+    // Recursively resolve nested function calls from outermost
     let working = expr;
     let guard = 0;
     while (guard++ < 16) {
-      const fnMatch = /\b(IF|ROUND|MARGIN|MARGEN|TAX|IVA)\s*\(/i.exec(working);
+      const fnMatch = /\b(IF|ROUND|MARGIN|MARGEN|TAX|IVA|ABS|SQRT|POWER|MOD|LEN|UPPER|LOWER|TRIM|CONCATENATE|LEFT|RIGHT|MID|TODAY|NOW|YEAR|MONTH|DAY|AND|OR|NOT|VALUE|TEXT|PROPER|REPLACE|SUBSTITUTE|VLOOKUP|IFERROR|SUMIF|COUNTIF|AVERAGEIF)\s*\(/i.exec(working);
       if (!fnMatch) break;
       const fnName = fnMatch[1].toUpperCase();
       const openIdx = fnMatch.index + fnMatch[0].length - 1;
@@ -263,7 +263,6 @@ export function evaluateSheetCell(
         const passed = evaluateCondition(condExpr, cells, visited);
         const chosen = passed ? trueExpr : falseExpr;
         const evaluated = evaluateScalarArg(chosen, cells, visited);
-        // If string result and standalone expression, return directly
         if (
           fnMatch.index === 0 &&
           closeIdx === working.length - 1 &&
@@ -282,7 +281,6 @@ export function evaluateSheetCell(
         const factor = Math.pow(10, d);
         replacement = String(Math.round((val + Number.EPSILON) * factor) / factor);
       } else if (fnName === 'MARGIN' || fnName === 'MARGEN') {
-        // MARGIN(revenue, cost) => percentage margin e.g. 25.00
         const revenue = Number(evaluateScalarArg(args[0] || '0', cells, visited));
         const cost = Number(evaluateScalarArg(args[1] || '0', cells, visited));
         if (!Number.isFinite(revenue) || revenue === 0 || !Number.isFinite(cost)) {
@@ -291,11 +289,225 @@ export function evaluateSheetCell(
           replacement = String(((revenue - cost) / revenue) * 100);
         }
       } else if (fnName === 'TAX' || fnName === 'IVA') {
-        // TAX(base, ratePercentOrDecimal) default 21%
         const base = Number(evaluateScalarArg(args[0] || '0', cells, visited));
         const rawRate = args[1] ? Number(evaluateScalarArg(args[1], cells, visited)) : 21;
         const rate = rawRate > 1 ? rawRate / 100 : rawRate;
         replacement = Number.isFinite(base) && Number.isFinite(rate) ? String(base * rate) : '0';
+      } else if (fnName === 'ABS') {
+        const n = Number(evaluateScalarArg(args[0] || '0', cells, visited));
+        replacement = Number.isFinite(n) ? String(Math.abs(n)) : '#ERR';
+      } else if (fnName === 'SQRT') {
+        const n = Number(evaluateScalarArg(args[0] || '0', cells, visited));
+        replacement = Number.isFinite(n) && n >= 0 ? String(Math.sqrt(n)) : '#ERR';
+      } else if (fnName === 'POWER') {
+        const base = Number(evaluateScalarArg(args[0] || '0', cells, visited));
+        const exp = Number(evaluateScalarArg(args[1] || '1', cells, visited));
+        replacement = Number.isFinite(base) && Number.isFinite(exp) ? String(Math.pow(base, exp)) : '#ERR';
+      } else if (fnName === 'MOD') {
+        const a = Number(evaluateScalarArg(args[0] || '0', cells, visited));
+        const b = Number(evaluateScalarArg(args[1] || '1', cells, visited));
+        replacement = Number.isFinite(a) && Number.isFinite(b) && b !== 0 ? String(a % b) : '#ERR';
+      } else if (fnName === 'LEN') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        replacement = String(s.length);
+      } else if (fnName === 'UPPER') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        replacement = `"${s.toUpperCase()}"`;
+      } else if (fnName === 'LOWER') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        replacement = `"${s.toLowerCase()}"`;
+      } else if (fnName === 'TRIM') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        replacement = `"${s.trim()}"`;
+      } else if (fnName === 'CONCATENATE') {
+        const joined = args.map((a) => stripQuotes(evaluateScalarArg(a, cells, visited))).join('');
+        replacement = `"${joined}"`;
+      } else if (fnName === 'LEFT') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        const n = Number(evaluateScalarArg(args[1] || '1', cells, visited));
+        replacement = `"${s.slice(0, Math.max(0, n))}"`;
+      } else if (fnName === 'RIGHT') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        const n = Number(evaluateScalarArg(args[1] || '1', cells, visited));
+        replacement = `"${s.slice(-Math.max(0, n))}"`;
+      } else if (fnName === 'MID') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        const start = Number(evaluateScalarArg(args[1] || '1', cells, visited)) - 1;
+        const len = Number(evaluateScalarArg(args[2] || '1', cells, visited));
+        replacement = `"${s.slice(Math.max(0, start), Math.max(0, start) + Math.max(0, len))}"`;
+      } else if (fnName === 'TODAY') {
+        replacement = `"${new Date().toISOString().slice(0, 10)}"`;
+      } else if (fnName === 'NOW') {
+        replacement = `"${new Date().toLocaleString()}"`;
+      } else if (fnName === 'YEAR') {
+        const dStr = evaluateScalarArg(args[0] || '', cells, visited);
+        const yr = new Date(dStr).getFullYear();
+        replacement = Number.isNaN(yr) ? '2026' : String(yr);
+      } else if (fnName === 'MONTH') {
+        const dStr = evaluateScalarArg(args[0] || '', cells, visited);
+        const mo = new Date(dStr).getMonth() + 1;
+        replacement = Number.isNaN(mo) ? '1' : String(mo);
+      } else if (fnName === 'DAY') {
+        const dStr = evaluateScalarArg(args[0] || '', cells, visited);
+        const day = new Date(dStr).getDate();
+        replacement = Number.isNaN(day) ? '1' : String(day);
+      } else if (fnName === 'AND') {
+        const allOk = args.every((a) => evaluateCondition(a, cells, visited));
+        replacement = allOk ? '1' : '0';
+      } else if (fnName === 'OR') {
+        const anyOk = args.some((a) => evaluateCondition(a, cells, visited));
+        replacement = anyOk ? '1' : '0';
+      } else if (fnName === 'NOT') {
+        const ok = evaluateCondition(args[0] || '0', cells, visited);
+        replacement = ok ? '0' : '1';
+      } else if (fnName === 'VALUE') {
+        const n = Number(evaluateScalarArg(args[0] || '0', cells, visited));
+        replacement = Number.isFinite(n) ? String(n) : '0';
+      } else if (fnName === 'TEXT') {
+        const val = evaluateScalarArg(args[0] || '', cells, visited);
+        replacement = `"${val}"`;
+      } else if (fnName === 'PROPER') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        const prop = s.replace(/\w\S*/g, (txt) => txt.charAt(0).toUpperCase() + txt.substr(1).toLowerCase());
+        replacement = `"${prop}"`;
+      } else if (fnName === 'REPLACE') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        const start = Number(evaluateScalarArg(args[1] || '1', cells, visited)) - 1;
+        const num = Number(evaluateScalarArg(args[2] || '0', cells, visited));
+        const rep = stripQuotes(evaluateScalarArg(args[3] || '', cells, visited));
+        const res = s.slice(0, Math.max(0, start)) + rep + s.slice(Math.max(0, start) + Math.max(0, num));
+        replacement = `"${res}"`;
+      } else if (fnName === 'SUBSTITUTE') {
+        const s = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited));
+        const oldS = stripQuotes(evaluateScalarArg(args[1] || '', cells, visited));
+        const newS = stripQuotes(evaluateScalarArg(args[2] || '', cells, visited));
+        const res = oldS ? s.split(oldS).join(newS) : s;
+        replacement = `"${res}"`;
+      } else if (fnName === 'IFERROR') {
+        const val = evaluateScalarArg(args[0] || '', cells, visited);
+        const fallback = evaluateScalarArg(args[1] || '', cells, visited);
+        const resolvedVal = !val || val === '#ERR' ? fallback : val;
+        replacement = Number.isFinite(Number(resolvedVal)) && resolvedVal.trim() !== ''
+          ? resolvedVal
+          : `"${resolvedVal}"`;
+      } else if (fnName === 'VLOOKUP') {
+        const lookupVal = stripQuotes(evaluateScalarArg(args[0] || '', cells, visited)).toLowerCase();
+        const rangeStr = args[1] || '';
+        const colIdx = Number(evaluateScalarArg(args[2] || '2', cells, visited)) - 1;
+        const parts = rangeStr.split(':');
+        if (parts.length !== 2) {
+          replacement = '"#ERR"';
+        } else {
+          const s = cellRefToCoords(parts[0]);
+          const e = cellRefToCoords(parts[1]);
+          let found = '';
+          if (s && e) {
+            for (let r = Math.min(s.r, e.r); r <= Math.max(s.r, e.r); r++) {
+              const firstKey = coordsToCellRef(r, s.c);
+              const cellVal = stripQuotes(evaluateSheetCell(cells[firstKey], cells, visited)).toLowerCase();
+              if (cellVal === lookupVal) {
+                const targetKey = coordsToCellRef(r, s.c + Math.max(0, colIdx));
+                found = evaluateSheetCell(cells[targetKey], cells, visited);
+                break;
+              }
+            }
+          }
+          replacement = found !== '' ? (Number.isFinite(Number(found)) ? found : `"${found}"`) : '"#N/A"';
+        }
+      } else if (fnName === 'SUMIF') {
+        const rangeStr = args[0] || '';
+        const criteria = stripQuotes(evaluateScalarArg(args[1] || '', cells, visited));
+        const sumRangeStr = args[2] || rangeStr;
+        const parts = rangeStr.split(':');
+        if (parts.length !== 2) {
+          replacement = '0';
+        } else {
+          const s = cellRefToCoords(parts[0]);
+          const e = cellRefToCoords(parts[1]);
+          const sumParts = sumRangeStr.split(':');
+          const ss = cellRefToCoords(sumParts[0]) || s;
+          let sum = 0;
+          if (s && e && ss) {
+            const rMin = Math.min(s.r, e.r);
+            const rMax = Math.max(s.r, e.r);
+            const cMin = Math.min(s.c, e.c);
+            const cMax = Math.max(s.c, e.c);
+            for (let r = rMin; r <= rMax; r++) {
+              for (let c = cMin; c <= cMax; c++) {
+                const key = coordsToCellRef(r, c);
+                const val = evaluateSheetCell(cells[key], cells, visited);
+                const offsetR = r - rMin;
+                const offsetC = c - cMin;
+                const sumKey = coordsToCellRef(ss.r + offsetR, ss.c + offsetC);
+                const sumVal = Number(evaluateSheetCell(cells[sumKey], cells, visited));
+                const match = evaluateCondition(`${JSON.stringify(val)}${criteria}`, cells, visited) || (val.toLowerCase() === criteria.toLowerCase()) || (Number(val) === Number(criteria));
+                if (match && Number.isFinite(sumVal)) {
+                  sum += sumVal;
+                }
+              }
+            }
+          }
+          replacement = String(sum);
+        }
+      } else if (fnName === 'COUNTIF') {
+        const rangeStr = args[0] || '';
+        const criteria = stripQuotes(evaluateScalarArg(args[1] || '', cells, visited));
+        const parts = rangeStr.split(':');
+        if (parts.length !== 2) {
+          replacement = '0';
+        } else {
+          const s = cellRefToCoords(parts[0]);
+          const e = cellRefToCoords(parts[1]);
+          let count = 0;
+          if (s && e) {
+            for (let r = Math.min(s.r, e.r); r <= Math.max(s.r, e.r); r++) {
+              for (let c = Math.min(s.c, e.c); c <= Math.max(s.c, e.c); c++) {
+                const key = coordsToCellRef(r, c);
+                const val = evaluateSheetCell(cells[key], cells, visited);
+                const match = (val.toLowerCase() === criteria.toLowerCase()) || (Number(val) === Number(criteria));
+                if (match) count++;
+              }
+            }
+          }
+          replacement = String(count);
+        }
+      } else if (fnName === 'AVERAGEIF') {
+        const rangeStr = args[0] || '';
+        const criteria = stripQuotes(evaluateScalarArg(args[1] || '', cells, visited));
+        const avgRangeStr = args[2] || rangeStr;
+        const parts = rangeStr.split(':');
+        if (parts.length !== 2) {
+          replacement = '0';
+        } else {
+          const s = cellRefToCoords(parts[0]);
+          const e = cellRefToCoords(parts[1]);
+          const avgParts = avgRangeStr.split(':');
+          const ss = cellRefToCoords(avgParts[0]) || s;
+          let sum = 0;
+          let count = 0;
+          if (s && e && ss) {
+            const rMin = Math.min(s.r, e.r);
+            const rMax = Math.max(s.r, e.r);
+            const cMin = Math.min(s.c, e.c);
+            const cMax = Math.max(s.c, e.c);
+            for (let r = rMin; r <= rMax; r++) {
+              for (let c = cMin; c <= cMax; c++) {
+                const key = coordsToCellRef(r, c);
+                const val = evaluateSheetCell(cells[key], cells, visited);
+                const offsetR = r - rMin;
+                const offsetC = c - cMin;
+                const avgKey = coordsToCellRef(ss.r + offsetR, ss.c + offsetC);
+                const avgVal = Number(evaluateSheetCell(cells[avgKey], cells, visited));
+                const match = (val.toLowerCase() === criteria.toLowerCase()) || (Number(val) === Number(criteria));
+                if (match && Number.isFinite(avgVal)) {
+                  sum += avgVal;
+                  count++;
+                }
+              }
+            }
+          }
+          replacement = count === 0 ? '0' : String(sum / count);
+        }
       }
 
       working = working.slice(0, fnMatch.index) + replacement + working.slice(closeIdx + 1);

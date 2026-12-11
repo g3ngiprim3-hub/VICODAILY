@@ -59,7 +59,13 @@ import {
 import { installAirGapInterceptors, setAirGapEnabled, subscribeAirGap } from './utils/airgap';
 import { playHapticClick } from './utils/audio';
 import { formatLocalDateKey, formatLocalDateTimeInput, generateId, isRoleAllowed } from './utils/core';
-import { canDeleteTeamChatMessage, generateSecureRoomId } from './utils/collabSecurity';
+import {
+  canDeleteTeamChatMessage,
+  clearStaleCachedRoomId,
+  generateSecureRoomId,
+  readCachedRoomId,
+  writeCachedRoomId,
+} from './utils/collabSecurity';
 import { parseVoiceCommand, speakConfirmation, type ParsedVoiceCommand } from './utils/nlp';
 import { installRealOfflinePack } from './utils/packs';
 import {
@@ -75,10 +81,10 @@ import {
   deleteSavedContactCloud,
   deleteTeamChatMessageCloud,
   ensureUserProfile,
-  joinRoomMemberIfAbsentCloud,
+  fetchOwnedRoomsOnceCloud,
   publishRoomLiveStateCloud,
   pullCloudWorkspace,
-  saveCollabRoomCloud,
+  saveOwnedRoomWithMemberCloud,
   saveTeamChatCheckpointCloud,
   sendTeamChatMessageCloud,
   signOutFirebase,
@@ -95,6 +101,7 @@ import {
   upsertCloudWorkspaceItem,
   upsertRoomMemberCloud,
   upsertSavedContactCloud,
+  verifyAndPrepareRoomSubscriptionCloud,
   type RemoteWorkspaceChange,
 } from './utils/firebase';
 import {
@@ -234,6 +241,10 @@ function AppWorkspace() {
   const cloudSyncInProgressRef = useRef(false);
   const initialCloudSyncedUidRef = useRef<string | null>(null);
   const pendingSyncTimersRef = useRef<Map<string, number>>(new Map());
+  const [verifiedCloudRoomId, setVerifiedCloudRoomId] = useState<string | null>(null);
+  const verifiedCloudRoomIdRef = useRef<string | null>(null);
+  verifiedCloudRoomIdRef.current = verifiedCloudRoomId;
+  const roomBootstrapPromisesRef = useRef<Map<string, Promise<void>>>(new Map());
   const connectionTestedRef = useRef(false);
 
   const notify = useCallback((msg: string) => {
@@ -795,84 +806,194 @@ function AppWorkspace() {
   // Subscribe to Owned Rooms, Saved Contacts, Active Room Members, Team Chat, Checkpoints & Live Mirror when Google connected
   useEffect(() => {
     if (!ready || !authReady || !firebaseUser || settings.auth.mode !== 'google' || settings.airGap) {
+      setVerifiedCloudRoomId(null);
       return;
     }
-    const roomId = settings.collabSessionId || 'VICO-ROOM-1001';
+
+    const cachedRoomId = readCachedRoomId();
+    const roomId = (settings.collabSessionId || cachedRoomId || '').trim();
     let cancelled = false;
     const unsubs: Array<() => void> = [];
+    const subcollectionUnsubs: Array<() => void> = [];
+
+    const teardownSubcollections = () => {
+      while (subcollectionUnsubs.length > 0) {
+        const u = subcollectionUnsubs.pop();
+        try {
+          u?.();
+        } catch {
+          // ignore
+        }
+      }
+      setVerifiedCloudRoomId((prev) => (prev === roomId ? null : prev));
+    };
+
+    const handleSubcollectionError = (err: unknown) => {
+      const code = (err as { code?: string })?.code || '';
+      const msg = err instanceof Error ? err.message : String(err);
+      if (code === 'permission-denied' || msg.includes('Missing or insufficient permissions')) {
+        teardownSubcollections();
+        clearStaleCachedRoomId(roomId);
+      }
+    };
 
     unsubs.push(subscribeOwnedRoomsCloud(firebaseUser.uid, setCollabRooms));
     unsubs.push(subscribeSavedContactsCloud(firebaseUser.uid, setSavedContacts));
-    unsubs.push(
-      subscribeRoomDocCloud(roomId, (room) => {
-        if (room) {
-          setCollabRooms((prev) =>
-            prev.some((x) => x.id === room.id)
-              ? prev.map((x) => (x.id === room.id ? room : x))
-              : [room, ...prev]
-          );
-          if (joinedViaLink && room.ownerUid === firebaseUser.uid) {
-            setJoinedViaLink(false);
-          }
-        }
-      })
-    );
 
-    const attachRoomSubcollections = () => {
+    if (!roomId) {
+      setVerifiedCloudRoomId(null);
+      return () => {
+        cancelled = true;
+        unsubs.forEach((u) => u());
+      };
+    }
+
+    setVerifiedCloudRoomId(null);
+
+    const verifyAndAttachRoom = async () => {
+      const pendingCreate = roomBootstrapPromisesRef.current.get(roomId);
+      if (pendingCreate) {
+        try {
+          await pendingCreate;
+        } catch {
+          // handled below by verification
+        }
+      }
       if (cancelled) return;
-      unsubs.push(
-        subscribeRoomMembersCloud(roomId, (members) => {
-          if (members.length > 0) {
-            setCollaborators(members);
-            const me = members.find((m) => m.uid === firebaseUser.uid);
-            if (me && joinedViaLink && me.role !== settingsRef.current.activeRole) {
-              setSettings((prev) => ({ ...prev, activeRole: me.role }));
-            }
-          }
-        })
-      );
-      unsubs.push(
-        subscribeTeamChatCloud(roomId, (msgs) => {
-          setTeamMessages(msgs);
-        })
-      );
-      unsubs.push(
-        subscribeTeamChatCheckpointsCloud(roomId, (cloudCps) => {
-          if (cloudCps.length === 0) return;
-          setTeamCheckpoints((prev) => {
-            const byId = new Map<string, TeamChatCheckpoint>();
-            prev.forEach((c) => byId.set(c.id, c));
-            cloudCps.forEach((c) => {
-              byId.set(c.id, c);
-              void dbSaveTeamCheckpoint(c).catch(() => undefined);
-            });
-            return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
+
+      let checkResult;
+      try {
+        checkResult = await verifyAndPrepareRoomSubscriptionCloud(roomId, firebaseUser, joinedViaLink);
+      } catch {
+        if (!cancelled) {
+          clearStaleCachedRoomId(roomId);
+          setVerifiedCloudRoomId(null);
+        }
+        return;
+      }
+      if (cancelled) return;
+
+      const { eligibility, room } = checkResult;
+      if (!eligibility.allowed) {
+        if (eligibility.shouldClearCache) {
+          clearStaleCachedRoomId(roomId);
+        }
+        if (joinedViaLink) {
+          setJoinedViaLink(false);
+        }
+        const ownedRooms = await fetchOwnedRoomsOnceCloud(firebaseUser.uid).catch(() => []);
+        if (cancelled) return;
+
+        if (ownedRooms.length > 0 && ownedRooms[0].id !== roomId) {
+          writeCachedRoomId(ownedRooms[0].id);
+          setSettings((prev) => {
+            const next = { ...prev, collabSessionId: ownedRooms[0].id };
+            dbPut('settings', next).catch(() => undefined);
+            return next;
           });
-        })
+        } else if (eligibility.reason === 'not_owner_or_member' || joinedViaLink) {
+          const freshLocalRoomId = generateSecureRoomId();
+          setSettings((prev) => {
+            const next = { ...prev, collabSessionId: freshLocalRoomId };
+            dbPut('settings', next).catch(() => undefined);
+            return next;
+          });
+        }
+        return;
+      }
+
+      writeCachedRoomId(roomId);
+      if (room) {
+        setCollabRooms((prev) =>
+          prev.some((x) => x.id === room.id) ? prev.map((x) => (x.id === room.id ? room : x)) : [room, ...prev]
+        );
+      }
+      if (eligibility.isOwner && joinedViaLink) {
+        setJoinedViaLink(false);
+      } else if (!eligibility.isOwner && eligibility.effectiveRole && eligibility.effectiveRole !== settingsRef.current.activeRole) {
+        setSettings((prev) => {
+          const next = { ...prev, activeRole: eligibility.effectiveRole! };
+          dbPut('settings', next).catch(() => undefined);
+          return next;
+        });
+      }
+
+      setVerifiedCloudRoomId(roomId);
+
+      subcollectionUnsubs.push(
+        subscribeRoomDocCloud(
+          roomId,
+          (updatedRoom) => {
+            if (!updatedRoom) {
+              teardownSubcollections();
+              clearStaleCachedRoomId(roomId);
+              return;
+            }
+            setCollabRooms((prev) =>
+              prev.some((x) => x.id === updatedRoom.id)
+                ? prev.map((x) => (x.id === updatedRoom.id ? updatedRoom : x))
+                : [updatedRoom, ...prev]
+            );
+          },
+          handleSubcollectionError
+        )
       );
-      unsubs.push(subscribeRoomLiveStateCloud(roomId, setRoomLiveState));
+
+      subcollectionUnsubs.push(
+        subscribeRoomMembersCloud(
+          roomId,
+          (members) => {
+            if (members.length > 0) {
+              setCollaborators(members);
+              const me = members.find((m) => m.uid === firebaseUser.uid);
+              if (me && joinedViaLink && me.role !== settingsRef.current.activeRole) {
+                setSettings((prev) => ({ ...prev, activeRole: me.role }));
+              }
+            }
+          },
+          handleSubcollectionError
+        )
+      );
+
+      subcollectionUnsubs.push(
+        subscribeTeamChatCloud(
+          roomId,
+          (msgs) => {
+            setTeamMessages(msgs);
+          },
+          handleSubcollectionError
+        )
+      );
+
+      subcollectionUnsubs.push(
+        subscribeTeamChatCheckpointsCloud(
+          roomId,
+          (cloudCps) => {
+            if (cloudCps.length === 0) return;
+            setTeamCheckpoints((prev) => {
+              const byId = new Map<string, TeamChatCheckpoint>();
+              prev.forEach((c) => byId.set(c.id, c));
+              cloudCps.forEach((c) => {
+                byId.set(c.id, c);
+                void dbSaveTeamCheckpoint(c).catch(() => undefined);
+              });
+              return Array.from(byId.values()).sort((a, b) => b.createdAt - a.createdAt);
+            });
+          },
+          handleSubcollectionError
+        )
+      );
+
+      subcollectionUnsubs.push(
+        subscribeRoomLiveStateCloud(roomId, setRoomLiveState, handleSubcollectionError)
+      );
     };
 
-    if (joinedViaLink) {
-      void joinRoomMemberIfAbsentCloud(roomId, {
-        id: firebaseUser.uid,
-        uid: firebaseUser.uid,
-        name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Invitado',
-        email: firebaseUser.email || '',
-        channel: 'google',
-        role: 'viewer',
-        status: 'online',
-        joinedAt: Date.now(),
-        color: '#0284c7',
-      })
-        .catch(() => undefined)
-        .finally(attachRoomSubcollections);
-    } else {
-      attachRoomSubcollections();
-    }
+    void verifyAndAttachRoom();
 
     return () => {
       cancelled = true;
+      teardownSubcollections();
       unsubs.forEach((u) => u());
     };
   }, [authReady, firebaseUser, joinedViaLink, ready, settings.airGap, settings.auth.mode, settings.collabSessionId]);
@@ -881,9 +1002,10 @@ function AppWorkspace() {
   useEffect(() => {
     if (!firebaseUser || settings.auth.mode !== 'google' || settings.airGap) return;
     if (settings.activeRole !== 'guest_admin' || joinedViaLink) return;
+    if (!verifiedCloudRoomId || verifiedCloudRoomId !== settings.collabSessionId) return;
     const timer = window.setTimeout(() => {
       void publishRoomLiveStateCloud({
-        roomId: settings.collabSessionId || 'VICO-ROOM-1001',
+        roomId: verifiedCloudRoomId,
         adminUid: firebaseUser.uid,
         adminName: firebaseUser.displayName || settings.auth.displayName || 'Admin',
         activeSection: section,
@@ -893,7 +1015,7 @@ function AppWorkspace() {
       }).catch(() => undefined);
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [firebaseUser, joinedViaLink, roomLiveState?.boardCards, section, settings.activeRole, settings.airGap, settings.auth.displayName, settings.auth.mode, settings.collabSessionId, settings.lang]);
+  }, [firebaseUser, joinedViaLink, roomLiveState?.boardCards, section, settings.activeRole, settings.airGap, settings.auth.displayName, settings.auth.mode, settings.collabSessionId, settings.lang, verifiedCloudRoomId]);
 
   // Sync theme + dark class + html lang attribute cleanly (no split-brain contrast)
   useEffect(() => {
@@ -1408,8 +1530,13 @@ function AppWorkspace() {
       );
       dbPut('collaborators', normalized).catch(() => undefined);
       scheduleCloudUpsert('collaborators', normalized as unknown as Record<string, unknown> & { id: string });
-      if (firebaseUserRef.current && !settingsRef.current.airGap) {
-        void upsertRoomMemberCloud(settingsRef.current.collabSessionId, normalized).catch(() => undefined);
+      const activeRoomId = settingsRef.current.collabSessionId;
+      if (
+        firebaseUserRef.current &&
+        !settingsRef.current.airGap &&
+        verifiedCloudRoomIdRef.current === activeRoomId
+      ) {
+        void upsertRoomMemberCloud(activeRoomId, normalized).catch(() => undefined);
       }
     },
     [scheduleCloudUpsert]
@@ -1420,8 +1547,13 @@ function AppWorkspace() {
       setCollaborators((prev) => prev.filter((x) => x.id !== id));
       dbDelete('collaborators', id).catch(() => undefined);
       scheduleCloudDelete('collaborators', id);
-      if (firebaseUserRef.current && !settingsRef.current.airGap) {
-        void deleteRoomMemberCloud(settingsRef.current.collabSessionId, id).catch(() => undefined);
+      const activeRoomId = settingsRef.current.collabSessionId;
+      if (
+        firebaseUserRef.current &&
+        !settingsRef.current.airGap &&
+        verifiedCloudRoomIdRef.current === activeRoomId
+      ) {
+        void deleteRoomMemberCloud(activeRoomId, id).catch(() => undefined);
       }
     },
     [scheduleCloudDelete]
@@ -1503,8 +1635,19 @@ function AppWorkspace() {
     setCollabRooms((prev) =>
       prev.some((r) => r.id === room.id) ? prev.map((r) => (r.id === room.id ? room : r)) : [room, ...prev]
     );
-    if (firebaseUserRef.current && !settingsRef.current.airGap) {
-      void saveCollabRoomCloud(room).catch(() => undefined);
+    const curUser = firebaseUserRef.current;
+    if (curUser && !settingsRef.current.airGap && settingsRef.current.auth.mode === 'google') {
+      const bootstrapPromise = saveOwnedRoomWithMemberCloud(room, curUser)
+        .then(() => {
+          writeCachedRoomId(room.id);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (roomBootstrapPromisesRef.current.get(room.id) === bootstrapPromise) {
+            roomBootstrapPromisesRef.current.delete(room.id);
+          }
+        });
+      roomBootstrapPromisesRef.current.set(room.id, bootstrapPromise);
     }
   }, []);
 
@@ -1515,6 +1658,8 @@ function AppWorkspace() {
         void deleteCollabRoomCloud(roomId).catch(() => undefined);
       }
       if (settingsRef.current.collabSessionId === roomId) {
+        clearStaleCachedRoomId(roomId);
+        setVerifiedCloudRoomId(null);
         const nextCode = generateSecureRoomId();
         updateSettings({ collabSessionId: nextCode });
       }
@@ -1540,7 +1685,11 @@ function AppWorkspace() {
 
   const sendTeamMessage = useCallback((msg: TeamChatMessage) => {
     setTeamMessages((prev) => [...prev, msg]);
-    if (firebaseUserRef.current && !settingsRef.current.airGap) {
+    if (
+      firebaseUserRef.current &&
+      !settingsRef.current.airGap &&
+      verifiedCloudRoomIdRef.current === msg.roomId
+    ) {
       void sendTeamChatMessageCloud(msg.roomId, msg).catch(() => undefined);
     }
   }, []);
@@ -1548,7 +1697,7 @@ function AppWorkspace() {
   const deleteTeamMessage = useCallback(
     (id: string) => {
       const targetMsg = teamMessages.find((m) => m.id === id);
-      const roomId = targetMsg?.roomId || settingsRef.current.collabSessionId || 'VICO-ROOM-1001';
+      const roomId = targetMsg?.roomId || settingsRef.current.collabSessionId || '';
       const activeRoomDoc = collabRooms.find((r) => r.id === roomId);
       const currentUid = firebaseUserRef.current?.uid || settingsRef.current.auth.uid || 'local_host';
       const isOwner = activeRoomDoc
@@ -1560,7 +1709,12 @@ function AppWorkspace() {
       }
 
       setTeamMessages((prev) => prev.filter((m) => m.id !== id));
-      if (firebaseUserRef.current && !settingsRef.current.airGap) {
+      if (
+        roomId &&
+        firebaseUserRef.current &&
+        !settingsRef.current.airGap &&
+        verifiedCloudRoomIdRef.current === roomId
+      ) {
         void deleteTeamChatMessageCloud(roomId, id).catch(() => undefined);
       }
     },
@@ -1570,7 +1724,11 @@ function AppWorkspace() {
   const saveTeamCheckpoint = useCallback((cp: TeamChatCheckpoint) => {
     setTeamCheckpoints((prev) => [cp, ...prev.filter((x) => x.id !== cp.id)]);
     void dbSaveTeamCheckpoint(cp).catch(() => undefined);
-    if (firebaseUserRef.current && !settingsRef.current.airGap) {
+    if (
+      firebaseUserRef.current &&
+      !settingsRef.current.airGap &&
+      verifiedCloudRoomIdRef.current === cp.roomId
+    ) {
       void saveTeamChatCheckpointCloud(cp.roomId, cp, firebaseUserRef.current.uid).catch(() => undefined);
     }
   }, []);
@@ -2115,9 +2273,10 @@ function AppWorkspace() {
             onSaveContact={saveContact}
             onDeleteContact={deleteContact}
             onPublishBoardCards={(boardCards) => {
-              if (!firebaseUser || settings.airGap) return;
+              const activeRoomId = settings.collabSessionId;
+              if (!firebaseUser || settings.airGap || verifiedCloudRoomId !== activeRoomId) return;
               void publishRoomLiveStateCloud({
-                roomId: settings.collabSessionId || 'VICO-ROOM-1001',
+                roomId: activeRoomId,
                 adminUid: firebaseUser.uid,
                 adminName: firebaseUser.displayName || settings.auth.displayName || 'Admin',
                 activeSection: section,
@@ -2211,7 +2370,12 @@ function AppWorkspace() {
       {/* Floating Over-Everything Team Video Call + Chat Overlay */}
       <FloatingVideoCallOverlay
         visible={teamCallOpen}
-        cloudEnabled={Boolean(firebaseUser && settings.auth.mode === 'google' && !settings.airGap)}
+        cloudEnabled={Boolean(
+          firebaseUser &&
+            settings.auth.mode === 'google' &&
+            !settings.airGap &&
+            verifiedCloudRoomId === settings.collabSessionId
+        )}
         lang={settings.lang}
         roomId={settings.collabSessionId}
         userUid={firebaseUser?.uid || settings.auth.uid || 'local_host'}

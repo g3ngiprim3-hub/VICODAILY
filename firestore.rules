@@ -33,7 +33,7 @@ service cloud.firestore {
     }
 
     function isValidRole(role) {
-      return role is string && role in ['viewer', 'editor', 'guest_admin'];
+      return role is string && role in ['owner', 'viewer', 'editor', 'guest_admin'];
     }
 
     function isValidStoreName(store) {
@@ -90,16 +90,24 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isRoomDocOwner(roomData) {
+      return isSignedIn() && (
+        ('ownerId' in roomData && roomData.ownerId == request.auth.uid) ||
+        ('ownerUid' in roomData && roomData.ownerUid == request.auth.uid)
+      );
+    }
+
     function isRoomOwner(roomId) {
       return isSignedIn() &&
         exists(/databases/$(database)/documents/rooms/$(roomId)) &&
-        get(/databases/$(database)/documents/rooms/$(roomId)).data.ownerUid == request.auth.uid;
+        isRoomDocOwner(get(/databases/$(database)/documents/rooms/$(roomId)).data);
     }
 
     function isRoomMember(roomId) {
       return isRoomOwner(roomId) ||
         (
           isSignedIn() &&
+          exists(/databases/$(database)/documents/rooms/$(roomId)) &&
           exists(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid)) &&
           get(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid)).data.status != 'pending'
         );
@@ -109,17 +117,19 @@ service cloud.firestore {
       return isRoomOwner(roomId) ||
         (
           isRoomMember(roomId) &&
-          get(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid)).data.role in ['editor', 'guest_admin']
+          get(/databases/$(database)/documents/rooms/$(roomId)/members/$(request.auth.uid)).data.role in ['owner', 'editor', 'guest_admin']
         );
     }
 
     function isValidCollabRoom(data, roomId) {
-      return data.keys().hasAll(['id', 'name', 'ownerUid', 'ownerEmail', 'ownerName', 'maxParticipants', 'requireLogin', 'defaultRole', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'name', 'topic', 'ownerUid', 'ownerEmail', 'ownerName', 'maxParticipants', 'requireLogin', 'defaultRole', 'accessPin', 'createdAt', 'updatedAt']) &&
+      return data.keys().hasAll(['id', 'name', 'ownerEmail', 'ownerName', 'maxParticipants', 'requireLogin', 'defaultRole', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'topic', 'ownerUid', 'ownerId', 'ownerEmail', 'ownerName', 'maxParticipants', 'requireLogin', 'defaultRole', 'accessPin', 'createdAt', 'updatedAt']) &&
+        (('ownerUid' in data && data.ownerUid is string && data.ownerUid == request.auth.uid) || ('ownerId' in data && data.ownerId is string && data.ownerId == request.auth.uid)) &&
+        (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid)) &&
+        (!('ownerId' in data) || (data.ownerId is string && data.ownerId == request.auth.uid)) &&
         data.id is string && data.id == roomId &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
         (!('topic' in data) || (data.topic is string && data.topic.size() <= 300)) &&
-        data.ownerUid is string && data.ownerUid == request.auth.uid &&
         data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 320 &&
         data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 160 &&
         data.maxParticipants is int && data.maxParticipants >= 2 && data.maxParticipants <= 50 &&
@@ -155,7 +165,7 @@ service cloud.firestore {
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 160 &&
         (!('senderEmail' in data) || (data.senderEmail is string && data.senderEmail.size() <= 320)) &&
         isValidRole(data.senderRole) &&
-        data.senderRole in ['editor', 'guest_admin'] &&
+        data.senderRole in ['owner', 'editor', 'guest_admin'] &&
         data.text is string && data.text.size() <= 16000 &&
         (!('attachments' in data) || (data.attachments is list && data.attachments.size() <= 20)) &&
         (data.clientCreatedAt is int || data.clientCreatedAt is float) && data.clientCreatedAt >= 0 &&
@@ -173,6 +183,18 @@ service cloud.firestore {
         data.messages is list && data.messages.size() <= 150 &&
         (data.clientCreatedAt is int || data.clientCreatedAt is float) && data.clientCreatedAt >= 0 &&
         data.createdAt is timestamp;
+    }
+
+    function isValidRoomLiveState(data, roomId) {
+      return data.keys().hasAll(['roomId', 'adminUid', 'adminName', 'activeSection', 'boardCards', 'updatedAt']) &&
+        data.keys().hasOnly(['roomId', 'adminUid', 'adminName', 'activeSection', 'activeSummary', 'boardCards', 'updatedAt']) &&
+        data.roomId is string && data.roomId == roomId &&
+        data.adminUid is string && data.adminUid == request.auth.uid &&
+        data.adminName is string && data.adminName.size() >= 1 && data.adminName.size() <= 160 &&
+        data.activeSection is string && data.activeSection.size() >= 1 && data.activeSection.size() <= 40 &&
+        (!('activeSummary' in data) || (data.activeSummary is string && data.activeSummary.size() <= 300)) &&
+        data.boardCards is list && data.boardCards.size() <= 40 &&
+        data.updatedAt is timestamp;
     }
 
     // Owner-isolated User Profile (/users/{userId})
@@ -252,7 +274,7 @@ service cloud.firestore {
     // Collaborative Rooms (/rooms/{roomId})
     match /rooms/{roomId} {
       allow get: if isValidId(roomId) && isSignedIn();
-      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow list: if isSignedIn() && isRoomDocOwner(existing());
 
       allow create: if isValidId(roomId) &&
         isSignedIn() &&
@@ -264,7 +286,8 @@ service cloud.firestore {
         isRoomOwner(roomId) &&
         isValidCollabRoom(incoming(), roomId) &&
         incoming().id == existing().id &&
-        incoming().ownerUid == existing().ownerUid &&
+        ((!('ownerUid' in existing()) && !('ownerUid' in incoming())) || ('ownerUid' in existing() && 'ownerUid' in incoming() && incoming().ownerUid == existing().ownerUid)) &&
+        ((!('ownerId' in existing()) && (!('ownerId' in incoming()) || incoming().ownerId == request.auth.uid)) || ('ownerId' in existing() && 'ownerId' in incoming() && incoming().ownerId == existing().ownerId)) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
 
@@ -286,6 +309,7 @@ service cloud.firestore {
           (
             isRoomOwner(roomId) ||
             (
+              exists(/databases/$(database)/documents/rooms/$(roomId)) &&
               memberId == request.auth.uid &&
               incoming().uid == request.auth.uid &&
               incoming().role == 'viewer' &&
@@ -318,7 +342,7 @@ service cloud.firestore {
         allow get: if isValidId(roomId) && isValidId(messageId) && isRoomMember(roomId);
         allow list: if isValidId(roomId) && isRoomMember(roomId);
 
-        // Require confirmed room membership with 'editor' or 'guest_admin' role (or owner), blocking any 'viewer' write
+        // Require confirmed room membership with 'owner', 'editor' or 'guest_admin' role (or room owner), blocking any 'viewer' write
         allow create: if isValidId(roomId) && isValidId(messageId) &&
           isValidTeamChatMessage(incoming(), roomId, messageId) &&
           incoming().createdAt == request.time &&
@@ -339,6 +363,12 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           canWriteRoomChat(roomId);
 
+        allow update: if isValidId(roomId) && isValidId(checkpointId) &&
+          isValidTeamChatCheckpoint(incoming(), roomId, checkpointId) &&
+          incoming().createdAt == existing().createdAt &&
+          canWriteRoomChat(roomId) &&
+          (isRoomOwner(roomId) || existing().createdByUid == request.auth.uid);
+
         allow delete: if isValidId(roomId) && isValidId(checkpointId) &&
           isRoomMember(roomId) &&
           (isRoomOwner(roomId) || existing().createdByUid == request.auth.uid);
@@ -350,12 +380,24 @@ service cloud.firestore {
         allow list: if isValidId(roomId) && isRoomMember(roomId);
 
         allow create, update: if isValidId(roomId) && isValidId(stateId) &&
-          isRoomOwner(roomId) &&
-          incoming().roomId == roomId &&
-          incoming().adminUid == request.auth.uid &&
+          canWriteRoomChat(roomId) &&
+          isValidRoomLiveState(incoming(), roomId) &&
           incoming().updatedAt == request.time;
 
-        allow delete: if isValidId(roomId) && isRoomOwner(roomId);
+        allow delete: if isValidId(roomId) && isValidId(stateId) && isRoomOwner(roomId);
+      }
+
+      // Alias path (/rooms/{roomId}/live/{stateId})
+      match /live/{stateId} {
+        allow get: if isValidId(roomId) && isValidId(stateId) && isRoomMember(roomId);
+        allow list: if isValidId(roomId) && isRoomMember(roomId);
+
+        allow create, update: if isValidId(roomId) && isValidId(stateId) &&
+          canWriteRoomChat(roomId) &&
+          isValidRoomLiveState(incoming(), roomId) &&
+          incoming().updatedAt == request.time;
+
+        allow delete: if isValidId(roomId) && isValidId(stateId) && isRoomOwner(roomId);
       }
 
       // Ephemeral WebRTC Call Signaling (/rooms/{roomId}/signals/{signalId})
