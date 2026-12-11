@@ -4,6 +4,7 @@ import type { User } from 'firebase/auth';
 import type {
   ActiveAlarmPopupData,
   AlarmItem,
+  AlarmSyncState,
   AppSection,
   AppSettings,
   AuthSession,
@@ -70,9 +71,30 @@ import { parseVoiceCommand, speakConfirmation, type ParsedVoiceCommand } from '.
 import { installRealOfflinePack } from './utils/packs';
 import {
   dispatchLockScreenNotification,
-  parseLocalDateTimeMs,
   syncAlarmsToServiceWorker,
 } from './utils/notifications';
+import {
+  applySnoozeToAlarm,
+  applySnoozeToReminder,
+  computeNextOccurrenceIso,
+  deleteUserAlarmCloud,
+  enqueuePendingAlarmOp,
+  evaluateAlarmCloudEligibility,
+  flushPendingAlarmOpsCloud,
+  getAlarmUpdatedAt,
+  loadPendingAlarmOps,
+  matchesAlarmScheduleNow,
+  matchesReminderScheduleNow,
+  persistLocalAlarm,
+  persistLocalAlarmDelete,
+  persistLocalReminder,
+  persistLocalReminderDelete,
+  reconcileLocalAlarmSources,
+  resolveAlarmsByUpdatedAt,
+  saveAlarmsLocalBackup,
+  subscribeUserAlarmsCloud,
+  upsertUserAlarmCloud,
+} from './utils/alarmsSync';
 import {
   checkGoogleRedirectResult,
   deleteCloudWorkspaceItem,
@@ -215,6 +237,14 @@ function AppWorkspace() {
   const [joinedViaLink, setJoinedViaLink] = useState(false);
   const [teamCallOpen, setTeamCallOpen] = useState(false);
   const [isManualSyncing, setIsManualSyncing] = useState(false);
+  const [alarmsLoading, setAlarmsLoading] = useState(true);
+  const [alarmsSyncState, setAlarmsSyncState] = useState<AlarmSyncState>('idle');
+  const [alarmsSyncError, setAlarmsSyncError] = useState<string | null>(null);
+  const [pendingAlarmCount, setPendingAlarmCount] = useState<number>(() => loadPendingAlarmOps().length);
+  const [alarmsSyncRetryNonce, setAlarmsSyncRetryNonce] = useState(0);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
   const [pullOffset, setPullOffset] = useState(0);
   const pullStartYRef = useRef<number | null>(null);
   const [restorePoints, setRestorePoints] = useState<PreSyncRestorePoint[]>([]);
@@ -237,6 +267,11 @@ function AppWorkspace() {
   settingsRef.current = settings;
   const firebaseUserRef = useRef<User | null>(firebaseUser);
   firebaseUserRef.current = firebaseUser;
+  const alarmsRef = useRef<AlarmItem[]>(alarms);
+  alarmsRef.current = alarms;
+  const remindersRef = useRef<ReminderItem[]>(reminders);
+  remindersRef.current = reminders;
+  const inFlightAlarmPushesRef = useRef<Map<string, number>>(new Map());
   const knownCloudDocIdsRef = useRef<Set<string>>(new Set());
   const cloudSyncInProgressRef = useRef(false);
   const initialCloudSyncedUidRef = useRef<string | null>(null);
@@ -260,6 +295,7 @@ function AppWorkspace() {
 
   const scheduleCloudUpsert = useCallback(
     (store: StoreName, item: Record<string, unknown> & { id: string }, delayMs = 250) => {
+      if (store === 'alarms' || store === 'reminders') return;
       const user = firebaseUserRef.current;
       const cur = settingsRef.current;
       if (!user || cur.airGap || cur.auth.mode !== 'google') return;
@@ -286,6 +322,7 @@ function AppWorkspace() {
   );
 
   const scheduleCloudDelete = useCallback((store: StoreName, itemId: string) => {
+    if (store === 'alarms' || store === 'reminders') return;
     const user = firebaseUserRef.current;
     const cur = settingsRef.current;
     if (!user || cur.airGap || cur.auth.mode !== 'google') return;
@@ -303,9 +340,14 @@ function AppWorkspace() {
   }, []);
 
   const applySnapshotCollections = useCallback((snap: DatabaseSnapshot, preservedSettings?: AppSettings) => {
+    const nextReminders = snap.stores.reminders || [];
+    const nextAlarms = snap.stores.alarms || [];
     setNotes(snap.stores.notes || []);
-    setReminders(snap.stores.reminders || []);
-    setAlarms(snap.stores.alarms || []);
+    remindersRef.current = nextReminders;
+    alarmsRef.current = nextAlarms;
+    setReminders(nextReminders);
+    setAlarms(nextAlarms);
+    saveAlarmsLocalBackup(nextAlarms, nextReminders);
     setLinks(snap.stores.links || []);
     setFeeds(snap.stores.rss_feeds || []);
     setCheckpoints(snap.stores.sandbox_checkpoints || []);
@@ -401,12 +443,25 @@ function AppWorkspace() {
       await dbPut('mindmaps', starterMap).catch(() => undefined);
     }
 
+    const reconciledAlarms = reconcileLocalAlarmSources(a, r);
+    if (reconciledAlarms.changedFromBackup) {
+      await Promise.all([
+        ...reconciledAlarms.alarms.map((item) => dbPut('alarms', item).catch(() => undefined)),
+        ...reconciledAlarms.reminders.map((item) => dbPut('reminders', item).catch(() => undefined)),
+      ]);
+    }
+    saveAlarmsLocalBackup(reconciledAlarms.alarms, reconciledAlarms.reminders);
+
     setSettings(storedSettings);
     setSublemaIndex(storedSettings.lastSublemaIndex);
     setAirGapEnabled(storedSettings.airGap);
     setNotes(n);
-    setReminders(r);
-    setAlarms(a);
+    remindersRef.current = reconciledAlarms.reminders;
+    alarmsRef.current = reconciledAlarms.alarms;
+    setReminders(reconciledAlarms.reminders);
+    setAlarms(reconciledAlarms.alarms);
+    setPendingAlarmCount(loadPendingAlarmOps().length);
+    setAlarmsLoading(false);
     setLinks(l);
     setFeeds(f);
     setCheckpoints(cp);
@@ -462,9 +517,24 @@ function AppWorkspace() {
   }, []);
 
   useEffect(() => {
-    hydrateAll().catch(() => setReady(true));
+    hydrateAll().catch(() => {
+      setAlarmsLoading(false);
+      setReady(true);
+    });
     return () => cancelAllPendingCloudTimers();
   }, [cancelAllPendingCloudTimers, hydrateAll]);
+
+  // Track browser online / offline transitions for edge-state validation
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   // Subscribe to Firebase Auth state & complete redirect login if returning from OAuth redirect
   useEffect(() => {
@@ -504,6 +574,10 @@ function AppWorkspace() {
         knownCloudDocIdsRef.current.delete(docId);
       }
 
+      if (record.store === 'alarms' || record.store === 'reminders') {
+        continue;
+      }
+
       if (record.store === 'settings') {
         if (type === 'upsert' && record.itemId === 'app_settings') {
           const p = record.payload as Partial<AppSettings>;
@@ -529,12 +603,6 @@ function AppWorkspace() {
         switch (record.store) {
           case 'notes':
             setNotes((prev) => prev.filter((x) => x.id !== record.itemId));
-            break;
-          case 'reminders':
-            setReminders((prev) => prev.filter((x) => x.id !== record.itemId));
-            break;
-          case 'alarms':
-            setAlarms((prev) => prev.filter((x) => x.id !== record.itemId));
             break;
           case 'links':
             setLinks((prev) => prev.filter((x) => x.id !== record.itemId));
@@ -596,20 +664,6 @@ function AppWorkspace() {
           setNotes((prev) => {
             const res = upsertByNewerTs(prev, incoming as unknown as NoteItem);
             if (res.changed && res.mergedItem) dbPut('notes', res.mergedItem).catch(() => undefined);
-            return res.nextList;
-          });
-          break;
-        case 'reminders':
-          setReminders((prev) => {
-            const res = upsertByNewerTs(prev, incoming as unknown as ReminderItem);
-            if (res.changed && res.mergedItem) dbPut('reminders', res.mergedItem).catch(() => undefined);
-            return res.nextList;
-          });
-          break;
-        case 'alarms':
-          setAlarms((prev) => {
-            const res = upsertByNewerTs(prev, incoming as unknown as AlarmItem);
-            if (res.changed && res.mergedItem) dbPut('alarms', res.mergedItem).catch(() => undefined);
             return res.nextList;
           });
           break;
@@ -716,6 +770,7 @@ function AppWorkspace() {
 
         for (const entry of itemsToPush) {
           if (settingsRef.current.airGap) break;
+          if (entry.store === 'alarms' || entry.store === 'reminders') continue;
           await upsertCloudWorkspaceItem(
             user.uid,
             entry.store,
@@ -1036,26 +1091,6 @@ function AppWorkspace() {
     });
   }, []);
 
-  // Listen to Service Worker lock-screen notification action clicks
-  useEffect(() => {
-    if (!('serviceWorker' in navigator)) return;
-    const onMsg = (ev: MessageEvent) => {
-      if (ev.data?.type === 'ALARM_NOTIFICATION_ACTION') {
-        const { action } = ev.data;
-        if (action === 'snooze-5') {
-          setActiveAlarmPopup(null);
-          notify(settings.lang === 'zh' ? '已延后 5 分钟。' : settings.lang === 'en' ? 'Alarm snoozed 5 min.' : 'Alarma pospuesta 5 minutos.');
-        } else if (action === 'snooze-10') {
-          setActiveAlarmPopup(null);
-          notify(settings.lang === 'zh' ? '已延后 10 分钟。' : settings.lang === 'en' ? 'Alarm snoozed 10 min.' : 'Alarma pospuesta 10 minutos.');
-        } else if (action === 'dismiss') {
-          setActiveAlarmPopup(null);
-        }
-      }
-    };
-    navigator.serviceWorker.addEventListener('message', onMsg);
-    return () => navigator.serviceWorker.removeEventListener('message', onMsg);
-  }, [notify, settings.lang]);
 
   // Cross-tab BroadcastChannel sync so 2 tabs stay live in sync
   const syncChannelRef = useRef<BroadcastChannel | null>(null);
@@ -1066,8 +1101,18 @@ function AppWorkspace() {
     ch.onmessage = (ev) => {
       if (ev.data?.type === 'REFRESH_STORE') {
         dbGetAll<NoteItem>('notes').then(setNotes).catch(() => undefined);
-        dbGetAll<ReminderItem>('reminders').then(setReminders).catch(() => undefined);
-        dbGetAll<AlarmItem>('alarms').then(setAlarms).catch(() => undefined);
+        dbGetAll<ReminderItem>('reminders')
+          .then((list) => {
+            remindersRef.current = list;
+            setReminders(list);
+          })
+          .catch(() => undefined);
+        dbGetAll<AlarmItem>('alarms')
+          .then((list) => {
+            alarmsRef.current = list;
+            setAlarms(list);
+          })
+          .catch(() => undefined);
       }
     };
     return () => ch.close();
@@ -1077,11 +1122,276 @@ function AppWorkspace() {
     syncChannelRef.current?.postMessage({ type: 'REFRESH_STORE' });
   };
 
+  // Dedicated real-time Alarms & Reminders Firestore Sync (users/{uid}/alarms/{alarmId})
+  useEffect(() => {
+    if (!ready || !authReady) return;
+
+    const targetUid = firebaseUser?.uid || settings.auth.uid || null;
+    const eligibility = evaluateAlarmCloudEligibility({
+      uid: targetUid,
+      authMode: settings.auth.mode,
+      airGap: settings.airGap,
+      online: isOnline,
+      currentUser: firebaseUser,
+    });
+
+    if (!eligibility.allowed || !firebaseUser) {
+      setAlarmsSyncState(eligibility.state);
+      setAlarmsSyncError(null);
+      setAlarmsLoading(false);
+      setPendingAlarmCount(loadPendingAlarmOps().length);
+      return;
+    }
+
+    let cancelled = false;
+    let unsubscribeAlarms: (() => void) | null = null;
+    let isFirstSnapshot = true;
+
+    setAlarmsSyncState('loading');
+    setAlarmsSyncError(null);
+
+    const getSyncErrorMessage = (err: unknown): string => {
+      const raw = err instanceof Error ? err.message : String(err);
+      const l = settingsRef.current.lang;
+      if (raw.includes('permission-denied') || raw.includes('Missing or insufficient permissions')) {
+        return l === 'zh'
+          ? '云端闹钟权限不足或邮箱未验证 · 本地保存不受影响。'
+          : l === 'en'
+          ? 'Cloud alarm permission denied or unverified session · Local save remains intact.'
+          : 'Permiso denegado o sesión no verificada para sincronizar alarmas · El guardado local sigue activo.';
+      }
+      return l === 'zh'
+        ? '无法连接到云端闹钟同步 · 本地已安全保存。'
+        : l === 'en'
+        ? 'Could not sync alarms with cloud · Local changes saved safely.'
+        : 'No se pudo sincronizar alarmas con la nube · Los cambios locales están a salvo.';
+    };
+
+    const startAlarmSync = async () => {
+      try {
+        await flushPendingAlarmOpsCloud(firebaseUser.uid);
+        if (!cancelled) {
+          setPendingAlarmCount(loadPendingAlarmOps().length);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setPendingAlarmCount(loadPendingAlarmOps().length);
+          setAlarmsSyncState('error');
+          setAlarmsSyncError(getSyncErrorMessage(err));
+        }
+      }
+
+      if (cancelled) return;
+
+      unsubscribeAlarms = subscribeUserAlarmsCloud(
+        firebaseUser.uid,
+        (entries, removedIds, hasPendingWrites) => {
+          if (cancelled) return;
+
+          const pendingOps = loadPendingAlarmOps();
+          const pendingUpsertMap = new Map<string, number>();
+          for (const op of pendingOps) {
+            if (op.op === 'upsert') {
+              pendingUpsertMap.set(`${op.kind}:${op.id}`, op.updatedAt);
+            }
+          }
+
+          let baseAlarms = alarmsRef.current;
+          let baseReminders = remindersRef.current;
+          let removedAny = false;
+
+          if (!hasPendingWrites && removedIds.length > 0) {
+            const removeAlarmIds = new Set<string>();
+            const removeRemIds = new Set<string>();
+            for (const rem of removedIds) {
+              if (pendingUpsertMap.has(`${rem.kind}:${rem.docId}`)) continue;
+              if (rem.kind === 'alarm') removeAlarmIds.add(rem.docId);
+              else removeRemIds.add(rem.docId);
+            }
+            if (removeAlarmIds.size > 0) {
+              baseAlarms = baseAlarms.filter((a) => !removeAlarmIds.has(a.id));
+              removeAlarmIds.forEach((id) => void dbDelete('alarms', id).catch(() => undefined));
+              removedAny = true;
+            }
+            if (removeRemIds.size > 0) {
+              baseReminders = baseReminders.filter((r) => !removeRemIds.has(r.id));
+              removeRemIds.forEach((id) => void dbDelete('reminders', id).catch(() => undefined));
+              removedAny = true;
+            }
+          }
+
+          const resolved = resolveAlarmsByUpdatedAt({
+            localAlarms: baseAlarms,
+            localReminders: baseReminders,
+            remoteEntries: entries,
+            pendingOps,
+            isFullSnapshot: isFirstSnapshot,
+          });
+          isFirstSnapshot = false;
+
+          if (resolved.changedLocal || removedAny) {
+            alarmsRef.current = resolved.alarms;
+            remindersRef.current = resolved.reminders;
+            setAlarms(resolved.alarms);
+            setReminders(resolved.reminders);
+            saveAlarmsLocalBackup(resolved.alarms, resolved.reminders);
+            void dbBulkPut('alarms', resolved.alarms).catch(() => undefined);
+            void dbBulkPut('reminders', resolved.reminders).catch(() => undefined);
+            broadcastSync();
+          }
+
+          if (!hasPendingWrites) {
+            const pushItems = [
+              ...resolved.alarmsToPush.map((item) => ({ kind: 'alarm' as const, item })),
+              ...resolved.remindersToPush.map((item) => ({ kind: 'reminder' as const, item })),
+            ];
+            if (pushItems.length > 0) {
+              void (async () => {
+                for (const entry of pushItems) {
+                  if (cancelled) break;
+                  const sigKey = `${entry.kind}:${entry.item.id}`;
+                  const ts = getAlarmUpdatedAt(entry.item);
+                  if (inFlightAlarmPushesRef.current.get(sigKey) === ts) continue;
+                  inFlightAlarmPushesRef.current.set(sigKey, ts);
+                  try {
+                    await upsertUserAlarmCloud(firebaseUser.uid, entry.kind, entry.item);
+                  } catch (err) {
+                    enqueuePendingAlarmOp({
+                      id: entry.item.id,
+                      kind: entry.kind,
+                      op: 'upsert',
+                      updatedAt: ts || Date.now(),
+                      item: entry.item,
+                    });
+                    if (!cancelled) {
+                      setPendingAlarmCount(loadPendingAlarmOps().length);
+                      setAlarmsSyncState('error');
+                      setAlarmsSyncError(getSyncErrorMessage(err));
+                    }
+                  } finally {
+                    if (inFlightAlarmPushesRef.current.get(sigKey) === ts) {
+                      inFlightAlarmPushesRef.current.delete(sigKey);
+                    }
+                  }
+                }
+                if (!cancelled) {
+                  setPendingAlarmCount(loadPendingAlarmOps().length);
+                }
+              })();
+            }
+          }
+
+          setAlarmsSyncState('synced');
+          setAlarmsSyncError(null);
+          setAlarmsLoading(false);
+          setPendingAlarmCount(loadPendingAlarmOps().length);
+        },
+        (err) => {
+          if (cancelled) return;
+          setAlarmsLoading(false);
+          setAlarmsSyncState('error');
+          setAlarmsSyncError(getSyncErrorMessage(err));
+        }
+      );
+    };
+
+    void startAlarmSync();
+
+    return () => {
+      cancelled = true;
+      unsubscribeAlarms?.();
+    };
+  }, [
+    ready,
+    authReady,
+    firebaseUser,
+    settings.auth.mode,
+    settings.auth.uid,
+    settings.airGap,
+    isOnline,
+    alarmsSyncRetryNonce,
+  ]);
+
   // Sync upcoming Alarms & Reminders with Service Worker & OS triggers for mobile lock-screen delivery
   useEffect(() => {
     if (!ready) return;
     void syncAlarmsToServiceWorker(alarms, reminders, settings.lang);
   }, [ready, alarms, reminders, settings.lang]);
+
+  const syncAlarmMutationToCloud = useCallback(
+    (
+      kind: 'alarm' | 'reminder',
+      op: 'upsert' | 'delete',
+      payload: AlarmItem | ReminderItem | string,
+      updatedAt: number
+    ) => {
+      const curUser = firebaseUserRef.current;
+      const curSettings = settingsRef.current;
+      const id = typeof payload === 'string' ? payload : payload.id;
+      const eligibility = evaluateAlarmCloudEligibility({
+        uid: curUser?.uid || curSettings.auth.uid || null,
+        authMode: curSettings.auth.mode,
+        airGap: curSettings.airGap,
+        online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        currentUser: curUser,
+      });
+
+      if (!eligibility.allowed || !curUser) {
+        setAlarmsSyncState(eligibility.state);
+        if (eligibility.reason !== 'guest') {
+          enqueuePendingAlarmOp({
+            id,
+            kind,
+            op,
+            updatedAt,
+            ...(typeof payload === 'string' ? {} : { item: payload }),
+          });
+          setPendingAlarmCount(loadPendingAlarmOps().length);
+        }
+        return;
+      }
+
+      const sigKey = `${kind}:${id}`;
+      inFlightAlarmPushesRef.current.set(sigKey, updatedAt);
+
+      const promise =
+        op === 'delete'
+          ? deleteUserAlarmCloud(curUser.uid, kind, id)
+          : upsertUserAlarmCloud(curUser.uid, kind, payload as AlarmItem | ReminderItem);
+
+      void promise
+        .then(() => {
+          setPendingAlarmCount(loadPendingAlarmOps().length);
+          setAlarmsSyncError(null);
+          setAlarmsSyncState('synced');
+        })
+        .catch(() => {
+          enqueuePendingAlarmOp({
+            id,
+            kind,
+            op,
+            updatedAt,
+            ...(typeof payload === 'string' ? {} : { item: payload }),
+          });
+          setPendingAlarmCount(loadPendingAlarmOps().length);
+          setAlarmsSyncState('error');
+          const l = settingsRef.current.lang;
+          setAlarmsSyncError(
+            l === 'zh'
+              ? '云端同步失败，已在本地保存并将自动重试。'
+              : l === 'en'
+              ? 'Cloud sync failed; saved locally and queued for retry.'
+              : 'Error al sincronizar con la nube; guardado local en cola para reintentar.'
+          );
+        })
+        .finally(() => {
+          if (inFlightAlarmPushesRef.current.get(sigKey) === updatedAt) {
+            inFlightAlarmPushesRef.current.delete(sigKey);
+          }
+        });
+    },
+    []
+  );
 
   // Real-time background scheduler + wake/visibility catch-up for Alarms & Reminders
   useEffect(() => {
@@ -1094,22 +1404,18 @@ function AppWorkspace() {
       const wakeGraceMs = 5 * 60 * 1000;
 
       for (const a of alarms) {
-        if (!a.enabled) continue;
-        const snoozeDue = Boolean(a.snoozedUntil && nowMs >= a.snoozedUntil);
-        const exactDue = a.dateTime === nowKey && a.lastTriggeredKey !== nowKey;
-        const targetMs = parseLocalDateTimeMs(a.dateTime);
-        const missedWhileLocked =
-          Boolean(
-            targetMs &&
-              nowMs >= targetMs &&
-              nowMs - targetMs <= wakeGraceMs &&
-              !a.lastTriggeredKey
-          );
-
-        if (snoozeDue || exactDue || missedWhileLocked) {
-          const updated: AlarmItem = { ...a, lastTriggeredKey: nowKey, snoozedUntil: undefined };
-          setAlarms((prev) => prev.map((x) => (x.id === a.id ? updated : x)));
-          dbPut('alarms', updated).catch(() => undefined);
+        if (matchesAlarmScheduleNow(a, now, wakeGraceMs)) {
+          const updated: AlarmItem = {
+            ...a,
+            lastTriggeredKey: nowKey,
+            snoozedUntil: undefined,
+            updatedAt: nowMs,
+          };
+          const nextAlarms = alarmsRef.current.map((x) => (x.id === a.id ? updated : x));
+          alarmsRef.current = nextAlarms;
+          setAlarms(nextAlarms);
+          void persistLocalAlarm(updated, nextAlarms, remindersRef.current).catch(() => undefined);
+          syncAlarmMutationToCloud('alarm', 'upsert', updated, nowMs);
           void dispatchLockScreenNotification({
             id: a.id,
             kind: 'alarm',
@@ -1131,17 +1437,18 @@ function AppWorkspace() {
       }
 
       for (const r of reminders) {
-        if (r.completed) continue;
-        const snoozeDue = Boolean(r.snoozedUntil && nowMs >= r.snoozedUntil);
-        const exactDue = r.dateTime === nowKey && !r.triggered;
-        const targetMs = parseLocalDateTimeMs(r.dateTime);
-        const missedWhileLocked =
-          Boolean(targetMs && nowMs >= targetMs && nowMs - targetMs <= wakeGraceMs && !r.triggered);
-
-        if (snoozeDue || exactDue || missedWhileLocked) {
-          const updated: ReminderItem = { ...r, triggered: true, snoozedUntil: undefined };
-          setReminders((prev) => prev.map((x) => (x.id === r.id ? updated : x)));
-          dbPut('reminders', updated).catch(() => undefined);
+        if (matchesReminderScheduleNow(r, now, wakeGraceMs)) {
+          const updated: ReminderItem = {
+            ...r,
+            triggered: true,
+            snoozedUntil: undefined,
+            updatedAt: nowMs,
+          };
+          const nextReminders = remindersRef.current.map((x) => (x.id === r.id ? updated : x));
+          remindersRef.current = nextReminders;
+          setReminders(nextReminders);
+          void persistLocalReminder(updated, alarmsRef.current, nextReminders).catch(() => undefined);
+          syncAlarmMutationToCloud('reminder', 'upsert', updated, nowMs);
           void dispatchLockScreenNotification({
             id: r.id,
             kind: 'reminder',
@@ -1176,7 +1483,7 @@ function AppWorkspace() {
       window.removeEventListener('focus', checkDueAlerts);
       document.removeEventListener('visibilitychange', onWake);
     };
-  }, [ready, alarms, reminders, activeAlarmPopup, settings.lang]);
+  }, [ready, alarms, reminders, activeAlarmPopup, settings.lang, syncAlarmMutationToCloud]);
 
   const t = I18N[settings.lang];
   const canEdit = isRoleAllowed(settings.activeRole, 'edit_workspace');
@@ -1311,56 +1618,213 @@ function AppWorkspace() {
     saveNote(note);
   }, [notes, saveNote, settings.lang]);
 
-  // Alarms & Reminders CRUD
+  // Alarms & Reminders CRUD (Local IndexedDB + LocalStorage + Firestore users/{uid}/alarms)
   const saveAlarm = useCallback(
     (alarm: AlarmItem) => {
-      const normalized: AlarmItem = { ...alarm, updatedAt: Date.now() };
-      setAlarms((prev) =>
-        prev.some((a) => a.id === normalized.id)
-          ? prev.map((a) => (a.id === normalized.id ? normalized : a))
-          : [normalized, ...prev]
-      );
-      dbPut('alarms', normalized).catch(() => undefined);
+      const now = Date.now();
+      const normalized: AlarmItem = {
+        ...alarm,
+        createdAt: alarm.createdAt || now,
+        updatedAt: now,
+      };
+      const prev = alarmsRef.current;
+      const nextAlarms = prev.some((a) => a.id === normalized.id)
+        ? prev.map((a) => (a.id === normalized.id ? normalized : a))
+        : [normalized, ...prev];
+      alarmsRef.current = nextAlarms;
+      setAlarms(nextAlarms);
+      void persistLocalAlarm(normalized, nextAlarms, remindersRef.current).catch(() => undefined);
       broadcastSync();
-      scheduleCloudUpsert('alarms', normalized as unknown as Record<string, unknown> & { id: string });
+      syncAlarmMutationToCloud('alarm', 'upsert', normalized, now);
     },
-    [scheduleCloudUpsert]
+    [syncAlarmMutationToCloud]
   );
 
   const deleteAlarm = useCallback(
     (id: string) => {
-      setAlarms((prev) => prev.filter((a) => a.id !== id));
-      dbDelete('alarms', id).catch(() => undefined);
+      const now = Date.now();
+      const nextAlarms = alarmsRef.current.filter((a) => a.id !== id);
+      alarmsRef.current = nextAlarms;
+      setAlarms(nextAlarms);
+      void persistLocalAlarmDelete(id, nextAlarms, remindersRef.current).catch(() => undefined);
       broadcastSync();
-      scheduleCloudDelete('alarms', id);
+      syncAlarmMutationToCloud('alarm', 'delete', id, now);
     },
-    [scheduleCloudDelete]
+    [syncAlarmMutationToCloud]
   );
 
   const saveReminder = useCallback(
     (rem: ReminderItem) => {
-      const normalized: ReminderItem = { ...rem, updatedAt: Date.now() };
-      setReminders((prev) =>
-        prev.some((r) => r.id === normalized.id)
-          ? prev.map((r) => (r.id === normalized.id ? normalized : r))
-          : [normalized, ...prev]
-      );
-      dbPut('reminders', normalized).catch(() => undefined);
+      const now = Date.now();
+      const normalized: ReminderItem = {
+        ...rem,
+        createdAt: rem.createdAt || now,
+        updatedAt: now,
+      };
+      const prev = remindersRef.current;
+      const nextReminders = prev.some((r) => r.id === normalized.id)
+        ? prev.map((r) => (r.id === normalized.id ? normalized : r))
+        : [normalized, ...prev];
+      remindersRef.current = nextReminders;
+      setReminders(nextReminders);
+      void persistLocalReminder(normalized, alarmsRef.current, nextReminders).catch(() => undefined);
       broadcastSync();
-      scheduleCloudUpsert('reminders', normalized as unknown as Record<string, unknown> & { id: string });
+      syncAlarmMutationToCloud('reminder', 'upsert', normalized, now);
     },
-    [scheduleCloudUpsert]
+    [syncAlarmMutationToCloud]
   );
 
   const deleteReminder = useCallback(
     (id: string) => {
-      setReminders((prev) => prev.filter((r) => r.id !== id));
-      dbDelete('reminders', id).catch(() => undefined);
+      const now = Date.now();
+      const nextReminders = remindersRef.current.filter((r) => r.id !== id);
+      remindersRef.current = nextReminders;
+      setReminders(nextReminders);
+      void persistLocalReminderDelete(id, alarmsRef.current, nextReminders).catch(() => undefined);
       broadcastSync();
-      scheduleCloudDelete('reminders', id);
+      syncAlarmMutationToCloud('reminder', 'delete', id, now);
     },
-    [scheduleCloudDelete]
+    [syncAlarmMutationToCloud]
   );
+
+  const handleSnoozeItem = useCallback(
+    (kind: 'alarm' | 'reminder', id: string, mins: 5 | 10 | 15) => {
+      const nowMs = Date.now();
+      let targetIso = formatLocalDateTimeInput(new Date(nowMs + mins * 60_000));
+      if (kind === 'alarm') {
+        const found = alarmsRef.current.find((a) => a.id === id);
+        if (found) {
+          const updated = applySnoozeToAlarm(found, mins, nowMs);
+          if (updated.snoozedUntil) {
+            targetIso = formatLocalDateTimeInput(new Date(updated.snoozedUntil));
+          }
+          saveAlarm(updated);
+        }
+      } else {
+        const found = remindersRef.current.find((r) => r.id === id);
+        if (found) {
+          const updated = applySnoozeToReminder(found, mins, nowMs);
+          if (updated.snoozedUntil) {
+            targetIso = formatLocalDateTimeInput(new Date(updated.snoozedUntil));
+          }
+          saveReminder(updated);
+        }
+      }
+      setActiveAlarmPopup((curr) => (curr && curr.id === id ? null : curr));
+      const l = settingsRef.current.lang;
+      notify(
+        l === 'zh'
+          ? `已延后 ${mins} 分钟 (${targetIso.split('T')[1]})。`
+          : l === 'en'
+          ? `Snoozed ${mins} min (${targetIso.split('T')[1]}).`
+          : `Pospuesto ${mins} min (${targetIso.split('T')[1]}).`
+      );
+    },
+    [notify, saveAlarm, saveReminder]
+  );
+
+  const handleClearSnooze = useCallback(
+    (kind: 'alarm' | 'reminder', id: string) => {
+      if (kind === 'alarm') {
+        const found = alarmsRef.current.find((a) => a.id === id);
+        if (found) saveAlarm({ ...found, snoozedUntil: undefined });
+      } else {
+        const found = remindersRef.current.find((r) => r.id === id);
+        if (found) saveReminder({ ...found, snoozedUntil: undefined });
+      }
+    },
+    [saveAlarm, saveReminder]
+  );
+
+  const handleTurnOffTarget = useCallback(
+    (kind: 'alarm' | 'reminder', id: string) => {
+      const nowMs = Date.now();
+      if (kind === 'alarm') {
+        const found = alarmsRef.current.find((a) => a.id === id);
+        if (found) {
+          if (found.repeat === 'once') {
+            saveAlarm({ ...found, enabled: false, snoozedUntil: undefined });
+          } else {
+            saveAlarm({
+              ...found,
+              enabled: true,
+              snoozedUntil: undefined,
+              dateTime: computeNextOccurrenceIso(found.dateTime, found.repeat, found.customDays, nowMs),
+            });
+          }
+        }
+      } else {
+        const found = remindersRef.current.find((r) => r.id === id);
+        if (found) {
+          if (!found.repeat || found.repeat === 'once') {
+            saveReminder({ ...found, completed: true, snoozedUntil: undefined });
+          } else {
+            saveReminder({
+              ...found,
+              completed: false,
+              triggered: false,
+              snoozedUntil: undefined,
+              dateTime: computeNextOccurrenceIso(found.dateTime, found.repeat, found.customDays, nowMs),
+            });
+          }
+        }
+      }
+      setActiveAlarmPopup((curr) => (curr && curr.id === id ? null : curr));
+    },
+    [saveAlarm, saveReminder]
+  );
+
+  // Listen to Service Worker lock-screen notification action clicks
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.data?.type === 'ALARM_NOTIFICATION_ACTION') {
+        const { action, alarmId, kind } = ev.data as {
+          action?: string;
+          alarmId?: string;
+          kind?: 'alarm' | 'reminder';
+        };
+        const resolvedKind: 'alarm' | 'reminder' =
+          kind === 'reminder' || (alarmId && remindersRef.current.some((r) => r.id === alarmId))
+            ? 'reminder'
+            : 'alarm';
+        if (action === 'snooze-5') {
+          if (alarmId) {
+            handleSnoozeItem(resolvedKind, alarmId, 5);
+          } else {
+            setActiveAlarmPopup(null);
+            notify(
+              settings.lang === 'zh'
+                ? '已延后 5 分钟。'
+                : settings.lang === 'en'
+                ? 'Alarm snoozed 5 min.'
+                : 'Alarma pospuesta 5 minutos.'
+            );
+          }
+        } else if (action === 'snooze-10') {
+          if (alarmId) {
+            handleSnoozeItem(resolvedKind, alarmId, 10);
+          } else {
+            setActiveAlarmPopup(null);
+            notify(
+              settings.lang === 'zh'
+                ? '已延后 10 分钟。'
+                : settings.lang === 'en'
+                ? 'Alarm snoozed 10 min.'
+                : 'Alarma pospuesta 10 minutos.'
+            );
+          }
+        } else if (action === 'dismiss') {
+          if (alarmId) {
+            handleTurnOffTarget(resolvedKind, alarmId);
+          }
+          setActiveAlarmPopup(null);
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onMsg);
+    return () => navigator.serviceWorker.removeEventListener('message', onMsg);
+  }, [handleSnoozeItem, handleTurnOffTarget, notify, settings.lang]);
 
   // Execute Offline NLP Voice Command (ES / EN / ZH)
   const executeVoiceTranscript = useCallback(
@@ -1906,38 +2370,12 @@ function AppWorkspace() {
 
   const handleAlarmSnooze = (mins: 5 | 10 | 15) => {
     if (!activeAlarmPopup) return;
-    const until = Date.now() + mins * 60 * 1000;
-    const targetIso = formatLocalDateTimeInput(new Date(until));
-    if (activeAlarmPopup.kind === 'alarm') {
-      const found = alarms.find((a) => a.id === activeAlarmPopup.id);
-      if (found) saveAlarm({ ...found, snoozedUntil: until, dateTime: targetIso });
-    } else {
-      const found = reminders.find((r) => r.id === activeAlarmPopup.id);
-      if (found) saveReminder({ ...found, snoozedUntil: until, dateTime: targetIso, triggered: false });
-    }
-    setActiveAlarmPopup(null);
-    notify(
-      settings.lang === 'zh'
-        ? `已延后 ${mins} 分钟 (${targetIso.split('T')[1]})。`
-        : settings.lang === 'en'
-        ? `Snoozed ${mins} min (${targetIso.split('T')[1]}).`
-        : `Pospuesto ${mins} min (${targetIso.split('T')[1]}).`
-    );
+    handleSnoozeItem(activeAlarmPopup.kind, activeAlarmPopup.id, mins);
   };
 
   const handleAlarmTurnOff = () => {
     if (!activeAlarmPopup) return;
-    if (activeAlarmPopup.kind === 'alarm') {
-      const found = alarms.find((a) => a.id === activeAlarmPopup.id);
-      if (found && found.repeat === 'once') {
-        saveAlarm({ ...found, enabled: false, snoozedUntil: undefined });
-      }
-    } else {
-      const found = reminders.find((r) => r.id === activeAlarmPopup.id);
-      if (found) {
-        saveReminder({ ...found, completed: true, snoozedUntil: undefined });
-      }
-    }
+    handleTurnOffTarget(activeAlarmPopup.kind, activeAlarmPopup.id);
     setActiveAlarmPopup(null);
   };
 
@@ -2132,11 +2570,21 @@ function AppWorkspace() {
             alarms={alarms}
             reminders={reminders}
             canEdit={canEdit}
+            isLoading={alarmsLoading}
+            syncState={alarmsSyncState}
+            syncError={alarmsSyncError}
+            pendingSyncCount={pendingAlarmCount}
+            activePopup={activeAlarmPopup}
             onSaveAlarm={saveAlarm}
             onDeleteAlarm={deleteAlarm}
             onSaveReminder={saveReminder}
             onDeleteReminder={deleteReminder}
+            onSnoozeItem={handleSnoozeItem}
+            onClearSnooze={handleClearSnooze}
             onTriggerPopup={setActiveAlarmPopup}
+            onSnoozeActivePopup={handleAlarmSnooze}
+            onTurnOffActivePopup={handleAlarmTurnOff}
+            onRetrySync={() => setAlarmsSyncRetryNonce((n) => n + 1)}
             onHaptic={haptic}
             onNotify={notify}
           />

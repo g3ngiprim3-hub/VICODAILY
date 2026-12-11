@@ -47,6 +47,18 @@ export interface NoteItem {
   updatedAt: number;
 }
 
+export type AlarmRepeatType = 'once' | 'daily' | 'weekdays' | 'weekly' | 'custom';
+
+export type AlarmSyncState =
+  | 'idle'
+  | 'loading'
+  | 'synced'
+  | 'offline'
+  | 'guest'
+  | 'airgap'
+  | 'unauthenticated'
+  | 'error';
+
 export interface ReminderItem {
   id: string;
   title: string;
@@ -55,6 +67,8 @@ export interface ReminderItem {
   toneId: string;
   completed: boolean;
   triggered?: boolean;
+  repeat?: AlarmRepeatType;
+  customDays?: number[]; // 0 (Sun) .. 6 (Sat)
   snoozedUntil?: number;
   createdAt: number;
   updatedAt?: number;
@@ -67,11 +81,31 @@ export interface AlarmItem {
   dateTime: string; // ISO local 'YYYY-MM-DDTHH:mm'
   toneId: string;
   enabled: boolean;
-  repeat: 'once' | 'daily' | 'weekdays' | 'weekly';
+  repeat: AlarmRepeatType;
+  customDays?: number[]; // 0 (Sun) .. 6 (Sat) for 'custom' recurrence
   lastTriggeredKey?: string;
   snoozedUntil?: number;
   createdAt: number;
   updatedAt?: number;
+}
+
+export interface AlarmCloudRecord {
+  id: string;
+  ownerId: string;
+  kind: 'alarm' | 'reminder';
+  title: string;
+  description: string;
+  dateTime: string;
+  toneId: string;
+  enabled: boolean;
+  completed: boolean;
+  triggered: boolean;
+  repeat: AlarmRepeatType;
+  customDays?: number[];
+  lastTriggeredKey?: string;
+  snoozedUntil?: number;
+  clientCreatedAt: number;
+  clientUpdatedAt: number;
 }
 
 export interface LinkItem {

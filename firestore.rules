@@ -90,6 +90,43 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidUserAlarm(data, userId, alarmId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'kind', 'title', 'description', 'dateTime',
+          'toneId', 'enabled', 'completed', 'triggered', 'repeat',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'id', 'kind', 'title', 'description', 'dateTime',
+          'toneId', 'enabled', 'completed', 'triggered', 'repeat',
+          'customDays', 'lastTriggeredKey', 'snoozedUntil',
+          'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid &&
+        data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+        data.id is string && data.id == alarmId && isValidId(data.id) &&
+        data.kind is string && data.kind in ['alarm', 'reminder'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.description is string && data.description.size() <= 1000 &&
+        data.dateTime is string && data.dateTime.size() >= 10 && data.dateTime.size() <= 32 &&
+        data.toneId is string && data.toneId.size() >= 1 && data.toneId.size() <= 64 &&
+        data.enabled is bool &&
+        data.completed is bool &&
+        data.triggered is bool &&
+        data.repeat is string && data.repeat in ['once', 'daily', 'weekdays', 'weekly', 'custom'] &&
+        (!('customDays' in data) || (
+          data.customDays is list &&
+          data.customDays.size() <= 7 &&
+          (data.customDays.size() == 0 || (data.customDays[0] is int && data.customDays[0] >= 0 && data.customDays[0] <= 6))
+        )) &&
+        (!('lastTriggeredKey' in data) || (data.lastTriggeredKey is string && data.lastTriggeredKey.size() <= 32)) &&
+        (!('snoozedUntil' in data) || ((data.snoozedUntil is int || data.snoozedUntil is float) && data.snoozedUntil >= 0)) &&
+        (data.clientCreatedAt is int || data.clientCreatedAt is float) && data.clientCreatedAt >= 0 &&
+        (data.clientUpdatedAt is int || data.clientUpdatedAt is float) && data.clientUpdatedAt >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isRoomDocOwner(roomData) {
       return isSignedIn() && (
         ('ownerId' in roomData && roomData.ownerId == request.auth.uid) ||
@@ -268,6 +305,36 @@ service cloud.firestore {
           incoming().updatedAt == request.time;
 
         allow delete: if isValidId(userId) && isValidId(contactId) && isOwner(userId);
+      }
+
+      // Owner-isolated Alarms & Reminders (/users/{userId}/alarms/{alarmId})
+      match /alarms/{alarmId} {
+        allow get: if isValidId(userId) && isValidId(alarmId) && isOwner(userId) && request.auth.uid == userId;
+
+        allow list: if isOwner(userId) && request.auth.uid == userId && existing().ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId) && isValidId(alarmId) &&
+          isOwner(userId) && request.auth.uid == userId &&
+          isValidUserAlarm(incoming(), userId, alarmId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId) && isValidId(alarmId) &&
+          isOwner(userId) && request.auth.uid == userId &&
+          isValidUserAlarm(incoming(), userId, alarmId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().kind == existing().kind &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'dateTime', 'toneId', 'enabled',
+            'completed', 'triggered', 'repeat', 'customDays',
+            'lastTriggeredKey', 'snoozedUntil', 'clientUpdatedAt', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(alarmId) &&
+          isOwner(userId) && request.auth.uid == userId;
       }
     }
 

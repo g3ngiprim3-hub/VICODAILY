@@ -142,6 +142,16 @@ export interface Translations {
     repeatDaily: string;
     repeatWeekdays: string;
     repeatWeekly: string;
+    repeatCustom: string;
+    customDaysLabel: string;
+    editAlarm: string;
+    editReminder: string;
+    saveChanges: string;
+    cancelEdit: string;
+    snoozeLabel: string;
+    snoozedUntil: string;
+    loadingLabel: string;
+    syncRetry: string;
     testPopup3d: string;
     notifPermission: string;
     notifGranted: string;
@@ -456,6 +466,16 @@ export const I18N: Record<LangCode, Translations> = {
       repeatDaily: 'Todos los días',
       repeatWeekdays: 'Lunes a viernes',
       repeatWeekly: 'Semanal',
+      repeatCustom: 'Personalizada',
+      customDaysLabel: 'Días personalizados',
+      editAlarm: 'Editar alarma',
+      editReminder: 'Editar recordatorio',
+      saveChanges: 'Guardar cambios',
+      cancelEdit: 'Cancelar edición',
+      snoozeLabel: 'Posponer',
+      snoozedUntil: 'Pospuesta hasta',
+      loadingLabel: 'Cargando alarmas y estado de sincronización…',
+      syncRetry: 'Reintentar',
       testPopup3d: 'Probar Pop-Up 3D',
       notifPermission: 'Activar notificaciones del sistema',
       notifGranted: 'Notificaciones activas',
@@ -768,6 +788,16 @@ export const I18N: Record<LangCode, Translations> = {
       repeatDaily: 'Every day',
       repeatWeekdays: 'Weekdays',
       repeatWeekly: 'Weekly',
+      repeatCustom: 'Custom',
+      customDaysLabel: 'Custom days',
+      editAlarm: 'Edit alarm',
+      editReminder: 'Edit reminder',
+      saveChanges: 'Save changes',
+      cancelEdit: 'Cancel edit',
+      snoozeLabel: 'Snooze',
+      snoozedUntil: 'Snoozed until',
+      loadingLabel: 'Loading alarms and sync state…',
+      syncRetry: 'Retry',
       testPopup3d: 'Test 3D Pop-Up',
       notifPermission: 'Enable system notifications',
       notifGranted: 'Notifications active',
@@ -1080,6 +1110,16 @@ export const I18N: Record<LangCode, Translations> = {
       repeatDaily: '每天',
       repeatWeekdays: '工作日',
       repeatWeekly: '每周',
+      repeatCustom: '自定义',
+      customDaysLabel: '自定义星期',
+      editAlarm: '编辑闹钟',
+      editReminder: '编辑提醒',
+      saveChanges: '保存更改',
+      cancelEdit: '取消编辑',
+      snoozeLabel: '稍后提醒',
+      snoozedUntil: '已延后至',
+      loadingLabel: '正在加载闹钟与同步状态…',
+      syncRetry: '重试',
       testPopup3d: '测试 3D 弹窗',
       notifPermission: '开启系统通知',
       notifGranted: '系统通知已开启',

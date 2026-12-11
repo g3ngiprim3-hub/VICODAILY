@@ -98,6 +98,39 @@ export interface SwScheduledEntry {
   tag: string;
 }
 
+function resolveNextScheduleMs(
+  item: { dateTime: string; repeat?: string; customDays?: number[]; snoozedUntil?: number },
+  nowMs: number
+): number | null {
+  if (typeof item.snoozedUntil === 'number' && item.snoozedUntil > nowMs) {
+    return item.snoozedUntil;
+  }
+  const baseMs = parseLocalDateTimeMs(item.dateTime);
+  if (!baseMs) return null;
+  const repeat = item.repeat || 'once';
+  if (repeat === 'once' || baseMs > nowMs) return baseMs;
+
+  const baseDate = new Date(baseMs);
+  const hh = baseDate.getHours();
+  const mm = baseDate.getMinutes();
+  const baseDow = baseDate.getDay();
+  const customSet = new Set(Array.isArray(item.customDays) ? item.customDays : []);
+
+  for (let offset = 0; offset <= 14; offset++) {
+    const ref = new Date(nowMs);
+    const candidate = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() + offset, hh, mm, 0, 0);
+    if (candidate.getTime() <= nowMs) continue;
+    const dow = candidate.getDay();
+    const matches =
+      repeat === 'daily' ||
+      (repeat === 'weekdays' && dow >= 1 && dow <= 5) ||
+      (repeat === 'weekly' && dow === baseDow) ||
+      (repeat === 'custom' && (customSet.size > 0 ? customSet.has(dow) : dow === baseDow));
+    if (matches) return candidate.getTime();
+  }
+  return baseMs;
+}
+
 export async function syncAlarmsToServiceWorker(
   alarms: AlarmItem[],
   reminders: ReminderItem[],
@@ -110,7 +143,7 @@ export async function syncAlarmsToServiceWorker(
 
   for (const a of alarms) {
     if (!a.enabled) continue;
-    const ms = a.snoozedUntil ?? parseLocalDateTimeMs(a.dateTime);
+    const ms = resolveNextScheduleMs(a, nowMs);
     if (!ms || ms <= nowMs) continue;
     entries.push({
       id: a.id,
@@ -124,7 +157,7 @@ export async function syncAlarmsToServiceWorker(
 
   for (const r of reminders) {
     if (r.completed || r.triggered) continue;
-    const ms = r.snoozedUntil ?? parseLocalDateTimeMs(r.dateTime);
+    const ms = resolveNextScheduleMs(r, nowMs);
     if (!ms || ms <= nowMs) continue;
     entries.push({
       id: r.id,
