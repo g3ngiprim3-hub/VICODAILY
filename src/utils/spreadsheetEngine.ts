@@ -3007,11 +3007,289 @@ function mapFormulaCellTokens(
 
 export function shiftFormulaReferences(raw: string, dCol: number, dRow: number): string {
   if (!raw || !raw.startsWith('=')) return raw;
-  return mapFormulaCellTokens(raw, (_tok, parts) => {
-    const nextC = parts.lockCol ? parts.c : Math.max(0, parts.c + dCol);
-    const nextR = parts.lockRow ? parts.r : Math.max(0, parts.r + dRow);
+
+  const shiftColPart = (tok: string): string => {
+    const lock = tok.startsWith('$');
+    const c = colStrToIndex(tok);
+    if (c === null) return tok;
+    const nextC = lock ? c : Math.max(0, Math.min(MAX_SPREADSHEET_COLS - 1, c + dCol));
+    return `${lock ? '$' : ''}${colIndexToName(nextC)}`;
+  };
+
+  const shiftRowPart = (tok: string): string => {
+    const lock = tok.startsWith('$');
+    const r = rowStrToIndex(tok);
+    if (r === null) return tok;
+    const nextR = lock ? r : Math.max(0, Math.min(MAX_SPREADSHEET_ROWS - 1, r + dRow));
+    return `${lock ? '$' : ''}${nextR + 1}`;
+  };
+
+  const shiftedCells = mapFormulaCellTokens(raw, (_tok, parts) => {
+    const nextC = parts.lockCol
+      ? parts.c
+      : Math.max(0, Math.min(MAX_SPREADSHEET_COLS - 1, parts.c + dCol));
+    const nextR = parts.lockRow
+      ? parts.r
+      : Math.max(0, Math.min(MAX_SPREADSHEET_ROWS - 1, parts.r + dRow));
     return `${parts.lockCol ? '$' : ''}${colIndexToName(nextC)}${parts.lockRow ? '$' : ''}${nextR + 1}`;
   });
+
+  if (dCol === 0 && dRow === 0) return shiftedCells;
+
+  // Also shift whole-column ($A:$C) and whole-row ($2:$5) ranges outside string literals
+  let out = '';
+  let i = 0;
+  while (i < shiftedCells.length) {
+    const ch = shiftedCells[i];
+    if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+      const closeQ = ch === '“' ? '”' : ch === '‘' ? '’' : ch;
+      let j = i + 1;
+      while (j < shiftedCells.length) {
+        if (
+          shiftedCells[j] === closeQ ||
+          (ch === '“' && shiftedCells[j] === '"') ||
+          (ch === '‘' && shiftedCells[j] === "'")
+        ) {
+          if (shiftedCells[j + 1] === shiftedCells[j]) {
+            j += 2;
+            continue;
+          }
+          j++;
+          break;
+        }
+        j++;
+      }
+      out += shiftedCells.slice(i, j);
+      i = j;
+      continue;
+    }
+
+    const prev = i > 0 ? shiftedCells[i - 1] : '';
+    if (!/[A-Za-z0-9_.]/.test(prev) && (ch === '$' || /[A-Za-z0-9]/.test(ch))) {
+      const slice = shiftedCells.slice(i);
+      const colRangeMatch = /^(\$?[A-Za-z]{1,3})\s*:\s*(\$?[A-Za-z]{1,3})(?![A-Za-z0-9_(\u00C0-\u024F])/.exec(slice);
+      if (colRangeMatch && colStrToIndex(colRangeMatch[1]) !== null && colStrToIndex(colRangeMatch[2]) !== null) {
+        out += `${shiftColPart(colRangeMatch[1])}:${shiftColPart(colRangeMatch[2])}`;
+        i += colRangeMatch[0].length;
+        continue;
+      }
+      const rowRangeMatch = /^(\$?\d+)\s*:\s*(\$?\d+)(?![.\dA-Za-z_\u00C0-\u024F])/.exec(slice);
+      if (rowRangeMatch && rowStrToIndex(rowRangeMatch[1]) !== null && rowStrToIndex(rowRangeMatch[2]) !== null) {
+        out += `${shiftRowPart(rowRangeMatch[1])}:${shiftRowPart(rowRangeMatch[2])}`;
+        i += rowRangeMatch[0].length;
+        continue;
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+export function cycleFormulaReferenceAtCursor(
+  formula: string,
+  caretStart: number,
+  caretEnd: number = caretStart
+): { nextFormula: string; nextCaretStart: number; nextCaretEnd: number } | null {
+  if (!formula || !formula.trimStart().startsWith('=')) return null;
+
+  const selLo = Math.max(0, Math.min(caretStart, caretEnd));
+  const selHi = Math.max(selLo, Math.max(caretStart, caretEnd));
+
+  interface RefTokenSpan {
+    start: number;
+    end: number;
+    raw: string;
+  }
+
+  const tokens: RefTokenSpan[] = [];
+  let i = 0;
+  while (i < formula.length) {
+    const ch = formula[i];
+    if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+      const closeQ = ch === '“' ? '”' : ch === '‘' ? '’' : ch;
+      let j = i + 1;
+      while (j < formula.length) {
+        if (
+          formula[j] === closeQ ||
+          (ch === '“' && formula[j] === '"') ||
+          (ch === '‘' && formula[j] === "'")
+        ) {
+          if (formula[j + 1] === formula[j]) {
+            j += 2;
+            continue;
+          }
+          j++;
+          break;
+        }
+        j++;
+      }
+      if (ch === "'" || ch === '‘') {
+        let k = j;
+        while (k < formula.length && /\s/.test(formula[k])) k++;
+        if (k < formula.length && formula[k] === '!' && formula[k + 1] !== '=') {
+          i = k + 1;
+          continue;
+        }
+      }
+      i = j;
+      continue;
+    }
+
+    const prev = i > 0 ? formula[i - 1] : '';
+    if (
+      /[A-Za-z0-9_\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]/.test(ch) &&
+      !/[A-Za-z0-9_.]/.test(prev)
+    ) {
+      const sheetMatch = /^([A-Za-z0-9_.\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]+)\s*!(?!=)/.exec(
+        formula.slice(i)
+      );
+      if (sheetMatch) {
+        i += sheetMatch[0].length;
+        continue;
+      }
+    }
+
+    if ((ch === '$' || /[A-Za-z]/.test(ch)) && !/[A-Za-z0-9_.]/.test(prev)) {
+      const cellMatch = /^(\$?[A-Za-z]+\$?\d+)(?!\s*\(|[A-Za-z0-9_.\u00C0-\u024F])/.exec(
+        formula.slice(i)
+      );
+      if (cellMatch && parseCellRefParts(cellMatch[1])) {
+        tokens.push({
+          start: i,
+          end: i + cellMatch[1].length,
+          raw: cellMatch[1],
+        });
+        i += cellMatch[1].length;
+        continue;
+      }
+    }
+    i++;
+  }
+
+  if (tokens.length === 0) return null;
+
+  const matched =
+    selLo === selHi
+      ? tokens.filter((t) => selLo >= t.start && selLo <= t.end).slice(0, 1)
+      : tokens.filter((t) => selLo <= t.end && selHi >= t.start);
+
+  if (matched.length === 0) return null;
+
+  const cycleSingle = (raw: string): string => {
+    const p = parseCellRefParts(raw);
+    if (!p) return raw;
+    const col = colIndexToName(p.c);
+    const row = String(p.r + 1);
+    if (!p.lockCol && !p.lockRow) return `$${col}$${row}`;
+    if (p.lockCol && p.lockRow) return `${col}$${row}`;
+    if (!p.lockCol && p.lockRow) return `$${col}${row}`;
+    return `${col}${row}`;
+  };
+
+  let out = '';
+  let cursor = 0;
+  let firstNewStart = 0;
+  let lastNewEnd = 0;
+
+  matched.forEach((tok, idx) => {
+    out += formula.slice(cursor, tok.start);
+    const replaced = cycleSingle(tok.raw);
+    if (idx === 0) firstNewStart = out.length;
+    out += replaced;
+    lastNewEnd = out.length;
+    cursor = tok.end;
+  });
+  out += formula.slice(cursor);
+
+  return {
+    nextFormula: out,
+    nextCaretStart: matched.length === 1 && selLo === selHi ? lastNewEnd : firstNewStart,
+    nextCaretEnd: lastNewEnd,
+  };
+}
+
+export function renameSheetReferencesInFormula(
+  raw: string,
+  oldSheetName: string,
+  newSheetName: string
+): string {
+  if (!raw || !raw.startsWith('=')) return raw;
+  const oldNorm = oldSheetName.trim().toLowerCase();
+  const newTrim = newSheetName.trim();
+  if (!oldNorm || !newTrim || oldNorm === newTrim.toLowerCase()) return raw;
+
+  const formattedPrefix = /^[A-Za-z0-9_.\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]+$/.test(newTrim)
+    ? `${newTrim}!`
+    : `'${newTrim.replace(/'/g, "''")}'!`;
+
+  let out = '';
+  let i = 0;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
+      const closeQ = ch === '“' ? '”' : ch === '‘' ? '’' : ch;
+      let j = i + 1;
+      let inner = '';
+      while (j < raw.length) {
+        if (
+          raw[j] === closeQ ||
+          (ch === '“' && raw[j] === '"') ||
+          (ch === '‘' && raw[j] === "'")
+        ) {
+          if (raw[j + 1] === raw[j]) {
+            inner += raw[j];
+            j += 2;
+            continue;
+          }
+          j++;
+          break;
+        }
+        inner += raw[j];
+        j++;
+      }
+      if (ch === "'" || ch === '‘') {
+        let k = j;
+        while (k < raw.length && /\s/.test(raw[k])) k++;
+        if (k < raw.length && raw[k] === '!' && raw[k + 1] !== '=') {
+          if (inner.trim().toLowerCase() === oldNorm) {
+            out += formattedPrefix;
+          } else {
+            out += raw.slice(i, k + 1);
+          }
+          i = k + 1;
+          continue;
+        }
+      }
+      out += raw.slice(i, j);
+      i = j;
+      continue;
+    }
+
+    const prev = i > 0 ? raw[i - 1] : '';
+    if (
+      /[A-Za-z0-9_\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]/.test(ch) &&
+      !/[A-Za-z0-9_.]/.test(prev)
+    ) {
+      const sheetMatch = /^([A-Za-z0-9_.\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]+)\s*!(?!=)/.exec(
+        raw.slice(i)
+      );
+      if (sheetMatch) {
+        if (sheetMatch[1].trim().toLowerCase() === oldNorm) {
+          out += formattedPrefix;
+        } else {
+          out += sheetMatch[0];
+        }
+        i += sheetMatch[0].length;
+        continue;
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
 }
 
 function relocateFormulaReferencesForMove(
@@ -3049,8 +3327,8 @@ export function applyRangeOperation(
   const colSpan = fromRange.endCol - fromRange.startCol;
   const rawTarget = cellRefToCoords(targetStartRef) || { r: 0, c: 0 };
   const targetStart = {
-    r: Math.max(0, rawTarget.r),
-    c: Math.max(0, Math.min(25 - colSpan, rawTarget.c)),
+    r: Math.max(0, Math.min(MAX_SPREADSHEET_ROWS - 1 - rowSpan, rawTarget.r)),
+    c: Math.max(0, Math.min(MAX_SPREADSHEET_COLS - 1 - colSpan, rawTarget.c)),
   };
   const dRow = targetStart.r - fromRange.startRow;
   const dCol = targetStart.c - fromRange.startCol;
@@ -3150,8 +3428,14 @@ export function applyRangeOperation(
       });
   }
 
-  const requiredRows = Math.max(sheet.rows || 101, targetStart.r + rowSpan + 1);
-  const requiredCols = Math.min(26, Math.max(sheet.cols || 10, targetStart.c + colSpan + 1));
+  const requiredRows = Math.min(
+    MAX_SPREADSHEET_ROWS,
+    Math.max(sheet.rows || 101, targetStart.r + rowSpan + 1)
+  );
+  const requiredCols = Math.min(
+    MAX_SPREADSHEET_COLS,
+    Math.max(sheet.cols || 10, targetStart.c + colSpan + 1)
+  );
 
   return {
     cells: nextCells,
@@ -3183,6 +3467,258 @@ export function deleteRangeCells(
       mr.startCol > range.endCol
   );
   return { cells: nextCells, styles: nextStyles, mergedRanges: nextMerged };
+}
+
+export function clearRangeContents(
+  sheet: SpreadsheetSheet,
+  range: NormalizedRange
+): Pick<SpreadsheetSheet, 'cells'> {
+  const nextCells = { ...sheet.cells };
+  for (let r = range.startRow; r <= range.endRow; r++) {
+    for (let c = range.startCol; c <= range.endCol; c++) {
+      delete nextCells[coordsToCellRef(r, c)];
+    }
+  }
+  return { cells: nextCells };
+}
+
+export function fillSheetRange(
+  sheet: SpreadsheetSheet,
+  range: NormalizedRange,
+  direction: 'down' | 'right'
+): { cells: Record<string, string>; styles: Record<string, SpreadsheetCellStyle>; changed: boolean } {
+  const nextCells = { ...sheet.cells };
+  const nextStyles = { ...sheet.styles };
+  let changed = false;
+
+  if (direction === 'down') {
+    let srcRow = range.startRow;
+    let destStartRow = range.startRow + 1;
+    let destEndRow = range.endRow;
+
+    if (range.startRow === range.endRow) {
+      if (range.startRow === 0) return { cells: nextCells, styles: nextStyles, changed: false };
+      let hasAbove = false;
+      for (let c = range.startCol; c <= range.endCol; c++) {
+        if ((sheet.cells[coordsToCellRef(range.startRow - 1, c)] || '') !== '') {
+          hasAbove = true;
+          break;
+        }
+      }
+      if (!hasAbove) return { cells: nextCells, styles: nextStyles, changed: false };
+      srcRow = range.startRow - 1;
+      destStartRow = range.startRow;
+      destEndRow = range.startRow;
+    }
+
+    for (let c = range.startCol; c <= range.endCol; c++) {
+      const srcRef = coordsToCellRef(srcRow, c);
+      const srcVal = sheet.cells[srcRef];
+      const srcStyle = sheet.styles[srcRef];
+      for (let r = destStartRow; r <= destEndRow; r++) {
+        const dstRef = coordsToCellRef(r, c);
+        const dRow = r - srcRow;
+        if (srcVal !== undefined && srcVal !== '') {
+          nextCells[dstRef] = srcVal.startsWith('=')
+            ? shiftFormulaReferences(srcVal, 0, dRow)
+            : srcVal;
+        } else {
+          delete nextCells[dstRef];
+        }
+        if (srcStyle) {
+          nextStyles[dstRef] = { ...srcStyle };
+        } else {
+          delete nextStyles[dstRef];
+        }
+        changed = true;
+      }
+    }
+    return { cells: nextCells, styles: nextStyles, changed };
+  }
+
+  let srcCol = range.startCol;
+  let destStartCol = range.startCol + 1;
+  let destEndCol = range.endCol;
+
+  if (range.startCol === range.endCol) {
+    if (range.startCol === 0) return { cells: nextCells, styles: nextStyles, changed: false };
+    let hasLeft = false;
+    for (let r = range.startRow; r <= range.endRow; r++) {
+      if ((sheet.cells[coordsToCellRef(r, range.startCol - 1)] || '') !== '') {
+        hasLeft = true;
+        break;
+      }
+    }
+    if (!hasLeft) return { cells: nextCells, styles: nextStyles, changed: false };
+    srcCol = range.startCol - 1;
+    destStartCol = range.startCol;
+    destEndCol = range.startCol;
+  }
+
+  for (let r = range.startRow; r <= range.endRow; r++) {
+    const srcRef = coordsToCellRef(r, srcCol);
+    const srcVal = sheet.cells[srcRef];
+    const srcStyle = sheet.styles[srcRef];
+    for (let c = destStartCol; c <= destEndCol; c++) {
+      const dstRef = coordsToCellRef(r, c);
+      const dCol = c - srcCol;
+      if (srcVal !== undefined && srcVal !== '') {
+        nextCells[dstRef] = srcVal.startsWith('=')
+          ? shiftFormulaReferences(srcVal, dCol, 0)
+          : srcVal;
+      } else {
+        delete nextCells[dstRef];
+      }
+      if (srcStyle) {
+        nextStyles[dstRef] = { ...srcStyle };
+      } else {
+        delete nextStyles[dstRef];
+      }
+      changed = true;
+    }
+  }
+  return { cells: nextCells, styles: nextStyles, changed };
+}
+
+export function findAutoFillDownEndRow(
+  sheet: SpreadsheetSheet,
+  range: NormalizedRange,
+  maxRows = MAX_SPREADSHEET_ROWS
+): number {
+  const limit = Math.min(maxRows, Math.max(sheet.rows || 101, maxRows));
+  const scanAdjacentCol = (colIdx: number): number => {
+    if (colIdx < 0) return range.endRow;
+    let lastRow = range.endRow;
+    for (let r = range.endRow + 1; r < limit; r++) {
+      const val = sheet.cells[coordsToCellRef(r, colIdx)];
+      if (val !== undefined && val.trim() !== '') {
+        lastRow = r;
+      } else {
+        break;
+      }
+    }
+    return lastRow;
+  };
+
+  const leftEnd = scanAdjacentCol(range.startCol - 1);
+  if (leftEnd > range.endRow) return leftEnd;
+  const rightEnd = scanAdjacentCol(range.endCol + 1);
+  if (rightEnd > range.endRow) return rightEnd;
+  return range.endRow;
+}
+
+export function autoFillRangeDown(
+  sheet: SpreadsheetSheet,
+  range: NormalizedRange,
+  targetEndRow: number
+): Pick<SpreadsheetSheet, 'cells' | 'styles' | 'rows'> {
+  const nextCells = { ...sheet.cells };
+  const nextStyles = { ...sheet.styles };
+  if (targetEndRow <= range.endRow) {
+    return { cells: nextCells, styles: nextStyles, rows: sheet.rows };
+  }
+
+  const srcHeight = Math.max(1, range.endRow - range.startRow + 1);
+  for (let c = range.startCol; c <= range.endCol; c++) {
+    // Check if source column is a pure numeric progression of >= 2 cells
+    let numericStep: number | null = null;
+    let lastNumericVal = 0;
+    if (srcHeight >= 2) {
+      const nums: number[] = [];
+      let allNumeric = true;
+      for (let sr = range.startRow; sr <= range.endRow; sr++) {
+        const raw = (sheet.cells[coordsToCellRef(sr, c)] || '').trim();
+        if (!raw || raw.startsWith('=')) {
+          allNumeric = false;
+          break;
+        }
+        const n = Number(raw);
+        if (!Number.isFinite(n)) {
+          allNumeric = false;
+          break;
+        }
+        nums.push(n);
+      }
+      if (allNumeric && nums.length >= 2) {
+        const step = nums[1] - nums[0];
+        const isLinear = nums.every((v, idx) => idx === 0 || Math.abs(v - nums[idx - 1] - step) < 1e-9);
+        if (isLinear) {
+          numericStep = step;
+          lastNumericVal = nums[nums.length - 1];
+        }
+      }
+    }
+
+    for (let r = range.endRow + 1; r <= targetEndRow; r++) {
+      const srcRow = range.startRow + ((r - range.startRow) % srcHeight);
+      const srcRef = coordsToCellRef(srcRow, c);
+      const dstRef = coordsToCellRef(r, c);
+      const srcVal = sheet.cells[srcRef];
+      const srcStyle = sheet.styles[srcRef];
+
+      if (numericStep !== null) {
+        const offsetFromEnd = r - range.endRow;
+        const nextNum = Number((lastNumericVal + numericStep * offsetFromEnd).toFixed(6));
+        nextCells[dstRef] = String(nextNum);
+      } else if (srcVal !== undefined && srcVal !== '') {
+        nextCells[dstRef] = srcVal.startsWith('=')
+          ? shiftFormulaReferences(srcVal, 0, r - srcRow)
+          : srcVal;
+      } else {
+        delete nextCells[dstRef];
+      }
+
+      if (srcStyle) {
+        nextStyles[dstRef] = { ...srcStyle };
+      } else {
+        delete nextStyles[dstRef];
+      }
+    }
+  }
+
+  return {
+    cells: nextCells,
+    styles: nextStyles,
+    rows: Math.min(MAX_SPREADSHEET_ROWS, Math.max(sheet.rows || 101, targetEndRow + 1)),
+  };
+}
+
+export function findCtrlArrowTarget(
+  cells: Record<string, string>,
+  startRow: number,
+  startCol: number,
+  dRow: number,
+  dCol: number,
+  maxRows: number,
+  maxCols: number
+): { r: number; c: number } {
+  const isPopulated = (r: number, c: number) => {
+    const v = cells[coordsToCellRef(r, c)];
+    return typeof v === 'string' && v.trim() !== '';
+  };
+  const inBounds = (r: number, c: number) => r >= 0 && r < maxRows && c >= 0 && c < maxCols;
+
+  let r = Math.max(0, Math.min(maxRows - 1, startRow));
+  let c = Math.max(0, Math.min(maxCols - 1, startCol));
+  const nr = r + dRow;
+  const nc = c + dCol;
+  if (!inBounds(nr, nc)) return { r, c };
+
+  if (isPopulated(r, c) && isPopulated(nr, nc)) {
+    while (inBounds(r + dRow, c + dCol) && isPopulated(r + dRow, c + dCol)) {
+      r += dRow;
+      c += dCol;
+    }
+    return { r, c };
+  }
+
+  r = nr;
+  c = nc;
+  while (!isPopulated(r, c) && inBounds(r + dRow, c + dCol)) {
+    r += dRow;
+    c += dCol;
+  }
+  return { r, c };
 }
 
 export function sortSheetByColumn(

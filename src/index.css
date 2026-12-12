@@ -128,7 +128,7 @@
     background-attachment: fixed;
     color: var(--vico-text);
     -webkit-font-smoothing: antialiased;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   h1, h2, h3, .font-display {

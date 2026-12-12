@@ -4,12 +4,19 @@ import {
   ACCOUNTING_QUICK_BLOCKS,
   SUPPORTED_SPREADSHEET_FUNCTIONS,
   applyRangeOperation,
+  autoFillRangeDown,
+  clearRangeContents,
   collectSheetFormulaErrors,
   computeMindMapBoundingBox,
+  cycleFormulaReferenceAtCursor,
   deleteRangeCells,
   evaluateSheetCell,
+  fillSheetRange,
+  findAutoFillDownEndRow,
+  findCtrlArrowTarget,
   formatCellDisplayValue,
   normalizeSelectionRange,
+  renameSheetReferencesInFormula,
   shiftFormulaReferences,
   sortSheetByColumn,
 } from './spreadsheetEngine';
@@ -815,4 +822,206 @@ test('Cross-sheet formulas: standard Excel syntax, quoted/case-insensitive names
   );
 });
 
+test('Absolute and mixed "$" references evaluate and shift accurately across local and cross-sheet ranges', () => {
+  const sheet1: SpreadsheetSheet = {
+    id: 'sh-1',
+    name: 'Sheet 1',
+    rows: 101,
+    cols: 10,
+    cells: {
+      A10: '10',
+      B10: '20',
+      A11: '30',
+      B11: '40',
+      A12: '50',
+      B12: '60',
+    },
+    styles: {},
+  };
+  const mainSheet: SpreadsheetSheet = {
+    id: 'sh-main',
+    name: 'Calc',
+    rows: 101,
+    cols: 10,
+    cells: {
+      A10: '5',
+      B10: '15',
+      A11: '25',
+      B11: '35',
+      A12: '45',
+      B12: '55',
+      C1: '=SUM($A$10:$B$12)',
+      C2: "=SUM('Sheet 1'!$A$10:$B$12)",
+      C3: '=A$10 + $B10',
+    },
+    styles: {},
+  };
 
+  const opts = (currentCell: string) => ({
+    sheets: [sheet1, mainSheet],
+    currentSheetId: mainSheet.id,
+    currentSheetName: mainSheet.name,
+    currentCell,
+  });
+
+  assert.equal(evaluateSheetCell(mainSheet.cells.C1, mainSheet.cells, undefined, undefined, opts('C1')), '180');
+  assert.equal(evaluateSheetCell(mainSheet.cells.C2, mainSheet.cells, undefined, undefined, opts('C2')), '210');
+  assert.equal(evaluateSheetCell(mainSheet.cells.C3, mainSheet.cells, undefined, undefined, opts('C3')), '20');
+
+  assert.equal(shiftFormulaReferences('=SUM($A$10:$B$12)', 2, 4), '=SUM($A$10:$B$12)');
+  assert.equal(shiftFormulaReferences("=SUM('Sheet 1'!$A$10:$B$12)", 3, 5), "=SUM('Sheet 1'!$A$10:$B$12)");
+  assert.equal(shiftFormulaReferences('=A$10 + $B10 + C10', 2, 3), '=C$10 + $B13 + E13');
+  assert.equal(shiftFormulaReferences('=SUM($A:B)', 2, 1), '=SUM($A:D)');
+  assert.equal(shiftFormulaReferences('=SUM($2:4)', 1, 3), '=SUM($2:7)');
+  assert.equal(shiftFormulaReferences('="$A$10" & A10', 1, 1), '="$A$10" & B11');
+});
+
+test('fillSheetRange (Ctrl+D / Ctrl+R) and autoFillRangeDown preserve "$" locks while adjusting relative refs and styles', () => {
+  const sheet: SpreadsheetSheet = {
+    id: 'sh-fill',
+    name: 'Fill',
+    rows: 101,
+    cols: 10,
+    cells: {
+      A1: '10',
+      A2: '20',
+      A3: '30',
+      A4: '40',
+      B1: '100',
+      C1: '=A1*$B$1 + A$1 + $A1',
+      D1: '5',
+      E1: '10',
+      F1: '=SUM($D$1:D1)',
+    },
+    styles: {
+      C1: { bold: true, numberFormat: 'currency_usd' },
+      F1: { italic: true },
+    },
+  };
+
+  // Multi-row fill down (Ctrl+D over C1:C4)
+  const filledDown = fillSheetRange(sheet, normalizeSelectionRange('C1', 'C4'), 'down');
+  assert.equal(filledDown.changed, true);
+  assert.equal(filledDown.cells.C2, '=A2*$B$1 + A$1 + $A2');
+  assert.equal(filledDown.cells.C3, '=A3*$B$1 + A$1 + $A3');
+  assert.equal(filledDown.cells.C4, '=A4*$B$1 + A$1 + $A4');
+  assert.equal(filledDown.styles.C4?.bold, true);
+  assert.equal(filledDown.styles.C4?.numberFormat, 'currency_usd');
+
+  // Single-row Ctrl+D fills from row above
+  const singleDown = fillSheetRange(sheet, normalizeSelectionRange('C2', 'C2'), 'down');
+  assert.equal(singleDown.changed, true);
+  assert.equal(singleDown.cells.C2, '=A2*$B$1 + A$1 + $A2');
+
+  // Multi-col fill right (Ctrl+R over F1:H1)
+  const filledRight = fillSheetRange(sheet, normalizeSelectionRange('F1', 'H1'), 'right');
+  assert.equal(filledRight.changed, true);
+  assert.equal(filledRight.cells.G1, '=SUM($D$1:E1)');
+  assert.equal(filledRight.cells.H1, '=SUM($D$1:F1)');
+  assert.equal(filledRight.styles.H1?.italic, true);
+
+  // Double-click fill handle detects contiguous adjacent column (B1:B4) down to row 4 (index 3)
+  const autoSheet: SpreadsheetSheet = {
+    ...sheet,
+    cells: {
+      ...sheet.cells,
+      B2: '200',
+      B3: '300',
+      B4: '400',
+    },
+  };
+  const autoEndRow = findAutoFillDownEndRow(autoSheet, normalizeSelectionRange('C1', 'C1'));
+  assert.equal(autoEndRow, 3);
+  const autoFilled = autoFillRangeDown(autoSheet, normalizeSelectionRange('C1', 'C1'), autoEndRow);
+  assert.equal(autoFilled.cells.C2, '=A2*$B$1 + A$1 + $A2');
+  assert.equal(autoFilled.cells.C3, '=A3*$B$1 + A$1 + $A3');
+  assert.equal(autoFilled.cells.C4, '=A4*$B$1 + A$1 + $A4');
+
+  // Numeric progression autofill (B1: 1, B2: 2 beside populated A1:A4 -> B3: 3, B4: 4)
+  const seriesSheet: SpreadsheetSheet = {
+    ...sheet,
+    cells: { ...sheet.cells, B1: '1', B2: '2' },
+  };
+  const seriesEnd = findAutoFillDownEndRow(seriesSheet, normalizeSelectionRange('B1', 'B2'));
+  assert.equal(seriesEnd, 3);
+  const seriesFilled = autoFillRangeDown(seriesSheet, normalizeSelectionRange('B1', 'B2'), seriesEnd);
+  assert.equal(seriesFilled.cells.B3, '3');
+  assert.equal(seriesFilled.cells.B4, '4');
+});
+
+test('cycleFormulaReferenceAtCursor cycles A1 -> $A$1 -> A$1 -> $A1 and supports cross-sheet refs', () => {
+  const f1 = '=SUM(A10:B12)';
+  const s1 = cycleFormulaReferenceAtCursor(f1, 6, 6); // inside A10
+  assert.ok(s1);
+  assert.equal(s1.nextFormula, '=SUM($A$10:B12)');
+
+  const s2 = cycleFormulaReferenceAtCursor(s1.nextFormula, 6, 6);
+  assert.ok(s2);
+  assert.equal(s2.nextFormula, '=SUM(A$10:B12)');
+
+  const s3 = cycleFormulaReferenceAtCursor(s2.nextFormula, 6, 6);
+  assert.ok(s3);
+  assert.equal(s3.nextFormula, '=SUM($A10:B12)');
+
+  const s4 = cycleFormulaReferenceAtCursor(s3.nextFormula, 6, 6);
+  assert.ok(s4);
+  assert.equal(s4.nextFormula, '=SUM(A10:B12)');
+
+  // Cross-sheet range selection cycles both endpoints without breaking sheet prefix
+  const cross = "='Sheet 1'!A10:B12";
+  const crossCycled = cycleFormulaReferenceAtCursor(cross, 11, cross.length);
+  assert.ok(crossCycled);
+  assert.equal(crossCycled.nextFormula, "='Sheet 1'!$A$10:$B$12");
+
+  // String literals & function names are ignored
+  assert.equal(cycleFormulaReferenceAtCursor('="A10"', 3, 3), null);
+});
+
+test('clearRangeContents preserves cell formatting, renameSheetReferencesInFormula updates cross-sheet refs, and findCtrlArrowTarget jumps blocks', () => {
+  const sheet: SpreadsheetSheet = {
+    id: 's1',
+    name: 'Test',
+    rows: 20,
+    cols: 10,
+    cells: {
+      A1: 'Keep',
+      B2: 'ClearMe',
+      C2: '100',
+      A2: 'v1',
+      A3: 'v2',
+      A6: 'afterGap',
+    },
+    styles: {
+      B2: { bold: true, bg: '#fef08a' },
+      C2: { numberFormat: 'currency_eur' },
+    },
+  };
+
+  const cleared = clearRangeContents(sheet, normalizeSelectionRange('B2', 'C2'));
+  assert.equal(cleared.cells.A1, 'Keep');
+  assert.equal(cleared.cells.B2, undefined);
+  assert.equal(cleared.cells.C2, undefined);
+  // Styles remain untouched on the original sheet object
+  assert.equal(sheet.styles.B2?.bold, true);
+  assert.equal(sheet.styles.C2?.numberFormat, 'currency_eur');
+
+  // Sheet rename preserves "$" locks, handles spaces/apostrophes, and ignores quoted text
+  assert.equal(
+    renameSheetReferencesInFormula('=SUM(Hoja1!$A$10:$B$12) + "Hoja1!A1"', 'Hoja1', 'Ventas Q4'),
+    '=SUM(\'Ventas Q4\'!$A$10:$B$12) + "Hoja1!A1"'
+  );
+  assert.equal(
+    renameSheetReferencesInFormula("='Ventas Q4'!$A$10 + 'ventas q4'!B2", 'Ventas Q4', "O'Brien"),
+    "='O''Brien'!$A$10 + 'O''Brien'!B2"
+  );
+  assert.equal(
+    renameSheetReferencesInFormula("='O''Brien'!C3", "O'Brien", 'Resumen'),
+    '=Resumen!C3'
+  );
+
+  // Ctrl+Arrow navigation jumps contiguous blocks and empty gaps cleanly
+  assert.deepEqual(findCtrlArrowTarget(sheet.cells, 0, 0, 1, 0, 20, 10), { r: 2, c: 0 });
+  assert.deepEqual(findCtrlArrowTarget(sheet.cells, 2, 0, 1, 0, 20, 10), { r: 5, c: 0 });
+  assert.deepEqual(findCtrlArrowTarget(sheet.cells, 5, 0, 1, 0, 20, 10), { r: 19, c: 0 });
+  assert.deepEqual(findCtrlArrowTarget(sheet.cells, 5, 0, -1, 0, 20, 10), { r: 2, c: 0 });
+});
