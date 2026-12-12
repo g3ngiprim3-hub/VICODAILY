@@ -2811,7 +2811,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       className={
         fullscreen
           ? 'fixed inset-0 z-[105] p-3 sm:p-5 overflow-hidden vico-glass-strong flex flex-col gap-2.5'
-          : 'vico-glass rounded-2xl p-3.5 sm:p-5 flex flex-col gap-2.5 h-[clamp(420px,calc(100dvh-20.5rem),760px)] overflow-x-clip print:h-auto print:max-h-none print:overflow-visible'
+          : 'vico-glass rounded-2xl p-4 sm:p-5 flex flex-col gap-3 h-[calc(100vh-11rem)] min-h-[520px] max-h-[820px] overflow-hidden print:h-auto print:max-h-none print:overflow-visible'
       }
     >
       {/* Top Header & Complete Exports */}
@@ -3974,7 +3974,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         <div
           role="status"
           data-testid="sheet-loading-state"
-          className="no-print shrink-0 flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold"
+          className="no-print flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold"
           style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border-strong)' }}
         >
           <Loader2 className="w-4 h-4 text-sky-500 animate-spin shrink-0" />
@@ -3992,7 +3992,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         <div
           role="alert"
           data-testid="sheet-ui-error"
-          className="no-print shrink-0 flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-500 text-xs font-semibold"
+          className="no-print flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-500 text-xs font-semibold"
         >
           <span className="inline-flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -4013,7 +4013,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         <div
           role="status"
           data-testid="sheet-formula-error-banner"
-          className="no-print shrink-0 flex items-center justify-between gap-2 flex-wrap px-3 py-2 rounded-xl border border-rose-500/35 bg-rose-500/8 text-xs"
+          className="no-print flex items-center justify-between gap-2 flex-wrap px-3 py-2 rounded-xl border border-rose-500/35 bg-rose-500/8 text-xs"
         >
           <span className="inline-flex items-center gap-1.5 font-semibold text-rose-500">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -4044,7 +4044,7 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
       {!isLoading && !hasPopulatedCells && !(activeSheet.filterText || '').trim() && (
         <div
           data-testid="sheet-empty-state"
-          className="no-print shrink-0 flex items-center justify-between gap-3 flex-wrap px-3 py-2.5 rounded-xl border text-xs"
+          className="no-print flex items-center justify-between gap-3 flex-wrap px-3 py-2.5 rounded-xl border text-xs"
           style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
         >
           <span className="opacity-80">
@@ -4120,16 +4120,16 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
               applyTsvOrInternalPaste(txt);
             }
           }}
-          className={`overflow-auto rounded-xl border print:overflow-visible print:max-h-none print:h-auto ${
+          className={`overflow-auto rounded-xl border print:overflow-visible print:max-h-none ${
             floatingItemsCount > 0
               ? fullscreen
                 ? 'h-[48vh] min-h-[260px]'
-                : 'h-[clamp(220px,36dvh,400px)]'
-              : 'flex-1 min-h-[180px]'
+                : 'h-[360px] sm:h-[420px]'
+              : 'flex-1 min-h-0'
           }`}
           style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
         >
-          <div data-testid="sheet-grid-overlay-host" className="relative w-max min-w-full">
+          <div data-testid="sheet-grid-overlay-host" className="relative min-w-full">
             <table className="border-collapse w-full text-xs">
             <thead className="sticky top-0 z-20" style={{ background: 'var(--vico-surface-subtle)' }}>
               <tr>
@@ -5055,19 +5055,11 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         )}
       </div>
 
-      {/* Fixed Bottom Multi-Sheet Tabs Bar (Always visible above bottom dock without scrolling grid) */}
+      {/* Fixed Bottom Multi-Sheet Tabs Bar (Always visible without scrolling grid) */}
       <div
         data-testid="sheet-tabs-bar"
-        className={
-          fullscreen
-            ? 'no-print shrink-0 pt-2 border-t flex items-center gap-1.5 overflow-x-auto'
-            : 'no-print shrink-0 sticky bottom-[calc(env(safe-area-inset-bottom,0px)+82px)] z-30 -mx-1 px-2.5 py-2 rounded-xl border shadow-[0_-6px_20px_-8px_rgba(15,23,42,0.22)] backdrop-blur-md flex items-center gap-1.5 overflow-x-auto'
-        }
-        style={
-          fullscreen
-            ? { borderColor: 'var(--vico-border)' }
-            : { borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }
-        }
+        className="no-print shrink-0 pt-2 border-t flex items-center gap-1.5 overflow-x-auto"
+        style={{ borderColor: 'var(--vico-border)' }}
       >
         {currentDoc.sheets.map((s) => {
           const active = s.id === activeSheet.id;
