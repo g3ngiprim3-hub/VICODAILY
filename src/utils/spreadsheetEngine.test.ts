@@ -491,4 +491,328 @@ test('VLOOKUP & full formulas handle semicolons, Spanish aliases, full column/ro
   assert.deepEqual(errs.map((e) => [e.cellRef, e.error]), [['D2', '#DIV/0!']]);
 });
 
+test('Cross-sheet formulas: standard Excel syntax, quoted/case-insensitive names, VLOOKUP, aggregates, chaining, errors, and recalculation', () => {
+  const yearSheet: SpreadsheetSheet = {
+    id: 'sh-year',
+    name: 'year',
+    rows: 101,
+    cols: 10,
+    cells: {
+      A1: 'SKU',
+      B1: 'Category',
+      C1: 'Revenue',
+      D1: 'Cost',
+      A2: 'PRO-100',
+      B2: 'Cloud',
+      C2: '250',
+      D2: '100',
+      A3: 'PRO-200',
+      B3: 'Cloud',
+      C3: '450',
+      D3: '200',
+      A4: 'STD-050',
+      B4: 'Starter',
+      C4: '101',
+      D4: '40',
+      E2: '=C2-D2', // Chained formula on source sheet: 150
+    },
+    styles: {},
+  };
+
+  const spaceSheet: SpreadsheetSheet = {
+    id: 'sh-hoja1',
+    name: 'Hoja 1',
+    rows: 101,
+    cols: 10,
+    cells: {
+      A1: 'Region',
+      B1: 'Bonus',
+      A2: 'EMEA',
+      B2: '75',
+      A3: 'AMER',
+      B3: '125',
+      C2: '=year!C2', // Same-coordinate non-cyclic ref across sheets
+    },
+    styles: {},
+  };
+
+  const obrienSheet: SpreadsheetSheet = {
+    id: 'sh-obrien',
+    name: "O'Brien",
+    rows: 101,
+    cols: 10,
+    cells: {
+      A1: '99',
+    },
+    styles: {},
+  };
+
+  const numericSheet: SpreadsheetSheet = {
+    id: 'sh-2026',
+    name: 'Hoja1',
+    rows: 101,
+    cols: 10,
+    cells: {
+      B2: '42',
+    },
+    styles: {},
+  };
+
+  const summarySheet: SpreadsheetSheet = {
+    id: 'sh-summary',
+    name: 'Summary',
+    rows: 101,
+    cols: 10,
+    cells: {
+      A2: 'PRO-200',
+      B2: '=VLOOKUP(A2,year!A2:D4,3,FALSE)',
+      B3: '=VLOOKUP(A2,YEAR!A2:D4,4,FALSE)',
+      B4: '=BUSCARV("PRO-100",year!$A$2:$D$4,3,FALSO)',
+      C2: '=year!C2',
+      C3: '=YEAR!c2 + Hoja1!B2',
+      C4: "='Hoja 1'!B2 + 'hoja 1'!B3",
+      C5: "='O''Brien'!A1",
+      D2: '=SUM(year!C2:C4)',
+      D3: '=AVERAGE(year!C2:C4)',
+      D4: '=COUNT(year!C2:C4)',
+      D5: '=SUMIF(year!B2:B4,"Cloud",year!C2:C4)',
+      D6: '=SUMIF(year!D2:D4,">=100")',
+      D7: '=ROUND(AVERAGE(year!D2:D4),2)',
+      D8: '=MIN(year!D2:D4)',
+      D9: '=MAX(year!D2:D4)',
+      D10: '=IF(year!C3>400, year!C3-year!D3, 0)',
+      E2: '=year!E2', // Chained cross-sheet formula
+      E3: "='Hoja 1'!C2", // Summary -> Hoja 1 -> year!C2
+      E4: '=SUM(year!D:D)',
+      E5: '=SUM(year!2:3)',
+      E6: '=INDEX(year!A2:D4,2,3)',
+      E7: '=MATCH("STD-050",year!A2:A4,0)',
+      E8: '=XLOOKUP("PRO-100",year!A2:A4,year!C2:C4,0)',
+      E9: '=HLOOKUP("Cost",year!A1:D4,3,FALSE)',
+      F2: '=NoExiste!B2',
+      F3: '=VLOOKUP(A2,NoExiste!A2:D4,3,FALSE)',
+      F4: '=SUM(NoExiste!B2:B4)',
+      F5: '=IFERROR(NoExiste!B2,"Fallback")',
+      F6: '=VLOOKUP("MISSING",year!A2:D4,3,FALSE)',
+      F7: '=VLOOKUP(A2,year!A2:D4,9,FALSE)',
+      F8: '=VLOOKUP(A2,year!A2:Hoja1!D4,3,FALSE)',
+    },
+    styles: {},
+  };
+
+  const sheets = [yearSheet, spaceSheet, obrienSheet, numericSheet, summarySheet];
+  const opts = (currentCell?: string) => ({
+    sheets,
+    currentSheetId: summarySheet.id,
+    currentSheetName: summarySheet.name,
+    currentCell,
+    maxRows: summarySheet.rows,
+    maxCols: summarySheet.cols,
+  });
+
+  // VLOOKUP & BUSCARV across sheets (case-insensitive)
+  assert.equal(evaluateSheetCell(summarySheet.cells.B2, summarySheet.cells, undefined, undefined, opts('B2')), '450');
+  assert.equal(evaluateSheetCell(summarySheet.cells.B3, summarySheet.cells, undefined, undefined, opts('B3')), '200');
+  assert.equal(evaluateSheetCell(summarySheet.cells.B4, summarySheet.cells, undefined, undefined, opts('B4')), '250');
+
+  // Direct refs, case-insensitive names, single-quoted names with spaces & escaped apostrophes, alphanumeric sheet names
+  assert.equal(evaluateSheetCell(summarySheet.cells.C2, summarySheet.cells, undefined, undefined, opts('C2')), '250');
+  assert.equal(evaluateSheetCell(summarySheet.cells.C3, summarySheet.cells, undefined, undefined, opts('C3')), '292');
+  assert.equal(evaluateSheetCell(summarySheet.cells.C4, summarySheet.cells, undefined, undefined, opts('C4')), '200');
+  assert.equal(evaluateSheetCell(summarySheet.cells.C5, summarySheet.cells, undefined, undefined, opts('C5')), '99');
+
+  // SUM, AVERAGE, COUNT, SUMIF, ROUND, MIN, MAX, IF across sheets
+  assert.equal(evaluateSheetCell(summarySheet.cells.D2, summarySheet.cells, undefined, undefined, opts('D2')), '801');
+  assert.equal(evaluateSheetCell(summarySheet.cells.D3, summarySheet.cells, undefined, undefined, opts('D3')), '267');
+  assert.equal(evaluateSheetCell(summarySheet.cells.D4, summarySheet.cells, undefined, undefined, opts('D4')), '3');
+  assert.equal(evaluateSheetCell(summarySheet.cells.D5, summarySheet.cells, undefined, undefined, opts('D5')), '700');
+  assert.equal(evaluateSheetCell(summarySheet.cells.D6, summarySheet.cells, undefined, undefined, opts('D6')), '300');
+  assert.equal(evaluateSheetCell(summarySheet.cells.D7, summarySheet.cells, undefined, undefined, opts('D7')), '113.33');
+  assert.equal(evaluateSheetCell(summarySheet.cells.D8, summarySheet.cells, undefined, undefined, opts('D8')), '40');
+  assert.equal(evaluateSheetCell(summarySheet.cells.D9, summarySheet.cells, undefined, undefined, opts('D9')), '200');
+  assert.equal(evaluateSheetCell(summarySheet.cells.D10, summarySheet.cells, undefined, undefined, opts('D10')), '250');
+
+  // Chained cross-sheet formulas, same-coordinate cross-sheet refs, column/row ranges & additional lookup functions
+  assert.equal(evaluateSheetCell(summarySheet.cells.E2, summarySheet.cells, undefined, undefined, opts('E2')), '150');
+  assert.equal(evaluateSheetCell(summarySheet.cells.E3, summarySheet.cells, undefined, undefined, opts('E3')), '250');
+  assert.equal(
+    evaluateSheetCell(spaceSheet.cells.C2, spaceSheet.cells, undefined, undefined, {
+      sheets,
+      currentSheetId: spaceSheet.id,
+      currentSheetName: spaceSheet.name,
+      currentCell: 'C2',
+    }),
+    '250'
+  );
+  assert.equal(evaluateSheetCell(summarySheet.cells.E4, summarySheet.cells, undefined, undefined, opts('E4')), '340');
+  assert.equal(evaluateSheetCell(summarySheet.cells.E5, summarySheet.cells, undefined, undefined, opts('E5')), '1150');
+  assert.equal(evaluateSheetCell(summarySheet.cells.E6, summarySheet.cells, undefined, undefined, opts('E6')), '450');
+  assert.equal(evaluateSheetCell(summarySheet.cells.E7, summarySheet.cells, undefined, undefined, opts('E7')), '3');
+  assert.equal(evaluateSheetCell(summarySheet.cells.E8, summarySheet.cells, undefined, undefined, opts('E8')), '250');
+  assert.equal(evaluateSheetCell(summarySheet.cells.E9, summarySheet.cells, undefined, undefined, opts('E9')), '200');
+
+  // Missing sheet -> #REF!, catchable by IFERROR
+  assert.equal(evaluateSheetCell(summarySheet.cells.F2, summarySheet.cells, undefined, undefined, opts('F2')), '#REF!');
+  assert.equal(evaluateSheetCell(summarySheet.cells.F3, summarySheet.cells, undefined, undefined, opts('F3')), '#REF!');
+  assert.equal(evaluateSheetCell(summarySheet.cells.F4, summarySheet.cells, undefined, undefined, opts('F4')), '#REF!');
+  assert.equal(evaluateSheetCell(summarySheet.cells.F5, summarySheet.cells, undefined, undefined, opts('F5')), 'Fallback');
+  assert.equal(evaluateSheetCell(summarySheet.cells.F6, summarySheet.cells, undefined, undefined, opts('F6')), '#N/A');
+  assert.equal(evaluateSheetCell(summarySheet.cells.F7, summarySheet.cells, undefined, undefined, opts('F7')), '#REF!');
+  assert.equal(evaluateSheetCell(summarySheet.cells.F8, summarySheet.cells, undefined, undefined, opts('F8')), '#REF!');
+  assert.equal(evaluateSheetCell('=SUM(year!D:year!D)', summarySheet.cells, undefined, undefined, opts('E10')), '340');
+  assert.equal(evaluateSheetCell('=SUM(year!2:year!3)', summarySheet.cells, undefined, undefined, opts('E11')), '1150');
+  assert.equal(evaluateSheetCell('=IFERROR(year!A2:Hoja1!D4,"Fallback")', summarySheet.cells, undefined, undefined, opts('F9')), 'Fallback');
+
+  // Diagnostics only flag genuine error formulas, not valid cross-sheet refs
+  const crossDiags = collectSheetFormulaErrors(summarySheet.cells, undefined, {
+    sheets,
+    currentSheetId: summarySheet.id,
+    currentSheetName: summarySheet.name,
+    maxRows: summarySheet.rows,
+    maxCols: summarySheet.cols,
+  });
+  assert.deepEqual(
+    crossDiags.map((d) => [d.cellRef, d.error]),
+    [
+      ['F2', '#REF!'],
+      ['F3', '#REF!'],
+      ['F4', '#REF!'],
+      ['F6', '#N/A'],
+      ['F7', '#REF!'],
+      ['F8', '#REF!'],
+    ]
+  );
+
+  // True cross-sheet circular reference returns #CYCLE!
+  const cycleA: SpreadsheetSheet = { id: 'ca', name: 'Alpha', rows: 20, cols: 5, cells: { A1: '=Beta!A1+1' }, styles: {} };
+  const cycleB: SpreadsheetSheet = { id: 'cb', name: 'Beta', rows: 20, cols: 5, cells: { A1: '=Alpha!A1+1' }, styles: {} };
+  assert.equal(
+    evaluateSheetCell(cycleA.cells.A1, cycleA.cells, undefined, undefined, {
+      sheets: [cycleA, cycleB],
+      currentSheetId: cycleA.id,
+      currentSheetName: cycleA.name,
+      currentCell: 'A1',
+    }),
+    '#CYCLE!'
+  );
+
+  // Automatic recalculation when source sheet cell mutates
+  const updatedYear: SpreadsheetSheet = {
+    ...yearSheet,
+    cells: {
+      ...yearSheet.cells,
+      C3: '999',
+      D3: '100',
+    },
+  };
+  const updatedSheets = [updatedYear, spaceSheet, obrienSheet, numericSheet, summarySheet];
+  assert.equal(
+    evaluateSheetCell(summarySheet.cells.B2, summarySheet.cells, undefined, undefined, {
+      sheets: updatedSheets,
+      currentSheetId: summarySheet.id,
+      currentSheetName: summarySheet.name,
+      currentCell: 'B2',
+    }),
+    '999'
+  );
+  assert.equal(
+    evaluateSheetCell(summarySheet.cells.D2, summarySheet.cells, undefined, undefined, {
+      sheets: updatedSheets,
+      currentSheetId: summarySheet.id,
+      currentSheetName: summarySheet.name,
+      currentCell: 'D2',
+    }),
+    '1350'
+  );
+
+  // Moving a local range preserves cross-sheet references untouched while shifting local lookup keys
+  const movedSummary = applyRangeOperation(summarySheet, normalizeSelectionRange('A2', 'B2'), 'A10', 'move');
+  assert.equal(movedSummary.cells.A10, 'PRO-200');
+  assert.equal(movedSummary.cells.B10, '=VLOOKUP(A10,year!A2:D4,3,FALSE)');
+
+  // Sorting a sheet whose sort column uses cross-sheet formulas evaluates cross-sheet values properly
+  const sortable: SpreadsheetSheet = {
+    id: 'sh-sort',
+    name: 'SortCross',
+    rows: 20,
+    cols: 4,
+    cells: {
+      A1: 'Label',
+      B1: 'Value',
+      A2: 'Low',
+      B2: '=year!C4', // 100
+      A3: 'High',
+      B3: '=year!C3', // 450.544
+    },
+    styles: {},
+  };
+  const sortedDesc = sortSheetByColumn(sortable, 1, 'desc', 1, sheets);
+  assert.equal(sortedDesc.A2, 'High');
+  assert.equal(sortedDesc.A3, 'Low');
+
+  // Quoted sheet name with spaces inside VLOOKUP + multi-sheet cascading recalculation
+  const quotedTable: SpreadsheetSheet = {
+    id: 'sh-q',
+    name: 'Hoja 1',
+    rows: 20,
+    cols: 5,
+    cells: {
+      A1: 'Region',
+      B1: 'Units',
+      C1: 'Revenue',
+      A2: 'EMEA',
+      B2: '10',
+      C2: '=year!C2', // 250
+      A3: 'AMER',
+      B3: '20',
+      C3: '=year!C3+50', // 500
+    },
+    styles: {},
+  };
+  const rollupSheet: SpreadsheetSheet = {
+    id: 'sh-roll',
+    name: 'Rollup',
+    rows: 20,
+    cols: 5,
+    cells: {
+      A2: 'AMER',
+      B2: "=VLOOKUP(A2,'Hoja 1'!A2:C3,3,FALSE)", // 500
+      C2: '=B2*2', // 1000
+    },
+    styles: {},
+  };
+  const execSheet: SpreadsheetSheet = {
+    id: 'sh-exec',
+    name: 'Exec',
+    rows: 20,
+    cols: 5,
+    cells: {
+      A1: '=Rollup!C2 + SUM(\'Hoja 1\'!B2:B3)', // 1000 + 30 = 1030
+    },
+    styles: {},
+  };
+  assert.equal(
+    evaluateSheetCell(execSheet.cells.A1, execSheet.cells, undefined, undefined, {
+      sheets: [yearSheet, quotedTable, rollupSheet, execSheet],
+      currentSheetId: execSheet.id,
+      currentSheetName: execSheet.name,
+      currentCell: 'A1',
+    }),
+    '1030'
+  );
+  const mutatedRootYear: SpreadsheetSheet = {
+    ...yearSheet,
+    cells: { ...yearSheet.cells, C3: '600' },
+  };
+  assert.equal(
+    evaluateSheetCell(execSheet.cells.A1, execSheet.cells, undefined, undefined, {
+      sheets: [mutatedRootYear, quotedTable, rollupSheet, execSheet],
+      currentSheetId: execSheet.id,
+      currentSheetName: execSheet.name,
+      currentCell: 'A1',
+    }),
+    '1330'
+  );
+});
+
 

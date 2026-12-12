@@ -335,6 +335,7 @@ type Token =
   | { type: 'string'; value: string }
   | { type: 'boolean'; value: boolean }
   | { type: 'error'; code: SpreadsheetErrorCode }
+  | { type: 'sheetPrefix'; name: string }
   | { type: 'cell'; raw: string }
   | { type: 'colRange'; startCol: string; endCol: string }
   | { type: 'rowRange'; startRow: string; endRow: string }
@@ -376,7 +377,7 @@ function tokenizeFormula(input: string): Token[] | SpreadsheetErrorCode {
       continue;
     }
 
-    // String literal "..." (Excel-style "" escaping), '...', or smart quotes “...” / ‘...’
+    // String literal "..." (Excel-style "" escaping), '...' (or quoted sheet name 'Hoja 1'!...), or smart quotes “...” / ‘...’
     if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
       const openQuote = ch;
       const closeQuote = ch === '“' ? '”' : ch === '‘' ? '’' : ch;
@@ -403,6 +404,15 @@ function tokenizeFormula(input: string): Token[] | SpreadsheetErrorCode {
         str += input[i++];
       }
       if (!closed) return '#ERR';
+      if (openQuote === "'" || openQuote === '‘') {
+        let lookahead = i;
+        while (lookahead < len && /\s/.test(input[lookahead])) lookahead++;
+        if (lookahead < len && input[lookahead] === '!' && input[lookahead + 1] !== '=') {
+          tokens.push({ type: 'sheetPrefix', name: str });
+          i = lookahead + 1;
+          continue;
+        }
+      }
       tokens.push({ type: 'string', value: str });
       continue;
     }
@@ -451,6 +461,18 @@ function tokenizeFormula(input: string): Token[] | SpreadsheetErrorCode {
       tokens.push({ type: 'op', op: ch });
       i++;
       continue;
+    }
+
+    // Unquoted cross-sheet prefix e.g. year!B2, Hoja1!A2:D4, 2026!C3 (must not match !=)
+    if (/[A-Za-z0-9_\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]/.test(ch)) {
+      const sheetPrefixMatch = /^([A-Za-z0-9_.\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]+)\s*!(?!=)/.exec(
+        input.slice(i)
+      );
+      if (sheetPrefixMatch) {
+        tokens.push({ type: 'sheetPrefix', name: sheetPrefixMatch[1] });
+        i += sheetPrefixMatch[0].length;
+        continue;
+      }
     }
 
     // Number literal (including .5 or 1.23e-4)
@@ -511,10 +533,10 @@ function tokenizeFormula(input: string): Token[] | SpreadsheetErrorCode {
 
 type ExprNode =
   | { kind: 'literal'; val: CellVal }
-  | { kind: 'cell'; raw: string }
-  | { kind: 'range'; startRaw: string; endRaw: string }
-  | { kind: 'colRange'; startCol: string; endCol: string }
-  | { kind: 'rowRange'; startRow: string; endRow: string }
+  | { kind: 'cell'; raw: string; sheet?: string }
+  | { kind: 'range'; startRaw: string; endRaw: string; sheet?: string }
+  | { kind: 'colRange'; startCol: string; endCol: string; sheet?: string }
+  | { kind: 'rowRange'; startRow: string; endRow: string; sheet?: string }
   | { kind: 'unary'; op: '+' | '-' | '%'; expr: ExprNode }
   | { kind: 'binary'; op: string; left: ExprNode; right: ExprNode }
   | { kind: 'call'; name: string; args: ExprNode[] };
@@ -667,6 +689,87 @@ class FormulaParser {
       this.consume();
       return { kind: 'literal', val: { kind: 'error', code: tok.code } };
     }
+    if (tok.type === 'sheetPrefix') {
+      this.consume();
+      const sheet = tok.name;
+      const next = this.peek();
+      if (!next) return { kind: 'literal', val: makeError('#REF!') };
+      if (next.type === 'cell') {
+        this.consume();
+        if (this.peek()?.type === 'colon') {
+          this.consume();
+          let mismatchedSheet = false;
+          if (this.peek()?.type === 'sheetPrefix') {
+            const endSheet = this.consume() as { type: 'sheetPrefix'; name: string };
+            if (endSheet.name.trim().toLowerCase() !== sheet.trim().toLowerCase()) {
+              mismatchedSheet = true;
+            }
+          }
+          const endTok = this.consume();
+          if (!endTok || endTok.type !== 'cell' || mismatchedSheet) {
+            return { kind: 'literal', val: makeError('#REF!') };
+          }
+          return { kind: 'range', sheet, startRaw: next.raw, endRaw: endTok.raw };
+        }
+        return { kind: 'cell', sheet, raw: next.raw };
+      }
+      if (next.type === 'colRange') {
+        this.consume();
+        return { kind: 'colRange', sheet, startCol: next.startCol, endCol: next.endCol };
+      }
+      if (next.type === 'rowRange') {
+        this.consume();
+        return { kind: 'rowRange', sheet, startRow: next.startRow, endRow: next.endRow };
+      }
+      if (
+        next.type === 'ident' &&
+        /^[A-Za-z]{1,3}$/.test(next.name) &&
+        this.peek(1)?.type === 'colon' &&
+        this.peek(2)?.type === 'sheetPrefix'
+      ) {
+        this.consume(); // startCol ident
+        this.consume(); // ':'
+        const endSheet = this.consume() as { type: 'sheetPrefix'; name: string };
+        const endColTok = this.consume();
+        if (
+          endSheet.name.trim().toLowerCase() !== sheet.trim().toLowerCase() ||
+          !endColTok ||
+          endColTok.type !== 'ident' ||
+          !/^[A-Za-z]{1,3}$/.test(endColTok.name)
+        ) {
+          return { kind: 'literal', val: makeError('#REF!') };
+        }
+        return { kind: 'colRange', sheet, startCol: next.name, endCol: endColTok.name };
+      }
+      if (
+        next.type === 'number' &&
+        Number.isInteger(next.value) &&
+        next.value >= 1 &&
+        this.peek(1)?.type === 'colon'
+      ) {
+        const hasEndSheet = this.peek(2)?.type === 'sheetPrefix';
+        const endNumTok = this.peek(hasEndSheet ? 3 : 2);
+        if (
+          endNumTok?.type === 'number' &&
+          Number.isInteger(endNumTok.value) &&
+          endNumTok.value >= 1
+        ) {
+          this.consume(); // startRow
+          this.consume(); // ':'
+          let mismatchedSheet = false;
+          if (hasEndSheet) {
+            const endSheet = this.consume() as { type: 'sheetPrefix'; name: string };
+            if (endSheet.name.trim().toLowerCase() !== sheet.trim().toLowerCase()) {
+              mismatchedSheet = true;
+            }
+          }
+          const endTok = this.consume() as { type: 'number'; value: number };
+          if (mismatchedSheet) return { kind: 'literal', val: makeError('#REF!') };
+          return { kind: 'rowRange', sheet, startRow: String(next.value), endRow: String(endTok.value) };
+        }
+      }
+      return { kind: 'literal', val: makeError('#REF!') };
+    }
     if (tok.type === 'colRange') {
       this.consume();
       return { kind: 'colRange', startCol: tok.startCol, endCol: tok.endCol };
@@ -734,6 +837,9 @@ export interface EvaluateCellOptions {
   maxRows?: number;
   maxCols?: number;
   currentCell?: string;
+  sheets?: SpreadsheetSheet[];
+  currentSheetId?: string;
+  currentSheetName?: string;
 }
 
 interface RangeMatrix {
@@ -741,7 +847,16 @@ interface RangeMatrix {
   cols: number;
   startRow: number;
   startCol: number;
+  sheet?: string;
   values: CellVal[][];
+}
+
+function findSheetByName(sheets: SpreadsheetSheet[], rawName: string): SpreadsheetSheet | undefined {
+  const exactLower = rawName.toLowerCase();
+  const exact = sheets.find((s) => typeof s.name === 'string' && s.name.toLowerCase() === exactLower);
+  if (exact) return exact;
+  const trimmedLower = rawName.trim().toLowerCase();
+  return sheets.find((s) => typeof s.name === 'string' && s.name.trim().toLowerCase() === trimmedLower);
 }
 
 function parseFlexibleDate(val: CellVal): Date | null {
@@ -1044,59 +1159,138 @@ export function evaluateSheetCell(
   const safeCells: Record<string, string> = cells && typeof cells === 'object' ? cells : {};
   const maxRows = options?.maxRows ?? MAX_SPREADSHEET_ROWS;
   const maxCols = options?.maxCols ?? MAX_SPREADSHEET_COLS;
+  const allSheets = Array.isArray(options?.sheets) ? options.sheets : undefined;
+
+  const currentSheetObj = allSheets
+    ? (options?.currentSheetId
+        ? allSheets.find((s) => s.id === options.currentSheetId)
+        : undefined) ||
+      (options?.currentSheetName
+        ? findSheetByName(allSheets, options.currentSheetName)
+        : undefined) ||
+      allSheets.find((s) => s.cells === safeCells)
+    : undefined;
+
+  const currentCtxKey = currentSheetObj
+    ? currentSheetObj.id
+      ? `id:${currentSheetObj.id}`
+      : `name:${currentSheetObj.name.trim().toLowerCase()}`
+    : options?.currentSheetId
+    ? `id:${options.currentSheetId}`
+    : options?.currentSheetName
+    ? `name:${options.currentSheetName.trim().toLowerCase()}`
+    : '';
+
+  interface SheetEvalContext {
+    key: string;
+    cells: Record<string, string>;
+    maxRows: number;
+    maxCols: number;
+    sheetObj?: SpreadsheetSheet;
+  }
+
+  const currentCtx: SheetEvalContext = {
+    key: currentCtxKey,
+    cells: safeCells,
+    maxRows,
+    maxCols,
+    sheetObj: currentSheetObj,
+  };
+
+  const resolveSheetContext = (sheetName?: string): SheetEvalContext | SpreadsheetErrorCode => {
+    if (!sheetName) return currentCtx;
+    if (
+      options?.currentSheetName &&
+      sheetName.trim().toLowerCase() === options.currentSheetName.trim().toLowerCase()
+    ) {
+      return currentCtx;
+    }
+    if (!allSheets) return '#REF!';
+    const target = findSheetByName(allSheets, sheetName);
+    if (!target) return '#REF!';
+    if ((currentSheetObj && target.id === currentSheetObj.id) || target.cells === safeCells) {
+      return currentCtx;
+    }
+    const targetCells = target.cells && typeof target.cells === 'object' ? target.cells : {};
+    const targetMaxRows =
+      typeof target.rows === 'number' && target.rows > 0 ? target.rows : MAX_SPREADSHEET_ROWS;
+    const targetMaxCols =
+      typeof target.cols === 'number' && target.cols > 0 ? target.cols : MAX_SPREADSHEET_COLS;
+    const targetKey = target.id ? `id:${target.id}` : `name:${target.name.trim().toLowerCase()}`;
+    return {
+      key: targetKey,
+      cells: targetCells,
+      maxRows: targetMaxRows,
+      maxCols: targetMaxCols,
+      sheetObj: target,
+    };
+  };
+
   const rootVisited = new Set(visited);
   if (options?.currentCell) {
     const curParts = parseCellRefParts(options.currentCell);
-    if (curParts) rootVisited.add(curParts.canonical);
+    if (curParts) {
+      rootVisited.add(currentCtx.key ? `${currentCtx.key}!${curParts.canonical}` : curParts.canonical);
+    }
   }
 
-  const readRawCell = (canonicalKey: string): string => {
-    const val = safeCells[canonicalKey] ?? safeCells[canonicalKey.toLowerCase()];
+  const readRawCellFrom = (targetCells: Record<string, string>, canonicalKey: string): string => {
+    const val = targetCells[canonicalKey] ?? targetCells[canonicalKey.toLowerCase()];
     if (val === undefined || val === null) return '';
     if (typeof val === 'string') return val;
     if (typeof val === 'number' || typeof val === 'boolean') return String(val);
     return '';
   };
 
-  const resolveCellVal = (cellRefRaw: string, branchVisited: Set<string>): CellVal => {
+  const resolveCellVal = (
+    cellRefRaw: string,
+    branchVisited: Set<string>,
+    sheetName?: string
+  ): CellVal => {
+    const ctx = resolveSheetContext(sheetName);
+    if (typeof ctx === 'string') return makeError(ctx);
     const parts = parseCellRefParts(cellRefRaw);
     if (!parts) return makeError('#REF!');
-    if (parts.r >= maxRows || parts.c >= maxCols) return makeError('#REF!');
+    if (parts.r >= ctx.maxRows || parts.c >= ctx.maxCols) return makeError('#REF!');
     const key = parts.canonical;
-    if (branchVisited.has(key)) return makeError('#CYCLE!');
-    const cellRaw = readRawCell(key);
+    const visitKey = ctx.key ? `${ctx.key}!${key}` : key;
+    if (branchVisited.has(visitKey)) return makeError('#CYCLE!');
+    const cellRaw = readRawCellFrom(ctx.cells, key);
     if (cellRaw === '') return { kind: 'empty' };
     if (!cellRaw.startsWith('=')) {
       return rawStringToCellVal(cellRaw);
     }
     const subVisited = new Set(branchVisited);
-    subVisited.add(key);
-    const evaluated = evaluateSheetCell(cellRaw, safeCells, subVisited, aiOverrides, {
-      maxRows,
-      maxCols,
+    subVisited.add(visitKey);
+    const evaluated = evaluateSheetCell(cellRaw, ctx.cells, subVisited, aiOverrides, {
+      maxRows: ctx.maxRows,
+      maxCols: ctx.maxCols,
       currentCell: key,
+      sheets: allSheets,
+      currentSheetId: ctx.sheetObj?.id ?? (sheetName ? undefined : options?.currentSheetId),
+      currentSheetName: ctx.sheetObj?.name ?? sheetName ?? options?.currentSheetName,
     });
     return rawStringToCellVal(evaluated);
   };
 
-  const getPopulatedMaxRowForCols = (cMin: number, cMax: number): number => {
+  const getPopulatedMaxRowForCols = (ctx: SheetEvalContext, cMin: number, cMax: number): number => {
     let maxR = -1;
-    for (const k of Object.keys(safeCells)) {
-      if (readRawCell(k.toUpperCase()) === '') continue;
+    for (const k of Object.keys(ctx.cells)) {
+      if (readRawCellFrom(ctx.cells, k.toUpperCase()) === '') continue;
       const p = parseCellRefParts(k);
-      if (p && p.c >= cMin && p.c <= cMax && p.r < maxRows) {
+      if (p && p.c >= cMin && p.c <= cMax && p.r < ctx.maxRows) {
         if (p.r > maxR) maxR = p.r;
       }
     }
     return Math.max(0, maxR);
   };
 
-  const getPopulatedMaxColForRows = (rMin: number, rMax: number): number => {
+  const getPopulatedMaxColForRows = (ctx: SheetEvalContext, rMin: number, rMax: number): number => {
     let maxC = -1;
-    for (const k of Object.keys(safeCells)) {
-      if (readRawCell(k.toUpperCase()) === '') continue;
+    for (const k of Object.keys(ctx.cells)) {
+      if (readRawCellFrom(ctx.cells, k.toUpperCase()) === '') continue;
       const p = parseCellRefParts(k);
-      if (p && p.r >= rMin && p.r <= rMax && p.c < maxCols) {
+      if (p && p.r >= rMin && p.r <= rMax && p.c < ctx.maxCols) {
         if (p.c > maxC) maxC = p.c;
       }
     }
@@ -1108,17 +1302,21 @@ export function evaluateSheetCell(
     let maxRowEndCol: number | undefined;
     for (const n of nodes) {
       if (n.kind === 'colRange') {
+        const ctx = resolveSheetContext(n.sheet);
+        if (typeof ctx === 'string') continue;
         const c1 = colStrToIndex(n.startCol);
         const c2 = colStrToIndex(n.endCol);
-        if (c1 !== null && c2 !== null && c1 < maxCols && c2 < maxCols) {
-          const rMax = getPopulatedMaxRowForCols(Math.min(c1, c2), Math.max(c1, c2));
+        if (c1 !== null && c2 !== null && c1 < ctx.maxCols && c2 < ctx.maxCols) {
+          const rMax = getPopulatedMaxRowForCols(ctx, Math.min(c1, c2), Math.max(c1, c2));
           maxColEndRow = maxColEndRow === undefined ? rMax : Math.max(maxColEndRow, rMax);
         }
       } else if (n.kind === 'rowRange') {
+        const ctx = resolveSheetContext(n.sheet);
+        if (typeof ctx === 'string') continue;
         const r1 = rowStrToIndex(n.startRow);
         const r2 = rowStrToIndex(n.endRow);
-        if (r1 !== null && r2 !== null && r1 < maxRows && r2 < maxRows) {
-          const cMax = getPopulatedMaxColForRows(Math.min(r1, r2), Math.max(r1, r2));
+        if (r1 !== null && r2 !== null && r1 < ctx.maxRows && r2 < ctx.maxRows) {
+          const cMax = getPopulatedMaxColForRows(ctx, Math.min(r1, r2), Math.max(r1, r2));
           maxRowEndCol = maxRowEndCol === undefined ? cMax : Math.max(maxRowEndCol, cMax);
         }
       }
@@ -1139,28 +1337,43 @@ export function evaluateSheetCell(
         cols: number;
         declaredRows: number;
         declaredCols: number;
+        sheet?: string;
       }
     | SpreadsheetErrorCode => {
     if (node.kind === 'range') {
+      const ctx = resolveSheetContext(node.sheet);
+      if (typeof ctx === 'string') return ctx;
       const s = parseCellRefParts(node.startRaw);
       const e = parseCellRefParts(node.endRaw);
       if (!s || !e) return '#REF!';
-      if (s.r >= maxRows || e.r >= maxRows || s.c >= maxCols || e.c >= maxCols) return '#REF!';
+      if (s.r >= ctx.maxRows || e.r >= ctx.maxRows || s.c >= ctx.maxCols || e.c >= ctx.maxCols) return '#REF!';
       const rMin = Math.min(s.r, e.r);
       const rMax = Math.max(s.r, e.r);
       const cMin = Math.min(s.c, e.c);
       const cMax = Math.max(s.c, e.c);
       const rows = rMax - rMin + 1;
       const cols = cMax - cMin + 1;
-      return { startRow: rMin, endRow: rMax, startCol: cMin, endCol: cMax, rows, cols, declaredRows: rows, declaredCols: cols };
+      return {
+        startRow: rMin,
+        endRow: rMax,
+        startCol: cMin,
+        endCol: cMax,
+        rows,
+        cols,
+        declaredRows: rows,
+        declaredCols: cols,
+        sheet: node.sheet,
+      };
     }
     if (node.kind === 'colRange') {
+      const ctx = resolveSheetContext(node.sheet);
+      if (typeof ctx === 'string') return ctx;
       const c1 = colStrToIndex(node.startCol);
       const c2 = colStrToIndex(node.endCol);
-      if (c1 === null || c2 === null || c1 >= maxCols || c2 >= maxCols) return '#REF!';
+      if (c1 === null || c2 === null || c1 >= ctx.maxCols || c2 >= ctx.maxCols) return '#REF!';
       const cMin = Math.min(c1, c2);
       const cMax = Math.max(c1, c2);
-      const rMax = Math.max(getPopulatedMaxRowForCols(cMin, cMax), extentHint?.minColEndRow ?? 0);
+      const rMax = Math.max(getPopulatedMaxRowForCols(ctx, cMin, cMax), extentHint?.minColEndRow ?? 0);
       return {
         startRow: 0,
         endRow: rMax,
@@ -1168,17 +1381,20 @@ export function evaluateSheetCell(
         endCol: cMax,
         rows: rMax + 1,
         cols: cMax - cMin + 1,
-        declaredRows: maxRows,
+        declaredRows: ctx.maxRows,
         declaredCols: cMax - cMin + 1,
+        sheet: node.sheet,
       };
     }
     if (node.kind === 'rowRange') {
+      const ctx = resolveSheetContext(node.sheet);
+      if (typeof ctx === 'string') return ctx;
       const r1 = rowStrToIndex(node.startRow);
       const r2 = rowStrToIndex(node.endRow);
-      if (r1 === null || r2 === null || r1 >= maxRows || r2 >= maxRows) return '#REF!';
+      if (r1 === null || r2 === null || r1 >= ctx.maxRows || r2 >= ctx.maxRows) return '#REF!';
       const rMin = Math.min(r1, r2);
       const rMax = Math.max(r1, r2);
-      const cMax = Math.max(getPopulatedMaxColForRows(rMin, rMax), extentHint?.minRowEndCol ?? 0);
+      const cMax = Math.max(getPopulatedMaxColForRows(ctx, rMin, rMax), extentHint?.minRowEndCol ?? 0);
       return {
         startRow: rMin,
         endRow: rMax,
@@ -1187,13 +1403,29 @@ export function evaluateSheetCell(
         rows: rMax - rMin + 1,
         cols: cMax + 1,
         declaredRows: rMax - rMin + 1,
-        declaredCols: maxCols,
+        declaredCols: ctx.maxCols,
+        sheet: node.sheet,
       };
     }
     if (node.kind === 'cell') {
+      const ctx = resolveSheetContext(node.sheet);
+      if (typeof ctx === 'string') return ctx;
       const p = parseCellRefParts(node.raw);
-      if (!p || p.r >= maxRows || p.c >= maxCols) return '#REF!';
-      return { startRow: p.r, endRow: p.r, startCol: p.c, endCol: p.c, rows: 1, cols: 1, declaredRows: 1, declaredCols: 1 };
+      if (!p || p.r >= ctx.maxRows || p.c >= ctx.maxCols) return '#REF!';
+      return {
+        startRow: p.r,
+        endRow: p.r,
+        startCol: p.c,
+        endCol: p.c,
+        rows: 1,
+        cols: 1,
+        declaredRows: 1,
+        declaredCols: 1,
+        sheet: node.sheet,
+      };
+    }
+    if (node.kind === 'literal' && node.val.kind === 'error') {
+      return node.val.code;
     }
     return '#VALUE!';
   };
@@ -1213,21 +1445,24 @@ export function evaluateSheetCell(
         const rowArr: CellVal[] = [];
         for (let c = b.startCol; c <= b.endCol; c++) {
           const ref = coordsToCellRef(r, c);
-          rowArr.push(resolveCellVal(ref, branchVisited));
+          rowArr.push(resolveCellVal(ref, branchVisited, b.sheet));
         }
         values.push(rowArr);
       }
-      return { rows: b.rows, cols: b.cols, startRow: b.startRow, startCol: b.startCol, values };
+      return { rows: b.rows, cols: b.cols, startRow: b.startRow, startCol: b.startCol, sheet: b.sheet, values };
     }
     if (node.kind === 'cell') {
+      const ctx = resolveSheetContext(node.sheet);
+      if (typeof ctx === 'string') return ctx;
       const p = parseCellRefParts(node.raw);
-      if (!p || p.r >= maxRows || p.c >= maxCols) return '#REF!';
+      if (!p || p.r >= ctx.maxRows || p.c >= ctx.maxCols) return '#REF!';
       return {
         rows: 1,
         cols: 1,
         startRow: p.r,
         startCol: p.c,
-        values: [[resolveCellVal(node.raw, branchVisited)]],
+        sheet: node.sheet,
+        values: [[resolveCellVal(node.raw, branchVisited, node.sheet)]],
       };
     }
     const v = evalNode(node, branchVisited);
@@ -1259,7 +1494,7 @@ export function evaluateSheetCell(
           }
         }
       } else if (arg.kind === 'cell') {
-        const cell = resolveCellVal(arg.raw, branchVisited);
+        const cell = resolveCellVal(arg.raw, branchVisited, arg.sheet);
         if (cell.kind === 'error') return { ok: false, error: cell.code };
         if (cell.kind === 'number') {
           nums.push(cell.value);
@@ -1453,14 +1688,14 @@ export function evaluateSheetCell(
         const rx = hasWild ? wildcardToRegex(lookupVal.value) : null;
         for (let r = 0; r < bounds.rows; r++) {
           const candidateRef = coordsToCellRef(bounds.startRow + r, bounds.startCol);
-          const candidate = resolveCellVal(candidateRef, branchVisited);
+          const candidate = resolveCellVal(candidateRef, branchVisited, bounds.sheet);
           if (candidate.kind === 'empty' || candidate.kind === 'error') continue;
           const isMatch = rx
             ? rx.test(cellValToString(candidate))
             : compareScalarValues(candidate, lookupVal) === 0;
           if (isMatch) {
             const targetRef = coordsToCellRef(bounds.startRow + r, bounds.startCol + colIdx - 1);
-            return resolveCellVal(targetRef, branchVisited);
+            return resolveCellVal(targetRef, branchVisited, bounds.sheet);
           }
         }
         return makeError('#N/A');
@@ -1471,7 +1706,7 @@ export function evaluateSheetCell(
       let bestRow = -1;
       for (let r = 0; r < bounds.rows; r++) {
         const candidateRef = coordsToCellRef(bounds.startRow + r, bounds.startCol);
-        const candidate = resolveCellVal(candidateRef, branchVisited);
+        const candidate = resolveCellVal(candidateRef, branchVisited, bounds.sheet);
         if (candidate.kind === 'empty' || candidate.kind === 'error') continue;
         if (isNumericCompatible(candidate) !== lookupIsNum) continue;
         if (compareScalarValues(candidate, lookupVal) <= 0) {
@@ -1482,7 +1717,7 @@ export function evaluateSheetCell(
       }
       if (bestRow < 0) return makeError('#N/A');
       const targetRef = coordsToCellRef(bounds.startRow + bestRow, bounds.startCol + colIdx - 1);
-      return resolveCellVal(targetRef, branchVisited);
+      return resolveCellVal(targetRef, branchVisited, bounds.sheet);
     }
 
     if (name === 'HLOOKUP') {
@@ -1518,14 +1753,14 @@ export function evaluateSheetCell(
         const rx = hasWild ? wildcardToRegex(lookupVal.value) : null;
         for (let c = 0; c < bounds.cols; c++) {
           const candidateRef = coordsToCellRef(bounds.startRow, bounds.startCol + c);
-          const candidate = resolveCellVal(candidateRef, branchVisited);
+          const candidate = resolveCellVal(candidateRef, branchVisited, bounds.sheet);
           if (candidate.kind === 'empty' || candidate.kind === 'error') continue;
           const isMatch = rx
             ? rx.test(cellValToString(candidate))
             : compareScalarValues(candidate, lookupVal) === 0;
           if (isMatch) {
             const targetRef = coordsToCellRef(bounds.startRow + rowIdx - 1, bounds.startCol + c);
-            return resolveCellVal(targetRef, branchVisited);
+            return resolveCellVal(targetRef, branchVisited, bounds.sheet);
           }
         }
         return makeError('#N/A');
@@ -1535,7 +1770,7 @@ export function evaluateSheetCell(
       let bestCol = -1;
       for (let c = 0; c < bounds.cols; c++) {
         const candidateRef = coordsToCellRef(bounds.startRow, bounds.startCol + c);
-        const candidate = resolveCellVal(candidateRef, branchVisited);
+        const candidate = resolveCellVal(candidateRef, branchVisited, bounds.sheet);
         if (candidate.kind === 'empty' || candidate.kind === 'error') continue;
         if (isNumericCompatible(candidate) !== lookupIsNum) continue;
         if (compareScalarValues(candidate, lookupVal) <= 0) bestCol = c;
@@ -1543,7 +1778,7 @@ export function evaluateSheetCell(
       }
       if (bestCol < 0) return makeError('#N/A');
       const targetRef = coordsToCellRef(bounds.startRow + rowIdx - 1, bounds.startCol + bestCol);
-      return resolveCellVal(targetRef, branchVisited);
+      return resolveCellVal(targetRef, branchVisited, bounds.sheet);
     }
 
     if (name === 'XLOOKUP') {
@@ -1616,7 +1851,8 @@ export function evaluateSheetCell(
           const cOff = foundIdx % returnBounds.cols;
           return resolveCellVal(
             coordsToCellRef(returnBounds.startRow + rOff, returnBounds.startCol + cOff),
-            branchVisited
+            branchVisited,
+            returnBounds.sheet
           );
         }
         return (returnMat as RangeMatrix).values.flat()[foundIdx];
@@ -1644,7 +1880,7 @@ export function evaluateSheetCell(
       }
       if (rIdx < 1 || rIdx > bounds.rows || cIdx < 1 || cIdx > bounds.cols) return makeError('#REF!');
       const targetRef = coordsToCellRef(bounds.startRow + rIdx - 1, bounds.startCol + cIdx - 1);
-      return resolveCellVal(targetRef, branchVisited);
+      return resolveCellVal(targetRef, branchVisited, bounds.sheet);
     }
 
     if (name === 'MATCH') {
@@ -1704,8 +1940,10 @@ export function evaluateSheetCell(
       }
       const target = args[0];
       if (target.kind === 'cell') {
+        const ctx = resolveSheetContext(target.sheet);
+        if (typeof ctx === 'string') return makeError(ctx);
         const p = parseCellRefParts(target.raw);
-        return p && p.r < maxRows && p.c < maxCols ? { kind: 'number', value: p.r + 1 } : makeError('#REF!');
+        return p && p.r < ctx.maxRows && p.c < ctx.maxCols ? { kind: 'number', value: p.r + 1 } : makeError('#REF!');
       }
       if (target.kind === 'range' || target.kind === 'colRange' || target.kind === 'rowRange') {
         const b = resolveRangeBounds(target);
@@ -1722,8 +1960,10 @@ export function evaluateSheetCell(
       }
       const target = args[0];
       if (target.kind === 'cell') {
+        const ctx = resolveSheetContext(target.sheet);
+        if (typeof ctx === 'string') return makeError(ctx);
         const p = parseCellRefParts(target.raw);
-        return p && p.r < maxRows && p.c < maxCols ? { kind: 'number', value: p.c + 1 } : makeError('#REF!');
+        return p && p.r < ctx.maxRows && p.c < ctx.maxCols ? { kind: 'number', value: p.c + 1 } : makeError('#REF!');
       }
       if (target.kind === 'range' || target.kind === 'colRange' || target.kind === 'rowRange') {
         const b = resolveRangeBounds(target);
@@ -1759,7 +1999,7 @@ export function evaluateSheetCell(
       if (criteria.kind === 'error') return criteria;
       const sumBounds =
         name === 'COUNTIF' || args.length < 3
-          ? { startRow: critMat.startRow, startCol: critMat.startCol }
+          ? { startRow: critMat.startRow, startCol: critMat.startCol, sheet: critMat.sheet }
           : resolveRangeBounds(args[2], extentHint);
       if (typeof sumBounds === 'string') return makeError(sumBounds);
 
@@ -1776,7 +2016,7 @@ export function evaluateSheetCell(
           }
           // Excel aligns target range from top-left of sum_range using offset (r, c)
           const targetCoords = coordsToCellRef(sumBounds.startRow + r, sumBounds.startCol + c);
-          const targetCell = resolveCellVal(targetCoords, branchVisited);
+          const targetCell = resolveCellVal(targetCoords, branchVisited, sumBounds.sheet);
           if (targetCell.kind === 'error') return targetCell;
           if (targetCell.kind === 'number') {
             sum += targetCell.value;
@@ -2505,7 +2745,7 @@ export function evaluateSheetCell(
       case 'literal':
         return node.val;
       case 'cell':
-        return resolveCellVal(node.raw, branchVisited);
+        return resolveCellVal(node.raw, branchVisited, node.sheet);
       case 'range':
       case 'colRange':
       case 'rowRange':
@@ -2582,7 +2822,7 @@ export interface SheetFormulaDiagnostic {
 export function collectSheetFormulaErrors(
   cells: Record<string, string>,
   aiOverrides?: Record<string, string>,
-  options?: Pick<EvaluateCellOptions, 'maxRows' | 'maxCols'>
+  options?: Pick<EvaluateCellOptions, 'maxRows' | 'maxCols' | 'sheets' | 'currentSheetId' | 'currentSheetName'>
 ): SheetFormulaDiagnostic[] {
   if (!cells || typeof cells !== 'object') return [];
   const diagnostics: SheetFormulaDiagnostic[] = [];
@@ -2652,9 +2892,42 @@ export function formatCellDisplayValue(
  */
 function mapFormulaCellTokens(
   raw: string,
-  mapper: (token: string, parts: ParsedCellRefParts, rangePeerParts?: ParsedCellRefParts | null) => string
+  mapper: (
+    token: string,
+    parts: ParsedCellRefParts,
+    rangePeerParts?: ParsedCellRefParts | null,
+    sheetName?: string
+  ) => string
 ): string {
   if (!raw || !raw.startsWith('=')) return raw;
+  const mapTargetAfterSheet = (
+    slice: string,
+    sheetName?: string
+  ): { text: string; consumed: number } | null => {
+    const rangeMatch = /^(\$?[A-Za-z]+\$?\d+)\s*:\s*(\$?[A-Za-z]+\$?\d+)(?!\s*\(|[A-Za-z0-9_])/.exec(slice);
+    if (rangeMatch) {
+      const p1 = parseCellRefParts(rangeMatch[1]);
+      const p2 = parseCellRefParts(rangeMatch[2]);
+      if (p1 && p2) {
+        return {
+          text: `${mapper(rangeMatch[1], p1, p2, sheetName)}:${mapper(rangeMatch[2], p2, p1, sheetName)}`,
+          consumed: rangeMatch[0].length,
+        };
+      }
+    }
+    const cellMatch = /^(\$?[A-Za-z]+\$?\d+)(?!\s*\(|[A-Za-z0-9_])/.exec(slice);
+    if (cellMatch) {
+      const p = parseCellRefParts(cellMatch[1]);
+      if (p) {
+        return {
+          text: mapper(cellMatch[1], p, null, sheetName),
+          consumed: cellMatch[1].length,
+        };
+      }
+    }
+    return null;
+  };
+
   let out = '';
   let i = 0;
   while (i < raw.length) {
@@ -2662,43 +2935,67 @@ function mapFormulaCellTokens(
     if (ch === '"' || ch === "'" || ch === '“' || ch === '‘') {
       const closeQ = ch === '“' ? '”' : ch === '‘' ? '’' : ch;
       let j = i + 1;
+      let inner = '';
       while (j < raw.length) {
         if (raw[j] === closeQ || (ch === '“' && raw[j] === '"') || (ch === '‘' && raw[j] === "'")) {
           if (raw[j + 1] === raw[j]) {
+            inner += raw[j];
             j += 2;
             continue;
           }
           j++;
           break;
         }
+        inner += raw[j];
         j++;
+      }
+      if (ch === "'" || ch === '‘') {
+        let k = j;
+        while (k < raw.length && /\s/.test(raw[k])) k++;
+        if (k < raw.length && raw[k] === '!' && raw[k + 1] !== '=') {
+          const prefix = raw.slice(i, k + 1);
+          const mapped = mapTargetAfterSheet(raw.slice(k + 1), inner);
+          if (mapped) {
+            out += prefix + mapped.text;
+            i = k + 1 + mapped.consumed;
+            continue;
+          }
+          out += prefix;
+          i = k + 1;
+          continue;
+        }
       }
       out += raw.slice(i, j);
       i = j;
       continue;
     }
-    if (ch === '$' || /[A-Za-z]/.test(ch)) {
-      const slice = raw.slice(i);
-      const rangeMatch = /^(\$?[A-Za-z]+\$?\d+)\s*:\s*(\$?[A-Za-z]+\$?\d+)(?!\s*\(|[A-Za-z0-9_])/.exec(slice);
-      if (rangeMatch) {
-        const p1 = parseCellRefParts(rangeMatch[1]);
-        const p2 = parseCellRefParts(rangeMatch[2]);
-        if (p1 && p2) {
-          out += `${mapper(rangeMatch[1], p1, p2)}:${mapper(rangeMatch[2], p2, p1)}`;
-          i += rangeMatch[0].length;
+    if (/[A-Za-z0-9_\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]/.test(ch)) {
+      const prev = i > 0 ? raw[i - 1] : '';
+      if (!/[A-Za-z0-9_.]/.test(prev)) {
+        const sheetMatch = /^([A-Za-z0-9_.\u00C0-\u024F\u3400-\u9FFF\uF900-\uFAFF]+)\s*!(?!=)/.exec(raw.slice(i));
+        if (sheetMatch) {
+          const afterIdx = i + sheetMatch[0].length;
+          const mapped = mapTargetAfterSheet(raw.slice(afterIdx), sheetMatch[1]);
+          if (mapped) {
+            out += sheetMatch[0] + mapped.text;
+            i = afterIdx + mapped.consumed;
+            continue;
+          }
+          out += sheetMatch[0];
+          i = afterIdx;
           continue;
         }
       }
-      const cellMatch = /^(\$?[A-Za-z]+\$?\d+)(?!\s*\(|[A-Za-z0-9_])/.exec(slice);
-      if (cellMatch) {
-        const prev = i > 0 ? raw[i - 1] : '';
-        if (!/[A-Za-z0-9_.]/.test(prev)) {
-          const p = parseCellRefParts(cellMatch[1]);
-          if (p) {
-            out += mapper(cellMatch[1], p, null);
-            i += cellMatch[1].length;
-            continue;
-          }
+    }
+    if (ch === '$' || /[A-Za-z]/.test(ch)) {
+      const slice = raw.slice(i);
+      const prev = i > 0 ? raw[i - 1] : '';
+      if (!/[A-Za-z0-9_.]/.test(prev)) {
+        const mapped = mapTargetAfterSheet(slice, undefined);
+        if (mapped) {
+          out += mapped.text;
+          i += mapped.consumed;
+          continue;
         }
       }
     }
@@ -2724,7 +3021,8 @@ function relocateFormulaReferencesForMove(
   dRow: number
 ): string {
   if (!raw || !raw.startsWith('=')) return raw;
-  return mapFormulaCellTokens(raw, (tok, parts, rangePeerParts) => {
+  return mapFormulaCellTokens(raw, (tok, parts, rangePeerParts, sheetName) => {
+    if (sheetName) return tok;
     const selfInside = isCoordsInRange(parts.r, parts.c, fromRange);
     if (rangePeerParts) {
       const peerInside = isCoordsInRange(rangePeerParts.r, rangePeerParts.c, fromRange);
@@ -2797,7 +3095,10 @@ export function applyRangeOperation(
   for (const item of snapshotEntries) {
     const destRef = coordsToCellRef(item.r + dRow, item.c + dCol);
     if (item.raw !== undefined && item.raw !== '') {
-      nextCells[destRef] = shiftFormulaReferences(item.raw, dCol, dRow);
+      nextCells[destRef] =
+        mode === 'move'
+          ? relocateFormulaReferencesForMove(item.raw, fromRange, dCol, dRow)
+          : shiftFormulaReferences(item.raw, dCol, dRow);
     } else if (mode === 'move') {
       delete nextCells[destRef];
     }
@@ -2888,7 +3189,8 @@ export function sortSheetByColumn(
   sheet: SpreadsheetSheet,
   colIdx: number,
   direction: 'asc' | 'desc',
-  headerRowCount = 1
+  headerRowCount = 1,
+  sheets?: SpreadsheetSheet[]
 ): Record<string, string> {
   const rowIndices = new Set<number>();
   for (const key of Object.keys(sheet.cells)) {
@@ -2908,7 +3210,14 @@ export function sortSheetByColumn(
       if (v !== undefined) rowMap[c] = v;
     }
     const sortKeyRef = coordsToCellRef(r, colIdx);
-    const evaluated = evaluateSheetCell(sheet.cells[sortKeyRef], sheet.cells);
+    const evaluated = evaluateSheetCell(sheet.cells[sortKeyRef], sheet.cells, undefined, undefined, {
+      maxRows: sheet.rows,
+      maxCols: sheet.cols,
+      currentCell: sortKeyRef,
+      sheets,
+      currentSheetId: sheet.id,
+      currentSheetName: sheet.name,
+    });
     return { rowMap, evaluated };
   });
 
