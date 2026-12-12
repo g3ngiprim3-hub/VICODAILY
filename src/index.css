@@ -355,6 +355,24 @@
   background: rgba(148, 163, 184, 0.6);
 }
 
+/* Single clean scroll surface for spreadsheet grid */
+.vico-sheet-grid-scroll {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+}
+.vico-sheet-grid-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.vico-sheet-grid-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.42);
+  border-radius: 9999px;
+}
+.vico-sheet-grid-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.68);
+}
+
 /* Interactive VICO Diamond Logo + Staggered Colored Dots */
 @keyframes vico-dot-bounce {
   0%, 70%, 100% {
@@ -454,6 +472,12 @@
     box-shadow: none !important;
     border: none !important;
     overflow: visible !important;
+  }
+  .vico-sheet-root {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin-bottom: 0 !important;
   }
   #vico-printable-sheet {
     position: static !important;

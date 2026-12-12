@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -517,7 +517,12 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     originalValue: string;
   } | null>(null);
   const formulaBarInputRef = useRef<HTMLInputElement | null>(null);
+  const sheetContainerRef = useRef<HTMLDivElement | null>(null);
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
+  const [sheetLayoutHeights, setSheetLayoutHeights] = useState<{
+    cardHeight: number;
+    gridHeight: number;
+  } | null>(null);
   const lastAutoExpandAtRef = useRef<number>(0);
   const isSelectingRef = useRef(false);
   const cellInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -2805,13 +2810,86 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
     }
   };
 
+  useLayoutEffect(() => {
+    if (fullscreen) return;
+
+    const measure = () => {
+      const containerEl = sheetContainerRef.current;
+      const gridEl = gridScrollRef.current;
+      if (!containerEl) return;
+
+      const vh = window.innerHeight;
+      const sheetRect = containerEl.getBoundingClientRect();
+      const docTop = Math.max(0, sheetRect.top + window.scrollY);
+      const dockNav = document.querySelector('nav[aria-label="Primary navigation"]');
+      const dockContainer = dockNav?.closest('.fixed') as HTMLElement | null;
+      const dockHeight = dockContainer ? dockContainer.getBoundingClientRect().height : 74;
+      const dockClearance = Math.ceil(dockHeight) + 12;
+
+      const nextCardHeight = Math.max(460, Math.round(vh - docTop - dockClearance));
+
+      let nextGridHeight = Math.max(320, nextCardHeight - 200);
+      if (gridEl) {
+        const gridRect = gridEl.getBoundingClientRect();
+        const gridOffsetTop = Math.max(0, Math.round(gridRect.top - sheetRect.top));
+        const sheetStyle = window.getComputedStyle(containerEl);
+        const padBottom = parseFloat(sheetStyle.paddingBottom) || 16;
+        nextGridHeight = Math.max(320, Math.round(nextCardHeight - gridOffsetTop - padBottom));
+      }
+
+      setSheetLayoutHeights((prev) =>
+        prev && prev.cardHeight === nextCardHeight && prev.gridHeight === nextGridHeight
+          ? prev
+          : { cardHeight: nextCardHeight, gridHeight: nextGridHeight }
+      );
+    };
+
+    measure();
+    const rafId = requestAnimationFrame(measure);
+    window.addEventListener('resize', measure, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(document.body);
+      if (sheetContainerRef.current) ro.observe(sheetContainerRef.current);
+    }
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', measure);
+      ro?.disconnect();
+    };
+  }, [
+    fullscreen,
+    floatingItemsCount,
+    agentOpen,
+    isLoading,
+    busyState,
+    uiError,
+    formulaDiagnostics.length,
+    hasPopulatedCells,
+    activeSheet.filterText,
+  ]);
+
   const sheetEl = (
     <div
+      ref={sheetContainerRef}
       onKeyDown={handleGridKeyDown}
       className={
         fullscreen
-          ? 'fixed inset-0 z-[105] p-3 sm:p-5 overflow-hidden vico-glass-strong flex flex-col gap-2.5'
-          : 'vico-glass rounded-2xl p-4 sm:p-5 flex flex-col gap-3 h-[calc(100vh-11rem)] min-h-[520px] max-h-[820px] overflow-hidden print:h-auto print:max-h-none print:overflow-visible'
+          ? `vico-sheet-root fixed inset-0 z-[105] p-3 sm:p-4 vico-glass-strong flex flex-col gap-2 ${
+              floatingItemsCount > 0 ? 'overflow-y-auto' : 'overflow-hidden'
+            }`
+          : `vico-sheet-root vico-glass rounded-2xl p-3 sm:p-4 flex flex-col gap-2 print:h-auto print:max-h-none print:overflow-visible ${
+              floatingItemsCount > 0
+                ? '-mb-4 overflow-visible'
+                : `-mb-7 overflow-hidden ${sheetLayoutHeights ? '' : 'h-[calc(100vh-15rem)] min-h-[460px]'}`
+            }`
+      }
+      style={
+        !fullscreen && floatingItemsCount === 0 && sheetLayoutHeights
+          ? { height: `${sheetLayoutHeights.cardHeight}px` }
+          : undefined
       }
     >
       {/* Top Header & Complete Exports */}
@@ -4067,12 +4145,195 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
         </div>
       )}
 
+      {/* Compact & Discreet Multi-Sheet Tabs Row (Always visible above grid, never overlapping cells) */}
+      <div
+        data-testid="sheet-tabs-bar"
+        className="no-print shrink-0 flex items-center gap-1 overflow-x-auto no-scrollbar px-1.5 py-1 rounded-lg border"
+        style={{
+          background: 'var(--vico-surface-subtle)',
+          borderColor: 'var(--vico-border)',
+        }}
+      >
+        {currentDoc.sheets.map((s) => {
+          const active = s.id === activeSheet.id;
+          const isRenaming = renamingSheetId === s.id;
+          if (isRenaming) {
+            return (
+              <input
+                key={s.id}
+                ref={renameInputRef}
+                type="text"
+                autoFocus
+                data-testid={`sheet-tab-rename-input-${s.id}`}
+                value={renamingSheetName}
+                onChange={(e) => setRenamingSheetName(e.target.value)}
+                onBlur={() => {
+                  if (renamingCancelledRef.current) {
+                    renamingCancelledRef.current = false;
+                    setRenamingSheetId(null);
+                    return;
+                  }
+                  const trimmed = renamingSheetName.trim();
+                  if (trimmed && trimmed !== s.name) {
+                    const baseDoc = latestDocRef.current;
+                    const collision = baseDoc.sheets.some(
+                      (sh) =>
+                        sh.id !== s.id &&
+                        sh.name.trim().toLowerCase() === trimmed.toLowerCase()
+                    );
+                    if (collision) {
+                      onNotify(
+                        L(
+                          `Ya existe una pestaña llamada "${trimmed}".`,
+                          `A sheet named "${trimmed}" already exists.`,
+                          `已存在名为「${trimmed}」的工作表。`
+                        )
+                      );
+                    } else {
+                      commitDoc({
+                        ...baseDoc,
+                        sheets: baseDoc.sheets.map((sh) => {
+                          const updatedCells: Record<string, string> = {};
+                          for (const [cellKey, cellVal] of Object.entries(sh.cells || {})) {
+                            updatedCells[cellKey] =
+                              typeof cellVal === 'string' && cellVal.startsWith('=')
+                                ? renameSheetReferencesInFormula(cellVal, s.name, trimmed)
+                                : cellVal;
+                          }
+                          return sh.id === s.id
+                            ? { ...sh, name: trimmed, cells: updatedCells }
+                            : { ...sh, cells: updatedCells };
+                        }),
+                      });
+                    }
+                  }
+                  setRenamingSheetId(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    renamingCancelledRef.current = false;
+                    e.currentTarget.blur();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    renamingCancelledRef.current = true;
+                    setRenamingSheetId(null);
+                  }
+                }}
+                aria-label={L('Renombrar pestaña', 'Rename sheet', '重命名工作表')}
+                className="px-2 py-0.5 rounded-md text-[11px] font-semibold border outline-none ring-1 ring-sky-500 w-28 shrink-0"
+                style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-accent)' }}
+              />
+            );
+          }
+          return (
+            <button
+              key={s.id}
+              type="button"
+              data-testid={`sheet-tab-${s.name}`}
+              onMouseDown={(e) => {
+                if (getActiveFormulaEditContext()) {
+                  e.preventDefault();
+                }
+              }}
+              onClick={() => {
+                const fCtx = getActiveFormulaEditContext();
+                if (fCtx) {
+                  const caret =
+                    fCtx.inputEl && typeof fCtx.inputEl.selectionStart === 'number'
+                      ? fCtx.inputEl.selectionStart
+                      : activeCaretRef.current;
+                  const pickSpan = activeFormulaPickRef.current;
+                  const onPickSpan = Boolean(
+                    pickSpan && caret >= pickSpan.spanStart && caret <= pickSpan.spanEnd
+                  );
+                  const canKeepPicking =
+                    fCtx.originSheetId !== activeSheet.id ||
+                    (s.id !== fCtx.originSheetId &&
+                      (canAcceptFormulaRefAtCaret(fCtx.draft, caret) || onPickSpan));
+                  if (canKeepPicking) {
+                    if (fCtx.source === 'cell') {
+                      editingSessionRef.current = null;
+                      setEditingCell(null);
+                      setEditDraft('');
+                      formulaBarSessionRef.current = {
+                        sheetId: fCtx.originSheetId,
+                        cell: fCtx.originCell,
+                        value: fCtx.draft,
+                        originalValue: fCtx.originalValue,
+                      };
+                      setFormulaBarEditing(true);
+                      setFormulaBarDraft(fCtx.draft);
+                    }
+                    preserveFormulaOnTabSwitchRef.current = true;
+                    commitDoc({ ...latestDocRef.current, activeSheetId: s.id });
+                    requestAnimationFrame(() => {
+                      const barEl = formulaBarInputRef.current;
+                      if (!barEl) return;
+                      barEl.focus({ preventScroll: false });
+                      try {
+                        barEl.setSelectionRange(caret, caret);
+                      } catch {
+                        // noop
+                      }
+                    });
+                    return;
+                  }
+                }
+                commitAllPendingEdits();
+                commitDoc({ ...latestDocRef.current, activeSheetId: s.id });
+              }}
+              onDoubleClick={() => {
+                if (!canEdit || getActiveFormulaEditContext()) return;
+                commitAllPendingEdits();
+                renamingCancelledRef.current = false;
+                setRenamingSheetId(s.id);
+                setRenamingSheetName(s.name);
+              }}
+              title={
+                canEdit
+                  ? L(
+                      'Clic para cambiar · Doble clic para renombrar',
+                      'Click to switch · Double click to rename',
+                      '点击切换 · 双击重命名'
+                    )
+                  : s.name
+              }
+              className={`px-2.5 py-0.5 rounded-md text-[11px] cursor-pointer shrink-0 whitespace-nowrap transition-colors ${
+                active ? 'font-bold shadow-xs' : 'font-medium opacity-75 hover:opacity-100'
+              }`}
+              style={
+                active
+                  ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+                  : { background: 'transparent', color: 'var(--vico-text-muted)' }
+              }
+            >
+              <span>{s.name}</span>
+            </button>
+          );
+        })}
+        {canEdit && (
+          <button
+            type="button"
+            data-testid="sheet-add-tab-btn"
+            onMouseDown={(e) => {
+              if (getActiveFormulaEditContext()) e.preventDefault();
+            }}
+            onClick={handleAddTab}
+            className="px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer shrink-0 whitespace-nowrap opacity-80 hover:opacity-100 transition-opacity"
+            style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
+          >
+            + {L('Pestaña', 'Tab', '工作表')}
+          </button>
+        )}
+      </div>
+
       {/* PRINTABLE COMPLETE SHEET STAGE (Grid + Floating Charts + Floating Blocks + 4K Mind Maps) */}
       <div
         id="vico-printable-sheet"
         className={
           floatingItemsCount > 0
-            ? 'flex-1 min-h-0 overflow-y-auto space-y-4 pr-0.5 print:overflow-visible'
+            ? 'flex flex-col gap-4 print:overflow-visible'
             : 'flex-1 min-h-0 flex flex-col print:overflow-visible'
         }
       >
@@ -4120,14 +4381,22 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
               applyTsvOrInternalPaste(txt);
             }
           }}
-          className={`overflow-auto rounded-xl border print:overflow-visible print:max-h-none ${
+          className={`vico-sheet-grid-scroll overflow-auto rounded-xl border print:overflow-visible print:max-h-none print:h-auto ${
             floatingItemsCount > 0
               ? fullscreen
-                ? 'h-[48vh] min-h-[260px]'
-                : 'h-[360px] sm:h-[420px]'
+                ? 'h-[66vh] min-h-[380px] shrink-0'
+                : sheetLayoutHeights
+                ? 'shrink-0'
+                : 'h-[calc(100vh-24rem)] min-h-[420px] shrink-0'
               : 'flex-1 min-h-0'
           }`}
-          style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-strong)' }}
+          style={{
+            borderColor: 'var(--vico-border)',
+            background: 'var(--vico-surface-strong)',
+            ...(floatingItemsCount > 0 && !fullscreen && sheetLayoutHeights
+              ? { height: `${sheetLayoutHeights.gridHeight}px` }
+              : {}),
+          }}
         >
           <div data-testid="sheet-grid-overlay-host" className="relative min-w-full">
             <table className="border-collapse w-full text-xs">
@@ -5052,184 +5321,6 @@ export const BrainSpreadsheets: React.FC<BrainSpreadsheetsProps> = ({
               </div>
             </div>
           </div>
-        )}
-      </div>
-
-      {/* Fixed Bottom Multi-Sheet Tabs Bar (Always visible without scrolling grid) */}
-      <div
-        data-testid="sheet-tabs-bar"
-        className="no-print shrink-0 pt-2 border-t flex items-center gap-1.5 overflow-x-auto"
-        style={{ borderColor: 'var(--vico-border)' }}
-      >
-        {currentDoc.sheets.map((s) => {
-          const active = s.id === activeSheet.id;
-          const isRenaming = renamingSheetId === s.id;
-          if (isRenaming) {
-            return (
-              <input
-                key={s.id}
-                ref={renameInputRef}
-                type="text"
-                autoFocus
-                data-testid={`sheet-tab-rename-input-${s.id}`}
-                value={renamingSheetName}
-                onChange={(e) => setRenamingSheetName(e.target.value)}
-                onBlur={() => {
-                  if (renamingCancelledRef.current) {
-                    renamingCancelledRef.current = false;
-                    setRenamingSheetId(null);
-                    return;
-                  }
-                  const trimmed = renamingSheetName.trim();
-                  if (trimmed && trimmed !== s.name) {
-                    const baseDoc = latestDocRef.current;
-                    const collision = baseDoc.sheets.some(
-                      (sh) =>
-                        sh.id !== s.id &&
-                        sh.name.trim().toLowerCase() === trimmed.toLowerCase()
-                    );
-                    if (collision) {
-                      onNotify(
-                        L(
-                          `Ya existe una pestaña llamada "${trimmed}".`,
-                          `A sheet named "${trimmed}" already exists.`,
-                          `已存在名为「${trimmed}」的工作表。`
-                        )
-                      );
-                    } else {
-                      commitDoc({
-                        ...baseDoc,
-                        sheets: baseDoc.sheets.map((sh) => {
-                          const updatedCells: Record<string, string> = {};
-                          for (const [cellKey, cellVal] of Object.entries(sh.cells || {})) {
-                            updatedCells[cellKey] =
-                              typeof cellVal === 'string' && cellVal.startsWith('=')
-                                ? renameSheetReferencesInFormula(cellVal, s.name, trimmed)
-                                : cellVal;
-                          }
-                          return sh.id === s.id
-                            ? { ...sh, name: trimmed, cells: updatedCells }
-                            : { ...sh, cells: updatedCells };
-                        }),
-                      });
-                    }
-                  }
-                  setRenamingSheetId(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    renamingCancelledRef.current = false;
-                    e.currentTarget.blur();
-                  } else if (e.key === 'Escape') {
-                    e.preventDefault();
-                    renamingCancelledRef.current = true;
-                    setRenamingSheetId(null);
-                  }
-                }}
-                aria-label={L('Renombrar pestaña', 'Rename sheet', '重命名工作表')}
-                className="px-2.5 py-1 rounded-lg text-xs font-semibold border outline-none ring-2 ring-sky-500 w-36 shrink-0"
-                style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-accent)' }}
-              />
-            );
-          }
-          return (
-            <button
-              key={s.id}
-              type="button"
-              data-testid={`sheet-tab-${s.name}`}
-              onMouseDown={(e) => {
-                if (getActiveFormulaEditContext()) {
-                  e.preventDefault();
-                }
-              }}
-              onClick={() => {
-                const fCtx = getActiveFormulaEditContext();
-                if (fCtx) {
-                  const caret =
-                    fCtx.inputEl && typeof fCtx.inputEl.selectionStart === 'number'
-                      ? fCtx.inputEl.selectionStart
-                      : activeCaretRef.current;
-                  const pickSpan = activeFormulaPickRef.current;
-                  const onPickSpan = Boolean(
-                    pickSpan && caret >= pickSpan.spanStart && caret <= pickSpan.spanEnd
-                  );
-                  const canKeepPicking =
-                    fCtx.originSheetId !== activeSheet.id ||
-                    (s.id !== fCtx.originSheetId &&
-                      (canAcceptFormulaRefAtCaret(fCtx.draft, caret) || onPickSpan));
-                  if (canKeepPicking) {
-                    if (fCtx.source === 'cell') {
-                      editingSessionRef.current = null;
-                      setEditingCell(null);
-                      setEditDraft('');
-                      formulaBarSessionRef.current = {
-                        sheetId: fCtx.originSheetId,
-                        cell: fCtx.originCell,
-                        value: fCtx.draft,
-                        originalValue: fCtx.originalValue,
-                      };
-                      setFormulaBarEditing(true);
-                      setFormulaBarDraft(fCtx.draft);
-                    }
-                    preserveFormulaOnTabSwitchRef.current = true;
-                    commitDoc({ ...latestDocRef.current, activeSheetId: s.id });
-                    requestAnimationFrame(() => {
-                      const barEl = formulaBarInputRef.current;
-                      if (!barEl) return;
-                      barEl.focus({ preventScroll: false });
-                      try {
-                        barEl.setSelectionRange(caret, caret);
-                      } catch {
-                        // noop
-                      }
-                    });
-                    return;
-                  }
-                }
-                commitAllPendingEdits();
-                commitDoc({ ...latestDocRef.current, activeSheetId: s.id });
-              }}
-              onDoubleClick={() => {
-                if (!canEdit || getActiveFormulaEditContext()) return;
-                commitAllPendingEdits();
-                renamingCancelledRef.current = false;
-                setRenamingSheetId(s.id);
-                setRenamingSheetName(s.name);
-              }}
-              title={
-                canEdit
-                  ? L(
-                      'Clic para cambiar · Doble clic para renombrar',
-                      'Click to switch · Double click to rename',
-                      '点击切换 · 双击重命名'
-                    )
-                  : s.name
-              }
-              className="px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer shrink-0 whitespace-nowrap"
-              style={
-                active
-                  ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)', borderColor: 'transparent' }
-                  : { background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }
-              }
-            >
-              <span>{s.name}</span>
-            </button>
-          );
-        })}
-        {canEdit && (
-          <button
-            type="button"
-            data-testid="sheet-add-tab-btn"
-            onMouseDown={(e) => {
-              if (getActiveFormulaEditContext()) e.preventDefault();
-            }}
-            onClick={handleAddTab}
-            className="px-2.5 py-1 rounded-lg text-xs font-semibold border cursor-pointer shrink-0 whitespace-nowrap"
-            style={{ borderColor: 'var(--vico-border)' }}
-          >
-            + {L('Pestaña', 'Tab', '工作表')}
-          </button>
         )}
       </div>
 
