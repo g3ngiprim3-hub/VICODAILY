@@ -17,12 +17,14 @@ import {
   Share2,
   ShieldAlert,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import type { LangCode, SandboxApp, SandboxCheckpoint } from '../types';
 import type { Translations } from '../data/i18n';
 import { SANDBOX_TEMPLATES } from '../data/seedData';
 import { generateId } from '../utils/core';
+import { loadSandboxFiles } from '../utils/sandboxLoader';
 
 interface AiProvider {
   id: string;
@@ -86,9 +88,57 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
 
   const [fullscreenApp, setFullscreenApp] = useState<{ title: string; code: string } | null>(null);
   const [fullscreenAiProvider, setFullscreenAiProvider] = useState<AiProvider | null>(null);
+  const [loadedTitle, setLoadedTitle] = useState<string | null>(null);
+  const [isLoadingArtifact, setIsLoadingArtifact] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const artifactFileRef = useRef<HTMLInputElement | null>(null);
+  const fullscreenAppContainerRef = useRef<HTMLDivElement | null>(null);
+  const fullscreenAiContainerRef = useRef<HTMLDivElement | null>(null);
 
   const activeProvider = AI_PROVIDERS.find((p) => p.id === providerId) || AI_PROVIDERS[0];
+  const loadBtnLabel = lang === 'zh' ? '加载' : lang === 'en' ? 'Load' : 'Cargar';
+
+  const handleLoadArtifactFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    onHaptic();
+    setIsLoadingArtifact(true);
+    try {
+      const bundle = await loadSandboxFiles(files);
+      setCode(bundle.html);
+      setLoadedTitle(bundle.title);
+      setAppTitle(bundle.title);
+      setRightTab('editor');
+      setViewMode('preview');
+      onNotify(
+        lang === 'zh'
+          ? `已加载 "${bundle.title}" (${bundle.fileCount})`
+          : lang === 'en'
+          ? `Loaded "${bundle.title}" (${bundle.fileCount})`
+          : `"${bundle.title}" cargado en Sandbox (${bundle.fileCount})`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al cargar el archivo.';
+      onNotify(msg);
+    } finally {
+      setIsLoadingArtifact(false);
+      e.target.value = '';
+    }
+  };
+
+  const toggleNativeFullscreen = async (el: HTMLElement | null) => {
+    onHaptic();
+    if (!el) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      }
+    } catch {
+      // Fallback CSS fixed inset-0 fullscreen remains active
+    }
+  };
 
   const handleCopyCode = async () => {
     onHaptic();
@@ -381,61 +431,97 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
               </button>
             </div>
 
-            {rightTab === 'editor' && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {/* Split / Code / Preview toggle */}
-                <div className="flex p-0.5 rounded-lg border text-[11px]" style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('split')}
-                    title={t.sandbox.viewSplit}
-                    className="px-2 py-1 rounded-md font-semibold cursor-pointer inline-flex items-center gap-1"
-                    style={viewMode === 'split' ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' } : undefined}
-                  >
-                    <Columns2 className="w-3 h-3" />
-                    <span className="hidden sm:inline">{t.sandbox.viewSplit}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('code')}
-                    className="px-2 py-1 rounded-md font-semibold cursor-pointer inline-flex items-center gap-1"
-                    style={viewMode === 'code' ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' } : undefined}
-                  >
-                    <Code2 className="w-3 h-3" />
-                    <span className="hidden sm:inline">{t.sandbox.viewCode}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('preview')}
-                    className="px-2 py-1 rounded-md font-semibold cursor-pointer inline-flex items-center gap-1"
-                    style={viewMode === 'preview' ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' } : undefined}
-                  >
-                    <Eye className="w-3 h-3" />
-                    <span className="hidden sm:inline">{t.sandbox.viewPreview}</span>
-                  </button>
-                </div>
+            <input
+              ref={artifactFileRef}
+              type="file"
+              accept=".html,.htm,.xhtml,.zip,.json,.webmanifest,.js,.css,.svg"
+              multiple
+              onChange={(e) => void handleLoadArtifactFiles(e)}
+              className="hidden"
+            />
 
-                <button
-                  type="button"
-                  onClick={handleCopyCode}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer"
-                  style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
-                >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copied ? t.sandbox.copied : t.sandbox.copyCode}</span>
-                </button>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                disabled={isLoadingArtifact}
+                onClick={() => artifactFileRef.current?.click()}
+                data-testid="sandbox-load-artifact-btn"
+                title={
+                  lang === 'zh'
+                    ? '加载 HTML / HTML5 / PWA / ZIP'
+                    : lang === 'en'
+                    ? 'Load HTML / HTML5 / PWA / ZIP'
+                    : 'Cargar HTML / HTML5 / PWA / ZIP'
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer disabled:opacity-50 hover:opacity-85"
+                style={{
+                  borderColor: 'var(--vico-border-strong)',
+                  background: 'var(--vico-accent-soft)',
+                  color: 'var(--vico-accent)',
+                }}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>{isLoadingArtifact ? '...' : loadBtnLabel}</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setFullscreenApp({ title: 'Live Sandbox Preview', code })}
-                  aria-label={t.sandbox.runFullscreen}
-                  className="p-1.5 rounded-lg border cursor-pointer"
-                  style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
-                >
-                  <Maximize2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+              {rightTab === 'editor' && (
+                <>
+                  {/* Split / Code / Preview toggle */}
+                  <div className="flex p-0.5 rounded-lg border text-[11px]" style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('split')}
+                      title={t.sandbox.viewSplit}
+                      className="px-2 py-1 rounded-md font-semibold cursor-pointer inline-flex items-center gap-1"
+                      style={viewMode === 'split' ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' } : undefined}
+                    >
+                      <Columns2 className="w-3 h-3" />
+                      <span className="hidden sm:inline">{t.sandbox.viewSplit}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('code')}
+                      className="px-2 py-1 rounded-md font-semibold cursor-pointer inline-flex items-center gap-1"
+                      style={viewMode === 'code' ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' } : undefined}
+                    >
+                      <Code2 className="w-3 h-3" />
+                      <span className="hidden sm:inline">{t.sandbox.viewCode}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('preview')}
+                      className="px-2 py-1 rounded-md font-semibold cursor-pointer inline-flex items-center gap-1"
+                      style={viewMode === 'preview' ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' } : undefined}
+                    >
+                      <Eye className="w-3 h-3" />
+                      <span className="hidden sm:inline">{t.sandbox.viewPreview}</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer"
+                    style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copied ? t.sandbox.copied : t.sandbox.copyCode}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setFullscreenApp({ title: loadedTitle || 'Live Sandbox Preview', code })}
+                    aria-label={t.sandbox.runFullscreen}
+                    title={t.sandbox.runFullscreen}
+                    data-testid="sandbox-editor-fullscreen-btn"
+                    className="p-1.5 rounded-lg border cursor-pointer hover:opacity-85"
+                    style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           {rightTab === 'editor' && (
@@ -529,12 +615,25 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
                   />
                 )}
                 {viewMode !== 'code' && (
-                  <iframe
-                    title="VICO Sandbox Live Preview"
-                    srcDoc={code}
-                    sandbox="allow-scripts allow-modals allow-forms"
-                    className="w-full h-full min-h-[380px] border-0 bg-slate-950"
-                  />
+                  <div className="relative w-full h-full min-h-[380px] bg-slate-950">
+                    <button
+                      type="button"
+                      onClick={() => setFullscreenApp({ title: loadedTitle || 'Live Sandbox Preview', code })}
+                      title={t.sandbox.runFullscreen}
+                      aria-label={t.sandbox.runFullscreen}
+                      data-testid="sandbox-canvas-fullscreen-btn"
+                      className="absolute top-2 right-2 z-10 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-white text-[11px] font-semibold border border-white/20 backdrop-blur-sm cursor-pointer"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                      <span className="hidden sm:inline">{t.sandbox.runFullscreen}</span>
+                    </button>
+                    <iframe
+                      title={loadedTitle || 'VICO Sandbox Live Preview'}
+                      srcDoc={code || undefined}
+                      sandbox="allow-scripts allow-modals allow-forms"
+                      className="w-full h-full min-h-[380px] border-0 bg-slate-950 block"
+                    />
+                  </div>
                 )}
               </div>
 
@@ -622,7 +721,22 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
                           type="button"
                           onClick={() => {
                             onHaptic();
+                            setFullscreenApp({ title: cp.title, code: cp.code });
+                          }}
+                          aria-label={`${t.sandbox.runFullscreen} ${cp.title}`}
+                          title={t.sandbox.runFullscreen}
+                          data-testid={`checkpoint-fullscreen-${cp.id}`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold cursor-pointer"
+                          style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+                        >
+                          <Maximize2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onHaptic();
                             setCode(cp.code);
+                            setLoadedTitle(cp.title);
                             setRightTab('editor');
                             onNotify(
                               lang === 'zh'
@@ -819,6 +933,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
       {/* Fullscreen App Runner Modal */}
       {fullscreenApp && (
         <div
+          ref={fullscreenAppContainerRef}
           className="fixed inset-0 z-[85] bg-slate-950 flex flex-col"
           role="dialog"
           aria-modal="true"
@@ -829,6 +944,15 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
+                onClick={() => void toggleNativeFullscreen(fullscreenAppContainerRef.current)}
+                title={t.sandbox.runFullscreen}
+                aria-label={t.sandbox.runFullscreen}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer inline-flex items-center justify-center"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => exportHtmlFile(fullscreenApp.code, fullscreenApp.title, false)}
                 className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold cursor-pointer"
               >
@@ -836,7 +960,12 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setFullscreenApp(null)}
+                onClick={() => {
+                  if (document.fullscreenElement) {
+                    void document.exitFullscreen().catch(() => undefined);
+                  }
+                  setFullscreenApp(null);
+                }}
                 className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
               >
                 <X className="w-3.5 h-3.5" />
@@ -846,7 +975,7 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
           </div>
           <iframe
             title={fullscreenApp.title}
-            srcDoc={fullscreenApp.code}
+            srcDoc={fullscreenApp.code || undefined}
             sandbox="allow-scripts allow-modals allow-forms"
             className="flex-1 w-full border-0 bg-white"
           />
@@ -856,17 +985,27 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
       {/* Fullscreen AI Provider Modal */}
       {fullscreenAiProvider && (
         <div
+          ref={fullscreenAiContainerRef}
           className="fixed inset-0 z-[90] bg-slate-950 flex flex-col"
           role="dialog"
           aria-modal="true"
           aria-label={fullscreenAiProvider.name}
         >
           <div className="safe-top px-4 py-3 bg-slate-900 border-b border-white/10 text-white flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <span className="font-display font-bold text-base">{fullscreenAiProvider.name}</span>
-              <span className="text-xs text-slate-400 font-mono-code hidden sm:inline">{fullscreenAiProvider.url}</span>
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="font-display font-bold text-base truncate">{fullscreenAiProvider.name}</span>
+              <span className="text-xs text-slate-400 font-mono-code hidden sm:inline truncate">{fullscreenAiProvider.url}</span>
             </div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void toggleNativeFullscreen(fullscreenAiContainerRef.current)}
+                title={t.sandbox.runFullscreen}
+                aria-label={t.sandbox.runFullscreen}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer inline-flex items-center justify-center"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+              </button>
               <a
                 href={fullscreenAiProvider.url}
                 target="_blank"
@@ -878,7 +1017,12 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
               </a>
               <button
                 type="button"
-                onClick={() => setFullscreenAiProvider(null)}
+                onClick={() => {
+                  if (document.fullscreenElement) {
+                    void document.exitFullscreen().catch(() => undefined);
+                  }
+                  setFullscreenAiProvider(null);
+                }}
                 className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white cursor-pointer inline-flex items-center gap-1"
               >
                 <X className="w-3.5 h-3.5" />

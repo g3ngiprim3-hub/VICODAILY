@@ -275,6 +275,42 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const today = useMemo(() => new Date(), []);
   const todayKey = formatLocalDateKey(today);
+  const calendarScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastCenteredModeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const modeStamp = `${viewMode}:${todayKey}`;
+    if (lastCenteredModeRef.current === modeStamp) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const wrapper = calendarScrollRef.current;
+      if (!wrapper) return;
+      const todayEl = wrapper.querySelector<HTMLElement>(`[data-testid="cal-cell-${todayKey}"]`);
+      if (!todayEl) return;
+
+      const isMobileOrTablet = window.innerWidth < 1024;
+      const overflowsHorizontally = wrapper.scrollWidth > wrapper.clientWidth + 4;
+      if (!isMobileOrTablet && !overflowsHorizontally) {
+        lastCenteredModeRef.current = modeStamp;
+        return;
+      }
+
+      if (overflowsHorizontally) {
+        const elRect = todayEl.getBoundingClientRect();
+        const wrapRect = wrapper.getBoundingClientRect();
+        const targetLeft =
+          wrapper.scrollLeft + (elRect.left - wrapRect.left) - (wrapper.clientWidth - elRect.width) / 2;
+        wrapper.scrollTo({ left: Math.max(0, targetLeft), behavior: 'auto' });
+      }
+
+      if (isMobileOrTablet) {
+        todayEl.scrollIntoView({ behavior: 'auto', block: 'center', inline: 'center' });
+      }
+      lastCenteredModeRef.current = modeStamp;
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [viewMode, todayKey]);
 
   const openDayModal = (dateKey: string) => {
     onHaptic();
@@ -842,7 +878,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         {/* Horizontal scroll wrapper on very small screens to keep 7-column density legible */}
-        <div className="overflow-x-auto rounded-b-2xl">
+        <div ref={calendarScrollRef} className="overflow-x-auto rounded-b-2xl">
           <div className="min-w-[760px]">
             {/* Weekday headers */}
             <div
