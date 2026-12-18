@@ -144,7 +144,7 @@ export const WheelPicker: React.FC<WheelPickerProps> = ({
     onChange(out);
   };
 
-  const years = Array.from({ length: 6 }, (_, i) => ({
+  const years = Array.from({ length: 66 }, (_, i) => ({
     value: 2025 + i,
     display: String(2025 + i),
   }));

@@ -88,6 +88,22 @@ export interface Translations {
     legendReminder: string;
     legendAlarm: string;
     legendEvent: string;
+    selectMonthTitle: string;
+    prevYear: string;
+    nextYear: string;
+    agendaTab: string;
+    alarmTab: string;
+    reminderTab: string;
+    quickDateLabel: string;
+    quickTimeLabel: string;
+    textColorLabel: string;
+    noteColorLabel: string;
+    soundTypeLabel: string;
+    saveNoteBtn: string;
+    saveAlarmBtn: string;
+    saveReminderBtn: string;
+    openWheelBtn: string;
+    hideWheelBtn: string;
   };
   notes: {
     title: string;
@@ -320,6 +336,9 @@ export interface Translations {
     restoreCreated: string;
     accountTitle: string;
     switchAccount: string;
+    autoSyncMediaTitle: string;
+    autoSyncMediaDesc: string;
+    autoSyncMediaToggle: string;
   };
   attachments: {
     title: string;
@@ -348,6 +367,34 @@ export interface Translations {
     compressedBadge: string;
     errMicUnavailable: string;
     errMicDenied: string;
+    syncMediaBtn: string;
+    syncMediaConfirmTitle: string;
+    syncMediaYes: string;
+    syncMediaNo: string;
+    syncMediaQueued: string;
+  };
+  agentSkills: {
+    title: string;
+    subtitle: string;
+    uploadBtn: string;
+    limitLabel: string;
+    limitReached: string;
+    invalidFormat: string;
+    activeLabel: string;
+    enableAll: string;
+    disableAll: string;
+    emptyState: string;
+    nameLabel: string;
+    descLabel: string;
+    contentLabel: string;
+    editSkillTitle: string;
+    activeBadge: string;
+    inactiveBadge: string;
+    uploadedCount: string;
+    searchPlaceholder: string;
+    showPanel: string;
+    hidePanel: string;
+    skillsAppliedLabel: string;
   };
 }
 
@@ -440,6 +487,22 @@ export const I18N: Record<LangCode, Translations> = {
       legendReminder: 'Recordatorio',
       legendAlarm: 'Alarma',
       legendEvent: 'Evento',
+      selectMonthTitle: 'Ir rápido a mes',
+      prevYear: 'Año anterior',
+      nextYear: 'Año siguiente',
+      agendaTab: 'Agenda del día',
+      alarmTab: 'Alarma',
+      reminderTab: 'Recordatorio',
+      quickDateLabel: 'Fecha rápida',
+      quickTimeLabel: 'Hora rápida',
+      textColorLabel: 'Color de texto',
+      noteColorLabel: 'Color de nota',
+      soundTypeLabel: 'Tipo de sonido',
+      saveNoteBtn: 'Guardar nota',
+      saveAlarmBtn: 'Crear alarma',
+      saveReminderBtn: 'Crear recordatorio',
+      openWheelBtn: 'Selector 3D (2025–2090)',
+      hideWheelBtn: 'Ocultar selector 3D',
     },
     notes: {
       title: 'Notas Avanzadas',
@@ -672,6 +735,9 @@ export const I18N: Record<LangCode, Translations> = {
       restoreCreated: 'Punto de restauración guardado localmente.',
       accountTitle: 'Cuenta y Pantalla de Bienvenida',
       switchAccount: 'Volver a pantalla de acceso',
+      autoSyncMediaTitle: 'Auto-sincronizar archivos multimedia',
+      autoSyncMediaDesc: 'Por defecto desactivado: imágenes, PDF y sonidos requieren confirmación manual antes de subirse a la nube.',
+      autoSyncMediaToggle: 'Auto-sincronizar multimedia',
     },
     attachments: {
       title: 'Adjuntos',
@@ -700,6 +766,34 @@ export const I18N: Record<LangCode, Translations> = {
       compressedBadge: 'Comprimida',
       errMicUnavailable: 'El micrófono o la grabación de voz no están disponibles en este navegador.',
       errMicDenied: 'Permiso de micrófono denegado. Habilítalo para grabar notas de voz.',
+      syncMediaBtn: 'Sincronizar',
+      syncMediaConfirmTitle: 'Sincronizar este archivo',
+      syncMediaYes: 'Sí',
+      syncMediaNo: 'No',
+      syncMediaQueued: 'Archivo marcado para sincronizar.',
+    },
+    agentSkills: {
+      title: 'Skills del Agente',
+      subtitle: 'Sube archivos .md, .json o .skill (hasta 200). Activa una o varias a la vez y edítalas.',
+      uploadBtn: 'Subir skills',
+      limitLabel: 'máx. 200',
+      limitReached: 'Límite alcanzado: máximo 200 skills.',
+      invalidFormat: 'Formato no válido. Solo se aceptan archivos .md, .json y .skill.',
+      activeLabel: 'activas',
+      enableAll: 'Activar todas',
+      disableAll: 'Desactivar todas',
+      emptyState: 'Sin skills cargadas. Sube archivos .md, .json o .skill desde tu dispositivo.',
+      nameLabel: 'Nombre',
+      descLabel: 'Descripción',
+      contentLabel: 'Instrucciones / contenido',
+      editSkillTitle: 'Editar skill',
+      activeBadge: 'Activa',
+      inactiveBadge: 'Inactiva',
+      uploadedCount: 'skill(s) añadidas.',
+      searchPlaceholder: 'Filtrar skills...',
+      showPanel: 'Skills',
+      hidePanel: 'Ocultar skills',
+      skillsAppliedLabel: 'Skills aplicadas',
     },
   },
   en: {
@@ -790,6 +884,22 @@ export const I18N: Record<LangCode, Translations> = {
       legendReminder: 'Reminder',
       legendAlarm: 'Alarm',
       legendEvent: 'Event',
+      selectMonthTitle: 'Jump to month',
+      prevYear: 'Previous year',
+      nextYear: 'Next year',
+      agendaTab: 'Day schedule',
+      alarmTab: 'Alarm',
+      reminderTab: 'Reminder',
+      quickDateLabel: 'Quick date',
+      quickTimeLabel: 'Quick time',
+      textColorLabel: 'Text color',
+      noteColorLabel: 'Note color',
+      soundTypeLabel: 'Sound type',
+      saveNoteBtn: 'Save note',
+      saveAlarmBtn: 'Create alarm',
+      saveReminderBtn: 'Create reminder',
+      openWheelBtn: '3D Picker (2025–2090)',
+      hideWheelBtn: 'Hide 3D picker',
     },
     notes: {
       title: 'Advanced Notes',
@@ -1022,6 +1132,9 @@ export const I18N: Record<LangCode, Translations> = {
       restoreCreated: 'Restore point saved locally.',
       accountTitle: 'Account & Welcome Screen',
       switchAccount: 'Return to sign-in screen',
+      autoSyncMediaTitle: 'Auto-sync media files',
+      autoSyncMediaDesc: 'Off by default: images, PDFs, and audio files require manual confirmation before uploading to the cloud.',
+      autoSyncMediaToggle: 'Auto-sync media',
     },
     attachments: {
       title: 'Attachments',
@@ -1050,6 +1163,34 @@ export const I18N: Record<LangCode, Translations> = {
       compressedBadge: 'Compressed',
       errMicUnavailable: 'Microphone recording is unavailable in this browser.',
       errMicDenied: 'Microphone permission denied. Enable it to record voice notes.',
+      syncMediaBtn: 'Sync',
+      syncMediaConfirmTitle: 'Sync this file',
+      syncMediaYes: 'Yes',
+      syncMediaNo: 'No',
+      syncMediaQueued: 'File queued for sync.',
+    },
+    agentSkills: {
+      title: 'Agent Skills',
+      subtitle: 'Upload .md, .json, or .skill files (up to 200). Enable one or multiple at once and edit them.',
+      uploadBtn: 'Upload skills',
+      limitLabel: 'max 200',
+      limitReached: 'Limit reached: maximum 200 skills.',
+      invalidFormat: 'Unsupported format. Only .md, .json, and .skill files are allowed.',
+      activeLabel: 'active',
+      enableAll: 'Enable all',
+      disableAll: 'Disable all',
+      emptyState: 'No skills uploaded yet. Upload .md, .json, or .skill files from your device.',
+      nameLabel: 'Name',
+      descLabel: 'Description',
+      contentLabel: 'Instructions / content',
+      editSkillTitle: 'Edit skill',
+      activeBadge: 'Active',
+      inactiveBadge: 'Inactive',
+      uploadedCount: 'skill(s) added.',
+      searchPlaceholder: 'Filter skills...',
+      showPanel: 'Skills',
+      hidePanel: 'Hide skills',
+      skillsAppliedLabel: 'Skills applied',
     },
   },
   zh: {
@@ -1140,6 +1281,22 @@ export const I18N: Record<LangCode, Translations> = {
       legendReminder: '提醒',
       legendAlarm: '闹钟',
       legendEvent: '事件',
+      selectMonthTitle: '快速跳转月份',
+      prevYear: '上一年',
+      nextYear: '下一年',
+      agendaTab: '当日日程',
+      alarmTab: '闹钟',
+      reminderTab: '提醒',
+      quickDateLabel: '快捷日期',
+      quickTimeLabel: '快捷时间',
+      textColorLabel: '文字颜色',
+      noteColorLabel: '笔记颜色',
+      soundTypeLabel: '提示音类型',
+      saveNoteBtn: '保存笔记',
+      saveAlarmBtn: '创建闹钟',
+      saveReminderBtn: '创建提醒',
+      openWheelBtn: '3D 选择器 (2025–2090)',
+      hideWheelBtn: '收起 3D 选择器',
     },
     notes: {
       title: '高级笔记',
@@ -1372,6 +1529,9 @@ export const I18N: Record<LangCode, Translations> = {
       restoreCreated: '恢复点已保存至本地 IndexedDB。',
       accountTitle: '账号与欢迎页',
       switchAccount: '返回登录欢迎页',
+      autoSyncMediaTitle: '自动同步多媒体文件',
+      autoSyncMediaDesc: '默认关闭：图片、PDF 与音频文件在上传至云端前需手动确认。',
+      autoSyncMediaToggle: '自动同步多媒体',
     },
     attachments: {
       title: '附件',
@@ -1400,6 +1560,34 @@ export const I18N: Record<LangCode, Translations> = {
       compressedBadge: '已压缩',
       errMicUnavailable: '当前浏览器不支持麦克风录音。',
       errMicDenied: '麦克风权限被拒绝，请开启后录制语音笔记。',
+      syncMediaBtn: '同步',
+      syncMediaConfirmTitle: '同步此文件',
+      syncMediaYes: '是',
+      syncMediaNo: '否',
+      syncMediaQueued: '文件已加入同步队列。',
+    },
+    agentSkills: {
+      title: '代理技能 (Skills)',
+      subtitle: '支持上传 .md、.json、.skill 文件（最多 200 个），可同时启用多个并随时编辑。',
+      uploadBtn: '上传技能',
+      limitLabel: '最多 200 个',
+      limitReached: '已达上限：最多 200 个技能。',
+      invalidFormat: '不支持的文件格式，仅支持 .md、.json 与 .skill。',
+      activeLabel: '已启用',
+      enableAll: '全部启用',
+      disableAll: '全部停用',
+      emptyState: '暂无技能文件。请从设备选择 .md、.json 或 .skill 文件上传。',
+      nameLabel: '名称',
+      descLabel: '简介',
+      contentLabel: '指令 / 内容',
+      editSkillTitle: '编辑技能',
+      activeBadge: '已启用',
+      inactiveBadge: '未启用',
+      uploadedCount: '个技能已添加。',
+      searchPlaceholder: '搜索技能...',
+      showPanel: '技能',
+      hidePanel: '收起技能',
+      skillsAppliedLabel: '已应用技能',
     },
   },
 };

@@ -1,6 +1,7 @@
 import type {
   BrainAgentCheckpoint,
   BrainAgentMessage,
+  BrainAgentSkill,
   LangCode,
   LocalAiConfig,
   MindMapBranchStyle,
@@ -45,6 +46,7 @@ export interface AgentExecutionInput {
   allMindMaps: MindMapDoc[];
   airGap: boolean;
   preferredContext?: 'spreadsheet' | 'mindmap' | 'auto';
+  activeSkills?: BrainAgentSkill[];
 }
 
 export interface AgentExecutionOutput {
@@ -411,7 +413,28 @@ export async function runBrainAgentPrompt(
     allMindMaps,
     airGap,
     preferredContext = 'auto',
+    activeSkills = [],
   } = input;
+
+  const enabledSkills = activeSkills.filter((s) => s.enabled && s.content.trim().length > 0);
+  const buildSkillsPromptBlock = (skills: BrainAgentSkill[]): string => {
+    if (skills.length === 0) return '';
+    const maxTotalChars = 12000;
+    const perSkillMax = Math.max(220, Math.floor(maxTotalChars / Math.max(1, skills.length)));
+    const lines: string[] = [];
+    let used = 0;
+    for (const sk of skills) {
+      const snippet = sk.content.trim().slice(0, perSkillMax);
+      const block = `[Skill: ${sk.name} (.${sk.format})]${sk.description ? ` — ${sk.description}` : ''}\n${snippet}`;
+      if (used + block.length > maxTotalChars) break;
+      lines.push(block);
+      used += block.length;
+    }
+    return lines.length > 0
+      ? `\n\nActive User Skills (${lines.length}/${skills.length} applied — follow these instructions when relevant):\n${lines.join('\n\n')}`
+      : '';
+  };
+  const activeSkillsNames = enabledSkills.map((s) => s.name);
 
   const L = (es: string, en: string, zh: string) =>
     lang === 'zh' ? zh : lang === 'en' ? en : es;
@@ -462,7 +485,7 @@ Respond ONLY with valid JSON matching this schema (no markdown fences):
   }
 }
 Current sheet cells sample: ${JSON.stringify(activeSheet?.cells || {}).slice(0, 900)}
-Current mindmap title: ${activeMindMap?.title || 'none'} (${activeMindMap?.nodes.length || 0} nodes)`;
+Current mindmap title: ${activeMindMap?.title || 'none'} (${activeMindMap?.nodes.length || 0} nodes)${buildSkillsPromptBlock(enabledSkills)}`;
 
     const completion = await runMultiApiCompletion(cfg, systemPrompt, prompt, taskType, airGap);
     if (completion.ok && completion.text.trim()) {
@@ -537,7 +560,13 @@ Current mindmap title: ${activeMindMap?.title || 'none'} (${activeMindMap?.nodes
               L('Acciones aplicadas correctamente.', 'Actions applied cleanly.', '操作已成功应用。'),
             providerUsed: completion.providerName,
             modelVersionUsed: completion.modelVersion,
-            failoverTrace: completion.failoverTrace,
+            failoverTrace:
+              activeSkillsNames.length > 0
+                ? [
+                    ...(completion.failoverTrace || []),
+                    `${L('Skills', 'Skills', '技能')}: ${activeSkillsNames.slice(0, 8).join(', ')}${activeSkillsNames.length > 8 ? ` (+${activeSkillsNames.length - 8})` : ''}`,
+                  ]
+                : completion.failoverTrace,
             actionsApplied,
             checkpointId: didMutate ? checkpoint.id : undefined,
             createdAt: Date.now(),
@@ -625,6 +654,11 @@ Current mindmap title: ${activeMindMap?.title || 'none'} (${activeMindMap?.nodes
         'No active Multi-API key · Using local constructor engine (download a model in Settings)',
         '未配置外部 Multi-API 密钥 · 使用本地引擎（可在设置中下载本地模型）'
       )
+    );
+  }
+  if (activeSkillsNames.length > 0) {
+    trace.push(
+      `${L('Skills aplicadas', 'Skills applied', '已应用技能')} (${activeSkillsNames.length}): ${activeSkillsNames.slice(0, 8).join(', ')}${activeSkillsNames.length > 8 ? ` (+${activeSkillsNames.length - 8})` : ''}`
     );
   }
 

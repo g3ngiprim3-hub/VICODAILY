@@ -98,6 +98,27 @@ export function inferAttachmentKind(
   return 'pdf';
 }
 
+export function isMediaAttachment(
+  att: Pick<NoteAttachment, 'kind' | 'mimeType' | 'name' | 'url'>
+): boolean {
+  const kind = inferAttachmentKind(att);
+  return kind === 'image' || kind === 'pdf' || kind === 'audio';
+}
+
+export function prepareAttachmentsForCloudPayload(
+  attachments: NoteAttachment[] | undefined,
+  autoSyncMedia: boolean
+): NoteAttachment[] {
+  if (!Array.isArray(attachments)) return [];
+  if (autoSyncMedia) return attachments;
+  return attachments.map((att) => {
+    if (!isMediaAttachment(att)) return att;
+    const status = att.syncStatus || 'local';
+    if (status === 'synced' || status === 'pending') return att;
+    return { ...att, dataUrl: '', syncStatus: 'local' as const };
+  });
+}
+
 export function formatAttachmentBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${bytes} B`;
@@ -724,27 +745,40 @@ export async function syncTargetAttachmentsCloud(params: {
   targetId: string;
   attachments: NoteAttachment[];
   knownCloudDocIds: Set<string>;
+  autoSyncMedia?: boolean;
 }): Promise<NoteAttachment[]> {
-  const { uid, targetType, targetId, attachments, knownCloudDocIds } = params;
+  const { uid, targetType, targetId, attachments, knownCloudDocIds, autoSyncMedia = false } = params;
   const store = targetTypeToStore(targetType);
   const now = Date.now();
 
+  const canPushAtt = (att: NoteAttachment) => {
+    if (!isMediaAttachment(att)) return true;
+    if (autoSyncMedia) return true;
+    const st = att.syncStatus || 'local';
+    return st === 'pending' || st === 'synced' || st === 'error';
+  };
+
   if (targetType === 'note') {
-    // Notes themselves are synced in users/{uid}/workspace/notes__<noteId>
-    // Verify size budget fits Firestore 780 KB limit
-    const syncedList = applySyncStatusToAttachments(attachments, 'synced', now);
+    const syncedList = attachments.map((att) =>
+      canPushAtt(att)
+        ? { ...att, kind: inferAttachmentKind(att), syncStatus: 'synced' as const, syncedAt: now }
+        : { ...att, kind: inferAttachmentKind(att), syncStatus: 'local' as const }
+    );
     removePendingAttachmentTarget(targetType, targetId);
     return syncedList;
   }
 
   const bundleId = `att_${targetId}`;
-  if (attachments.length === 0) {
-    await deleteCloudWorkspaceItem(uid, store, bundleId, knownCloudDocIds);
+  const syncableAttachments = attachments.filter(canPushAtt);
+  if (attachments.length === 0 || syncableAttachments.length === 0) {
+    if (attachments.length === 0) {
+      await deleteCloudWorkspaceItem(uid, store, bundleId, knownCloudDocIds);
+    }
     removePendingAttachmentTarget(targetType, targetId);
-    return [];
+    return attachments;
   }
 
-  const syncedAttachments = applySyncStatusToAttachments(attachments, 'synced', now);
+  const syncedBundle = applySyncStatusToAttachments(syncableAttachments, 'synced', now);
   const { trimmedBinary } = await upsertCloudWorkspaceItem(
     uid,
     store,
@@ -752,7 +786,7 @@ export async function syncTargetAttachmentsCloud(params: {
       id: bundleId,
       targetType,
       targetId,
-      attachments: syncedAttachments,
+      attachments: syncedBundle,
       updatedAt: now,
     },
     knownCloudDocIds
@@ -760,14 +794,18 @@ export async function syncTargetAttachmentsCloud(params: {
 
   removePendingAttachmentTarget(targetType, targetId);
 
-  if (trimmedBinary) {
-    return syncedAttachments.map((att) =>
-      att.dataUrl && att.dataUrl.length > 65_000
-        ? { ...att, syncStatus: 'local' as const, syncedAt: undefined }
-        : att
-    );
-  }
-  return syncedAttachments;
+  const syncedMap = new Map(
+    (trimmedBinary
+      ? syncedBundle.map((att) =>
+          att.dataUrl && att.dataUrl.length > 65_000
+            ? { ...att, syncStatus: 'local' as const, syncedAt: undefined }
+            : att
+        )
+      : syncedBundle
+    ).map((a) => [a.id, a])
+  );
+
+  return attachments.map((att) => syncedMap.get(att.id) || att);
 }
 
 export async function reconcileAttachmentsWithEntities(params: {

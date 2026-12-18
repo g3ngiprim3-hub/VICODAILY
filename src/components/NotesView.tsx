@@ -20,8 +20,20 @@ import type {
 } from '../types';
 import type { Translations } from '../data/i18n';
 import { generateId } from '../utils/core';
+import { ALARM_TONES, playAlarmTone, stopAlarmTone } from '../utils/audio';
 import { AttachmentsPanel } from './AttachmentsPanel';
 import { EmojiPickerButton } from './EmojiPickerButton';
+
+export const NOTE_TEXT_COLORS = [
+  { id: 'default', label: 'Default', hex: '' },
+  { id: 'slate', label: 'Slate', hex: '#0f172a' },
+  { id: 'sky', label: 'Sky', hex: '#0284c7' },
+  { id: 'indigo', label: 'Indigo', hex: '#4f46e5' },
+  { id: 'emerald', label: 'Emerald', hex: '#059669' },
+  { id: 'amber', label: 'Amber', hex: '#d97706' },
+  { id: 'rose', label: 'Rose', hex: '#e11d48' },
+  { id: 'violet', label: 'Violet', hex: '#7c3aed' },
+];
 
 export const NOTE_COLORS: Record<
   NoteColorId,
@@ -74,6 +86,7 @@ interface NotesViewProps {
   showAllFloating: boolean;
   canEdit: boolean;
   canSyncCloud?: boolean;
+  autoSyncMedia?: boolean;
   defaultAttachmentStatus?: AttachmentSyncStatus;
   isAttachmentsLoading?: boolean;
   focusedNoteId: string | null;
@@ -82,6 +95,7 @@ interface NotesViewProps {
   onDeleteNote: (id: string) => void;
   onToggleFloat: (id: string) => void;
   onToggleAllFloating: () => void;
+  onSyncNoteAttachment?: (noteId: string, attId: string) => void;
   onRetryAttachmentSync?: () => void;
   onNotify: (msg: string) => void;
   onHaptic: () => void;
@@ -95,6 +109,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   showAllFloating,
   canEdit,
   canSyncCloud = false,
+  autoSyncMedia = false,
   defaultAttachmentStatus = 'local',
   isAttachmentsLoading = false,
   focusedNoteId,
@@ -103,6 +118,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   onDeleteNote,
   onToggleFloat,
   onToggleAllFloating,
+  onSyncNoteAttachment,
   onRetryAttachmentSync,
   onNotify,
   onHaptic,
@@ -119,8 +135,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [tagsRaw, setTagsRaw] = useState('');
   const [color, setColor] = useState<NoteColorId>('sky');
   const [emoji, setEmoji] = useState<string | undefined>(undefined);
+  const [textColor, setTextColor] = useState<string>('');
+  const [toneId, setToneId] = useState<string>('');
   const [pinned, setPinned] = useState(false);
   const [date, setDate] = useState('');
+  const [time, setTime] = useState('');
   const [attachments, setAttachments] = useState<NoteAttachment[]>([]);
   const [formError, setFormError] = useState('');
 
@@ -133,8 +152,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setTagsRaw('');
     setColor('sky');
     setEmoji(undefined);
+    setTextColor('');
+    setToneId('');
     setPinned(false);
     setDate('');
+    setTime('');
     setAttachments([]);
     setFormError('');
     setIsComposerOpen(true);
@@ -149,8 +171,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setTagsRaw(note.tags.join(', '));
     setColor(note.color);
     setEmoji(note.emoji);
+    setTextColor(note.textColor || '');
+    setToneId(note.toneId || '');
     setPinned(note.pinned);
     setDate(note.date || '');
+    setTime(note.time || '');
     setAttachments(note.attachments || []);
     setFormError('');
     setIsComposerOpen(true);
@@ -191,8 +216,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
           tags,
           color,
           emoji: emoji || undefined,
+          textColor: textColor || undefined,
+          toneId: toneId || undefined,
           pinned,
           date: date || undefined,
+          time: time || undefined,
           attachments,
           updatedAt: now,
         }
@@ -204,8 +232,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
           tags,
           color,
           emoji: emoji || undefined,
+          textColor: textColor || undefined,
+          toneId: toneId || undefined,
           pinned,
           date: date || undefined,
+          time: time || undefined,
           attachments,
           floating: false,
           createdAt: now,
@@ -273,7 +304,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <h3 className="font-display font-bold text-base leading-snug break-words">
+            <h3
+              className="font-display font-bold text-base leading-snug break-words"
+              style={note.textColor ? { color: note.textColor } : undefined}
+            >
               {note.emoji && (
                 <span className="mr-1.5 inline-block" aria-hidden="true">
                   {note.emoji}
@@ -284,6 +318,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             <p className="text-[11px] mt-0.5 opacity-70">
               {note.category}
               {note.date ? ` · ${note.date}` : ''}
+              {note.time ? ` ${note.time}` : ''}
               {note.tags.length > 0 ? ` · ${note.tags.map((tg) => `#${tg}`).join(' ')}` : ''}
             </p>
           </div>
@@ -302,7 +337,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
           )}
         </div>
 
-        <p className="text-sm leading-relaxed whitespace-pre-line break-words opacity-90 flex-1">
+        <p
+          className="text-sm leading-relaxed whitespace-pre-line break-words opacity-90 flex-1"
+          style={note.textColor ? { color: note.textColor } : undefined}
+        >
           {note.content}
         </p>
 
@@ -319,6 +357,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
             isLoading={isAttachmentsLoading}
             defaultSyncStatus={defaultAttachmentStatus}
             canSyncCloud={canSyncCloud}
+            autoSyncMedia={autoSyncMedia}
+            onSyncAttachment={
+              onSyncNoteAttachment ? (attId) => onSyncNoteAttachment(note.id, attId) : undefined
+            }
             onRetrySync={onRetryAttachmentSync}
             onNotify={onNotify}
             onHaptic={onHaptic}
@@ -698,6 +740,72 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </button>
             </div>
 
+            {/* Text Color & Sound Tone */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="space-y-1">
+                <span className="block text-xs font-medium" style={{ color: 'var(--vico-text-muted)' }}>
+                  {t.dashboard.textColorLabel}
+                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {NOTE_TEXT_COLORS.map((tc) => {
+                    const active = textColor === tc.hex;
+                    return (
+                      <button
+                        key={tc.id}
+                        type="button"
+                        onClick={() => {
+                          onHaptic();
+                          setTextColor(tc.hex);
+                        }}
+                        aria-label={tc.label}
+                        aria-pressed={active}
+                        className={`w-6 h-6 rounded-full border cursor-pointer transition-transform ${
+                          active ? 'scale-115 ring-2 ring-offset-1 ring-sky-500' : 'opacity-80 hover:opacity-100'
+                        }`}
+                        style={{
+                          background: tc.hex || 'var(--vico-text)',
+                          borderColor: 'var(--vico-border)',
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="note-tone-select"
+                  className="block text-xs font-medium"
+                  style={{ color: 'var(--vico-text-muted)' }}
+                >
+                  {t.dashboard.soundTypeLabel}
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    id="note-tone-select"
+                    value={toneId}
+                    onChange={(e) => {
+                      setToneId(e.target.value);
+                      stopAlarmTone();
+                      if (e.target.value) playAlarmTone(e.target.value, false);
+                    }}
+                    className="flex-1 px-2.5 py-1.5 rounded-xl text-xs border"
+                    style={{
+                      background: 'var(--vico-surface-subtle)',
+                      borderColor: 'var(--vico-border)',
+                      color: 'var(--vico-text)',
+                    }}
+                  >
+                    <option value="">—</option>
+                    {ALARM_TONES.map((tone) => (
+                      <option key={tone.id} value={tone.id}>
+                        {tone.name[lang]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
             <AttachmentsPanel
               t={t}
               lang={lang}
@@ -708,6 +816,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               isLoading={isAttachmentsLoading}
               defaultSyncStatus={defaultAttachmentStatus}
               canSyncCloud={canSyncCloud}
+              autoSyncMedia={autoSyncMedia}
               onChange={setAttachments}
               onRetrySync={onRetryAttachmentSync}
               onNotify={onNotify}

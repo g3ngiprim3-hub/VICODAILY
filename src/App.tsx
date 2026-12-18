@@ -139,9 +139,11 @@ import {
   deleteTargetAttachmentsLocal,
   enqueuePendingAttachmentTarget,
   evaluateAttachmentSyncEligibility,
+  isMediaAttachment,
   loadPendingAttachmentTargets,
   normalizeAttachmentList,
   persistTargetAttachmentsLocal,
+  prepareAttachmentsForCloudPayload,
   reconcileAttachmentsWithEntities,
   removePendingAttachmentTarget,
   syncTargetAttachmentsCloud,
@@ -867,11 +869,12 @@ function AppWorkspace() {
 
         await dbImportSnapshot(mergedSnapshot, 'replace');
         applySnapshotCollections(mergedSnapshot, finalSettings);
+        const autoSyncMediaNow = Boolean(settingsRef.current.autoSyncMedia);
         const reconciledAfterSync = await reconcileAttachmentsWithEntities({
           notes: mergedSnapshot.stores.notes || [],
           reminders: mergedSnapshot.stores.reminders || [],
           alarms: mergedSnapshot.stores.alarms || [],
-          defaultStatus: 'synced',
+          defaultStatus: 'local',
         });
         notesRef.current = reconciledAfterSync.notes;
         alarmsRef.current = reconciledAfterSync.alarms;
@@ -882,16 +885,35 @@ function AppWorkspace() {
 
         for (const entry of itemsToPush) {
           if (settingsRef.current.airGap) break;
+          const isAttBundle =
+            (entry.store === 'alarms' || entry.store === 'reminders') &&
+            String(entry.item.id || '').startsWith('att_');
           if (
             (entry.store === 'alarms' || entry.store === 'reminders') &&
-            !String(entry.item.id || '').startsWith('att_')
+            !isAttBundle
           ) {
             continue;
+          }
+          let payloadItem = entry.item;
+          if (entry.store === 'notes' && Array.isArray(entry.item.attachments)) {
+            payloadItem = {
+              ...entry.item,
+              attachments: prepareAttachmentsForCloudPayload(
+                entry.item.attachments as NoteAttachment[],
+                autoSyncMediaNow
+              ),
+            };
+          } else if (isAttBundle && Array.isArray(entry.item.attachments) && !autoSyncMediaNow) {
+            const syncableOnly = (entry.item.attachments as NoteAttachment[]).filter(
+              (a) => !isMediaAttachment(a) || a.syncStatus === 'synced' || a.syncStatus === 'pending' || a.syncStatus === 'error'
+            );
+            if (syncableOnly.length === 0) continue;
+            payloadItem = { ...entry.item, attachments: syncableOnly };
           }
           await upsertCloudWorkspaceItem(
             user.uid,
             entry.store,
-            entry.item,
+            payloadItem,
             knownCloudDocIdsRef.current
           );
         }
@@ -1484,21 +1506,40 @@ function AppWorkspace() {
               removePendingAttachmentTarget('note', entry.targetId);
               continue;
             }
-            const syncedAtts = applySyncStatusToAttachments(targetNote.attachments || [], 'synced', Date.now());
-            const updatedNote: NoteItem = { ...targetNote, attachments: syncedAtts, updatedAt: Date.now() };
+            const autoSyncMediaNow = Boolean(settingsRef.current.autoSyncMedia);
+            const rawAtts = targetNote.attachments || [];
+            const canPush = (att: NoteAttachment) =>
+              !isMediaAttachment(att) ||
+              autoSyncMediaNow ||
+              att.syncStatus === 'pending' ||
+              att.syncStatus === 'synced' ||
+              att.syncStatus === 'error';
+            const nowTs = Date.now();
+            const markedAtts = rawAtts.map((att) =>
+              canPush(att)
+                ? { ...att, syncStatus: 'synced' as const, syncedAt: nowTs }
+                : { ...att, syncStatus: 'local' as const }
+            );
+            const cloudAtts = prepareAttachmentsForCloudPayload(rawAtts, autoSyncMediaNow).map((att) =>
+              canPush(att)
+                ? { ...att, syncStatus: 'synced' as const, syncedAt: nowTs }
+                : { ...att, syncStatus: 'local' as const }
+            );
+            const updatedNote: NoteItem = { ...targetNote, attachments: markedAtts, updatedAt: nowTs };
+            const cloudNote: NoteItem = { ...targetNote, attachments: cloudAtts, updatedAt: nowTs };
             const { trimmedBinary } = await upsertCloudWorkspaceItem(
               firebaseUser.uid,
               'notes',
-              updatedNote as unknown as Record<string, unknown> & { id: string },
+              cloudNote as unknown as Record<string, unknown> & { id: string },
               knownCloudDocIdsRef.current
             );
             const finalAtts = trimmedBinary
-              ? syncedAtts.map((att) =>
+              ? markedAtts.map((att) =>
                   att.dataUrl && att.dataUrl.length > 65_000
                     ? { ...att, syncStatus: 'local' as const, syncedAt: undefined }
                     : att
                 )
-              : syncedAtts;
+              : markedAtts;
             const finalNote: NoteItem = { ...updatedNote, attachments: finalAtts };
             await dbPut('notes', finalNote).catch(() => undefined);
             await persistTargetAttachmentsLocal('note', finalNote.id, finalAtts, settingsRef.current.lang).catch(() => undefined);
@@ -1518,6 +1559,7 @@ function AppWorkspace() {
               targetId: targetAlarm.id,
               attachments: targetAlarm.attachments || [],
               knownCloudDocIds: knownCloudDocIdsRef.current,
+              autoSyncMedia: Boolean(settingsRef.current.autoSyncMedia),
             });
             const updatedAlarm: AlarmItem = { ...targetAlarm, attachments: finalAtts };
             await dbPut('alarms', updatedAlarm).catch(() => undefined);
@@ -1538,6 +1580,7 @@ function AppWorkspace() {
               targetId: targetRem.id,
               attachments: targetRem.attachments || [],
               knownCloudDocIds: knownCloudDocIdsRef.current,
+              autoSyncMedia: Boolean(settingsRef.current.autoSyncMedia),
             });
             const updatedRem: ReminderItem = { ...targetRem, attachments: finalAtts };
             await dbPut('reminders', updatedRem).catch(() => undefined);
@@ -1558,21 +1601,40 @@ function AppWorkspace() {
         if (handledTargets.has(`note:${note.id}`)) continue;
         if (!note.attachments?.some((a) => a.syncStatus === 'pending' || a.syncStatus === 'error')) continue;
         try {
-          const syncedAtts = applySyncStatusToAttachments(note.attachments, 'synced', Date.now());
-          const updatedNote: NoteItem = { ...note, attachments: syncedAtts, updatedAt: Date.now() };
+          const autoSyncMediaNow = Boolean(settingsRef.current.autoSyncMedia);
+          const rawAtts = note.attachments;
+          const canPush = (att: NoteAttachment) =>
+            !isMediaAttachment(att) ||
+            autoSyncMediaNow ||
+            att.syncStatus === 'pending' ||
+            att.syncStatus === 'synced' ||
+            att.syncStatus === 'error';
+          const nowTs = Date.now();
+          const markedAtts = rawAtts.map((att) =>
+            canPush(att)
+              ? { ...att, syncStatus: 'synced' as const, syncedAt: nowTs }
+              : { ...att, syncStatus: 'local' as const }
+          );
+          const cloudAtts = prepareAttachmentsForCloudPayload(rawAtts, autoSyncMediaNow).map((att) =>
+            canPush(att)
+              ? { ...att, syncStatus: 'synced' as const, syncedAt: nowTs }
+              : { ...att, syncStatus: 'local' as const }
+          );
+          const updatedNote: NoteItem = { ...note, attachments: markedAtts, updatedAt: nowTs };
+          const cloudNote: NoteItem = { ...note, attachments: cloudAtts, updatedAt: nowTs };
           const { trimmedBinary } = await upsertCloudWorkspaceItem(
             firebaseUser.uid,
             'notes',
-            updatedNote as unknown as Record<string, unknown> & { id: string },
+            cloudNote as unknown as Record<string, unknown> & { id: string },
             knownCloudDocIdsRef.current
           );
           const finalAtts = trimmedBinary
-            ? syncedAtts.map((att) =>
+            ? markedAtts.map((att) =>
                 att.dataUrl && att.dataUrl.length > 65_000
                   ? { ...att, syncStatus: 'local' as const, syncedAt: undefined }
                   : att
               )
-            : syncedAtts;
+            : markedAtts;
           const finalNote: NoteItem = { ...updatedNote, attachments: finalAtts };
           await dbPut('notes', finalNote).catch(() => undefined);
           await persistTargetAttachmentsLocal('note', finalNote.id, finalAtts, settingsRef.current.lang).catch(() => undefined);
@@ -1595,6 +1657,7 @@ function AppWorkspace() {
             targetId: alm.id,
             attachments: alm.attachments,
             knownCloudDocIds: knownCloudDocIdsRef.current,
+            autoSyncMedia: Boolean(settingsRef.current.autoSyncMedia),
           });
           const updatedAlm: AlarmItem = { ...alm, attachments: finalAtts };
           await dbPut('alarms', updatedAlm).catch(() => undefined);
@@ -1619,6 +1682,7 @@ function AppWorkspace() {
             targetId: rem.id,
             attachments: rem.attachments,
             knownCloudDocIds: knownCloudDocIdsRef.current,
+            autoSyncMedia: Boolean(settingsRef.current.autoSyncMedia),
           });
           const updatedRem: ReminderItem = { ...rem, attachments: finalAtts };
           await dbPut('reminders', updatedRem).catch(() => undefined);
@@ -1859,6 +1923,7 @@ function AppWorkspace() {
   const saveNote = useCallback(
     (note: NoteItem) => {
       const now = Date.now();
+      const autoSyncMediaNow = Boolean(settingsRef.current.autoSyncMedia);
       const eligibility = evaluateAttachmentSyncEligibility({
         uid: firebaseUserRef.current?.uid || settingsRef.current.auth.uid || null,
         authMode: settingsRef.current.auth.mode,
@@ -1867,23 +1932,23 @@ function AppWorkspace() {
         currentUser: firebaseUserRef.current,
       });
       const pendingStatus = eligibility.canSync ? 'pending' : eligibility.defaultStatus;
-      const normalizedAtts = normalizeAttachmentList(note.attachments, pendingStatus).map((att) =>
-        att.syncStatus === 'synced'
-          ? att
-          : { ...att, syncStatus: pendingStatus }
-      );
+      const normalizedAtts = normalizeAttachmentList(note.attachments, 'local').map((att) => {
+        if (att.syncStatus === 'synced') return att;
+        if (isMediaAttachment(att) && !autoSyncMediaNow) {
+          return att.syncStatus === 'pending' ? att : { ...att, syncStatus: 'local' as const };
+        }
+        return { ...att, syncStatus: pendingStatus };
+      });
       const normalizedNote: NoteItem = {
         ...note,
         attachments: normalizedAtts,
         updatedAt: note.updatedAt || now,
       };
 
-      setNotes((prev) => {
-        const exists = prev.some((n) => n.id === normalizedNote.id);
-        return exists
-          ? prev.map((n) => (n.id === normalizedNote.id ? normalizedNote : n))
-          : [normalizedNote, ...prev];
-      });
+      notesRef.current = notesRef.current.some((n) => n.id === normalizedNote.id)
+        ? notesRef.current.map((n) => (n.id === normalizedNote.id ? normalizedNote : n))
+        : [normalizedNote, ...notesRef.current];
+      setNotes(notesRef.current);
       dbPut('notes', normalizedNote).catch(() => undefined);
       void persistTargetAttachmentsLocal(
         'note',
@@ -1895,9 +1960,21 @@ function AppWorkspace() {
       });
       broadcastSync();
 
-      if (normalizedAtts.length === 0) {
+      const canPushAtt = (att: NoteAttachment) =>
+        !isMediaAttachment(att) ||
+        autoSyncMediaNow ||
+        att.syncStatus === 'pending' ||
+        att.syncStatus === 'synced' ||
+        att.syncStatus === 'error';
+      const hasPushableAtts = normalizedAtts.some(canPushAtt);
+
+      if (normalizedAtts.length === 0 || !hasPushableAtts) {
         removePendingAttachmentTarget('note', normalizedNote.id);
-        scheduleCloudUpsert('notes', normalizedNote as unknown as Record<string, unknown> & { id: string }, 1200);
+        const sanitizedForCloud: NoteItem = {
+          ...normalizedNote,
+          attachments: prepareAttachmentsForCloudPayload(normalizedAtts, autoSyncMediaNow),
+        };
+        scheduleCloudUpsert('notes', sanitizedForCloud as unknown as Record<string, unknown> & { id: string }, 1200);
         return;
       }
 
@@ -1921,8 +1998,17 @@ function AppWorkspace() {
         pendingSyncTimersRef.current.delete(docKey);
       }
 
-      const syncedAtts = applySyncStatusToAttachments(normalizedAtts, 'synced', now);
-      const cloudNote: NoteItem = { ...normalizedNote, attachments: syncedAtts };
+      const syncedAtts = normalizedAtts.map((att) =>
+        canPushAtt(att)
+          ? { ...att, syncStatus: 'synced' as const, syncedAt: now }
+          : { ...att, syncStatus: 'local' as const }
+      );
+      const cloudAtts = prepareAttachmentsForCloudPayload(normalizedAtts, autoSyncMediaNow).map((att) =>
+        canPushAtt(att)
+          ? { ...att, syncStatus: 'synced' as const, syncedAt: now }
+          : { ...att, syncStatus: 'local' as const }
+      );
+      const cloudNote: NoteItem = { ...normalizedNote, attachments: cloudAtts };
 
       void upsertCloudWorkspaceItem(
         activeUid,
@@ -1939,10 +2025,11 @@ function AppWorkspace() {
                   : att
               )
             : syncedAtts;
-          const finalNote: NoteItem = { ...cloudNote, attachments: finalAtts };
+          const finalNote: NoteItem = { ...normalizedNote, attachments: finalAtts };
           dbPut('notes', finalNote).catch(() => undefined);
           void persistTargetAttachmentsLocal('note', finalNote.id, finalAtts, settingsRef.current.lang).catch(() => undefined);
-          setNotes((prev) => prev.map((n) => (n.id === finalNote.id ? finalNote : n)));
+          notesRef.current = notesRef.current.map((n) => (n.id === finalNote.id ? finalNote : n));
+          setNotes(notesRef.current);
         })
         .catch(() => {
           enqueuePendingAttachmentTarget({
@@ -1951,11 +2038,16 @@ function AppWorkspace() {
             op: 'upsert',
             updatedAt: now,
           });
-          const fallbackAtts = applySyncStatusToAttachments(normalizedAtts, 'pending');
+          const fallbackAtts = normalizedAtts.map((att) =>
+            canPushAtt(att)
+              ? { ...att, syncStatus: 'pending' as const }
+              : { ...att, syncStatus: 'local' as const }
+          );
           const fallbackNote: NoteItem = { ...normalizedNote, attachments: fallbackAtts };
           dbPut('notes', fallbackNote).catch(() => undefined);
           void persistTargetAttachmentsLocal('note', fallbackNote.id, fallbackAtts, settingsRef.current.lang).catch(() => undefined);
-          setNotes((prev) => prev.map((n) => (n.id === fallbackNote.id ? fallbackNote : n)));
+          notesRef.current = notesRef.current.map((n) => (n.id === fallbackNote.id ? fallbackNote : n));
+          setNotes(notesRef.current);
         });
     },
     [notify, scheduleCloudUpsert]
@@ -2043,6 +2135,7 @@ function AppWorkspace() {
       hadPreviousAttachments: boolean,
       updatedAt: number
     ) => {
+      const autoSyncMediaNow = Boolean(settingsRef.current.autoSyncMedia);
       const eligibility = evaluateAttachmentSyncEligibility({
         uid: firebaseUserRef.current?.uid || settingsRef.current.auth.uid || null,
         authMode: settingsRef.current.auth.mode,
@@ -2051,7 +2144,20 @@ function AppWorkspace() {
         currentUser: firebaseUserRef.current,
       });
 
+      const canPushAtt = (att: NoteAttachment) =>
+        !isMediaAttachment(att) ||
+        autoSyncMediaNow ||
+        att.syncStatus === 'pending' ||
+        att.syncStatus === 'synced' ||
+        att.syncStatus === 'error';
+
       if (attachments.length === 0 && !hadPreviousAttachments) {
+        removePendingAttachmentTarget(targetType, targetId);
+        return;
+      }
+
+      const hasPushableAtts = attachments.some(canPushAtt);
+      if (attachments.length > 0 && !hasPushableAtts) {
         removePendingAttachmentTarget(targetType, targetId);
         return;
       }
@@ -2074,6 +2180,7 @@ function AppWorkspace() {
         targetId,
         attachments,
         knownCloudDocIds: knownCloudDocIdsRef.current,
+        autoSyncMedia: autoSyncMediaNow,
       })
         .then((finalAtts) => {
           void persistTargetAttachmentsLocal(targetType, targetId, finalAtts, settingsRef.current.lang).catch(() => undefined);
@@ -2101,7 +2208,9 @@ function AppWorkspace() {
             updatedAt,
           });
           if (attachments.length > 0) {
-            const pendingAtts = applySyncStatusToAttachments(attachments, 'pending');
+            const pendingAtts = attachments.map((att) =>
+              canPushAtt(att) ? { ...att, syncStatus: 'pending' as const } : { ...att, syncStatus: 'local' as const }
+            );
             void persistTargetAttachmentsLocal(targetType, targetId, pendingAtts, settingsRef.current.lang).catch(() => undefined);
             if (targetType === 'alarm') {
               alarmsRef.current = alarmsRef.current.map((a) =>
@@ -2127,6 +2236,7 @@ function AppWorkspace() {
   const saveAlarm = useCallback(
     (alarm: AlarmItem) => {
       const now = Date.now();
+      const autoSyncMediaNow = Boolean(settingsRef.current.autoSyncMedia);
       const prev = alarmsRef.current;
       const existing = prev.find((a) => a.id === alarm.id);
       const hadPreviousAttachments = Boolean(existing?.attachments && existing.attachments.length > 0);
@@ -2138,9 +2248,13 @@ function AppWorkspace() {
         currentUser: firebaseUserRef.current,
       });
       const pendingStatus = eligibility.canSync ? 'pending' : eligibility.defaultStatus;
-      const normalizedAtts = normalizeAttachmentList(alarm.attachments, pendingStatus).map((att) =>
-        att.syncStatus === 'synced' ? att : { ...att, syncStatus: pendingStatus }
-      );
+      const normalizedAtts = normalizeAttachmentList(alarm.attachments, 'local').map((att) => {
+        if (att.syncStatus === 'synced') return att;
+        if (isMediaAttachment(att) && !autoSyncMediaNow) {
+          return att.syncStatus === 'pending' ? att : { ...att, syncStatus: 'local' as const };
+        }
+        return { ...att, syncStatus: pendingStatus };
+      });
       const normalized: AlarmItem = {
         ...alarm,
         attachments: normalizedAtts,
@@ -2191,6 +2305,7 @@ function AppWorkspace() {
       const prev = remindersRef.current;
       const existing = prev.find((r) => r.id === rem.id);
       const hadPreviousAttachments = Boolean(existing?.attachments && existing.attachments.length > 0);
+      const autoSyncMediaNow = Boolean(settingsRef.current.autoSyncMedia);
       const eligibility = evaluateAttachmentSyncEligibility({
         uid: firebaseUserRef.current?.uid || settingsRef.current.auth.uid || null,
         authMode: settingsRef.current.auth.mode,
@@ -2199,9 +2314,13 @@ function AppWorkspace() {
         currentUser: firebaseUserRef.current,
       });
       const pendingStatus = eligibility.canSync ? 'pending' : eligibility.defaultStatus;
-      const normalizedAtts = normalizeAttachmentList(rem.attachments, pendingStatus).map((att) =>
-        att.syncStatus === 'synced' ? att : { ...att, syncStatus: pendingStatus }
-      );
+      const normalizedAtts = normalizeAttachmentList(rem.attachments, 'local').map((att) => {
+        if (att.syncStatus === 'synced') return att;
+        if (isMediaAttachment(att) && !autoSyncMediaNow) {
+          return att.syncStatus === 'pending' ? att : { ...att, syncStatus: 'local' as const };
+        }
+        return { ...att, syncStatus: pendingStatus };
+      });
       const normalized: ReminderItem = {
         ...rem,
         attachments: normalizedAtts,
@@ -2244,6 +2363,74 @@ function AppWorkspace() {
       }
     },
     [syncAlarmMutationToCloud, syncEntityAttachments]
+  );
+
+  const handleConfirmSyncAttachment = useCallback(
+    (targetType: AttachmentTargetType, targetId: string, attId: string) => {
+      const now = Date.now();
+      const lang = settingsRef.current.lang;
+      const eligibility = evaluateAttachmentSyncEligibility({
+        uid: firebaseUserRef.current?.uid || settingsRef.current.auth.uid || null,
+        authMode: settingsRef.current.auth.mode,
+        airGap: settingsRef.current.airGap,
+        online: typeof navigator !== 'undefined' ? navigator.onLine : true,
+        currentUser: firebaseUserRef.current,
+      });
+
+      const markPending = (list: NoteAttachment[] = []) =>
+        list.map((a) => (a.id === attId ? { ...a, syncStatus: 'pending' as const, updatedAt: now } : a));
+
+      if (targetType === 'note') {
+        const target = notesRef.current.find((n) => n.id === targetId);
+        if (!target) return;
+        const nextAtts = markPending(target.attachments);
+        const updatedNote: NoteItem = { ...target, attachments: nextAtts, updatedAt: now };
+        notesRef.current = notesRef.current.map((n) => (n.id === targetId ? updatedNote : n));
+        setNotes(notesRef.current);
+        void dbPut('notes', updatedNote).catch(() => undefined);
+        void persistTargetAttachmentsLocal('note', targetId, nextAtts, lang).catch(() => undefined);
+
+        if (!eligibility.canSync || !firebaseUserRef.current) {
+          enqueuePendingAttachmentTarget({ targetType: 'note', targetId, op: 'upsert', updatedAt: now });
+          notify(I18N[lang].attachments.syncMediaQueued);
+          return;
+        }
+        saveNote(updatedNote);
+      } else if (targetType === 'alarm') {
+        const target = alarmsRef.current.find((a) => a.id === targetId);
+        if (!target) return;
+        const nextAtts = markPending(target.attachments);
+        const updatedAlarm: AlarmItem = { ...target, attachments: nextAtts, updatedAt: now };
+        alarmsRef.current = alarmsRef.current.map((a) => (a.id === targetId ? updatedAlarm : a));
+        setAlarms(alarmsRef.current);
+        void dbPut('alarms', updatedAlarm).catch(() => undefined);
+        void persistTargetAttachmentsLocal('alarm', targetId, nextAtts, lang).catch(() => undefined);
+
+        if (!eligibility.canSync || !firebaseUserRef.current) {
+          enqueuePendingAttachmentTarget({ targetType: 'alarm', targetId, op: 'upsert', updatedAt: now });
+          notify(I18N[lang].attachments.syncMediaQueued);
+          return;
+        }
+        syncEntityAttachments('alarm', targetId, nextAtts, true, now);
+      } else {
+        const target = remindersRef.current.find((r) => r.id === targetId);
+        if (!target) return;
+        const nextAtts = markPending(target.attachments);
+        const updatedRem: ReminderItem = { ...target, attachments: nextAtts, updatedAt: now };
+        remindersRef.current = remindersRef.current.map((r) => (r.id === targetId ? updatedRem : r));
+        setReminders(remindersRef.current);
+        void dbPut('reminders', updatedRem).catch(() => undefined);
+        void persistTargetAttachmentsLocal('reminder', targetId, nextAtts, lang).catch(() => undefined);
+
+        if (!eligibility.canSync || !firebaseUserRef.current) {
+          enqueuePendingAttachmentTarget({ targetType: 'reminder', targetId, op: 'upsert', updatedAt: now });
+          notify(I18N[lang].attachments.syncMediaQueued);
+          return;
+        }
+        syncEntityAttachments('reminder', targetId, nextAtts, true, now);
+      }
+    },
+    [notify, saveNote, syncEntityAttachments]
   );
 
   const handleSnoozeItem = useCallback(
@@ -3064,12 +3251,18 @@ function AppWorkspace() {
             reminders={reminders}
             alarms={alarms}
             canEdit={canEdit}
+            canSyncCloud={attachmentEligibility.canSync}
+            autoSyncMedia={Boolean(settings.autoSyncMedia)}
+            defaultAttachmentStatus={attachmentEligibility.defaultStatus}
             onUpdateBanner={(bannerPreset, customBannerDataUrl) =>
               updateSettings({
                 bannerPreset,
                 ...(customBannerDataUrl ? { customBannerDataUrl } : {}),
               })
             }
+            onSaveNote={saveNote}
+            onSaveAlarm={saveAlarm}
+            onSaveReminder={saveReminder}
             onQuickCreateNote={(dateKey, title) =>
               saveNote({
                 id: generateId('note'),
@@ -3096,6 +3289,8 @@ function AppWorkspace() {
                 createdAt: Date.now(),
               })
             }
+            onRetryAttachmentSync={() => setAttachmentsRetryNonce((n) => n + 1)}
+            onNotify={notify}
             onOpenNotes={() => setSection('notes')}
             onOpenAlarms={() => setSection('alarms')}
             onHaptic={haptic}
@@ -3111,6 +3306,7 @@ function AppWorkspace() {
             showAllFloating={settings.showAllFloatingNotes}
             canEdit={canEdit}
             canSyncCloud={attachmentEligibility.canSync}
+            autoSyncMedia={Boolean(settings.autoSyncMedia)}
             defaultAttachmentStatus={attachmentEligibility.defaultStatus}
             isAttachmentsLoading={attachmentsLoading}
             focusedNoteId={focusedNoteId}
@@ -3121,6 +3317,7 @@ function AppWorkspace() {
             onToggleAllFloating={() =>
               updateSettings({ showAllFloatingNotes: !settings.showAllFloatingNotes })
             }
+            onSyncNoteAttachment={(noteId, attId) => handleConfirmSyncAttachment('note', noteId, attId)}
             onRetryAttachmentSync={() => setAttachmentsRetryNonce((n) => n + 1)}
             onNotify={notify}
             onHaptic={haptic}
@@ -3140,11 +3337,14 @@ function AppWorkspace() {
             pendingSyncCount={pendingAlarmCount}
             activePopup={activeAlarmPopup}
             canSyncAttachments={attachmentEligibility.canSync}
+            autoSyncMedia={Boolean(settings.autoSyncMedia)}
             defaultAttachmentStatus={attachmentEligibility.defaultStatus}
             onSaveAlarm={saveAlarm}
             onDeleteAlarm={deleteAlarm}
             onSaveReminder={saveReminder}
             onDeleteReminder={deleteReminder}
+            onSyncAlarmAttachment={(alarmId, attId) => handleConfirmSyncAttachment('alarm', alarmId, attId)}
+            onSyncReminderAttachment={(remId, attId) => handleConfirmSyncAttachment('reminder', remId, attId)}
             onSnoozeItem={handleSnoozeItem}
             onClearSnooze={handleClearSnooze}
             onTriggerPopup={setActiveAlarmPopup}
@@ -3196,6 +3396,8 @@ function AppWorkspace() {
             onDeleteMindMap={deleteMindMap}
             onUpdateMultiApi={(multiApi) => updateSettings({ multiApi })}
             onUpdateLocalAi={(localAi) => updateSettings({ localAi })}
+            agentSkills={settings.agentSkills || []}
+            onUpdateAgentSkills={(agentSkills) => updateSettings({ agentSkills })}
             onRestoreBrainCheckpoint={restoreBrainCheckpoint}
             onSaveCustomMindMapTemplate={(tpl) =>
               updateSettings({

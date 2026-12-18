@@ -60,6 +60,7 @@ interface AlarmsViewProps {
   pendingSyncCount?: number;
   activePopup?: ActiveAlarmPopupData | null;
   canSyncAttachments?: boolean;
+  autoSyncMedia?: boolean;
   defaultAttachmentStatus?: AttachmentSyncStatus;
   onSaveAlarm: (alarm: AlarmItem) => void;
   onDeleteAlarm: (id: string) => void;
@@ -71,6 +72,8 @@ interface AlarmsViewProps {
   onSnoozeActivePopup?: (minutes: 5 | 10 | 15) => void;
   onTurnOffActivePopup?: () => void;
   onRetrySync?: () => void;
+  onSyncAlarmAttachment?: (alarmId: string, attId: string) => void;
+  onSyncReminderAttachment?: (remId: string, attId: string) => void;
   onRetryAttachmentSync?: () => void;
   onHaptic: () => void;
   onNotify: (msg: string) => void;
@@ -103,6 +106,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   pendingSyncCount = 0,
   activePopup = null,
   canSyncAttachments = false,
+  autoSyncMedia = false,
   defaultAttachmentStatus = 'local',
   onSaveAlarm,
   onDeleteAlarm,
@@ -114,6 +118,8 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   onSnoozeActivePopup,
   onTurnOffActivePopup,
   onRetrySync,
+  onSyncAlarmAttachment,
+  onSyncReminderAttachment,
   onRetryAttachmentSync,
   onHaptic,
   onNotify,
@@ -955,6 +961,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
             isLoading={isLoading}
             defaultSyncStatus={defaultAttachmentStatus}
             canSyncCloud={canSyncAttachments}
+            autoSyncMedia={autoSyncMedia}
             afterImageSlot={
               <EmojiPickerButton
                 value={emoji}
@@ -1196,6 +1203,10 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                           canEdit={false}
                           defaultSyncStatus={defaultAttachmentStatus}
                           canSyncCloud={canSyncAttachments}
+                          autoSyncMedia={autoSyncMedia}
+                          onSyncAttachment={
+                            onSyncAlarmAttachment ? (attId) => onSyncAlarmAttachment(alarm.id, attId) : undefined
+                          }
                           onRetrySync={onRetryAttachmentSync}
                           onNotify={onNotify}
                           onHaptic={onHaptic}
@@ -1387,6 +1398,10 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                             canEdit={false}
                             defaultSyncStatus={defaultAttachmentStatus}
                             canSyncCloud={canSyncAttachments}
+                            autoSyncMedia={autoSyncMedia}
+                            onSyncAttachment={
+                              onSyncReminderAttachment ? (attId) => onSyncReminderAttachment(rem.id, attId) : undefined
+                            }
                             onRetrySync={onRetryAttachmentSync}
                             onNotify={onNotify}
                             onHaptic={onHaptic}

@@ -557,6 +557,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </section>
 
+      {/* 3B. Media Sync Confirmation Toggle (default OFF) */}
+      <section className="vico-glass rounded-2xl p-5 sm:p-6">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="flex items-start gap-3 max-w-2xl">
+            <Upload className="w-5 h-5 text-sky-500 mt-0.5 shrink-0" />
+            <div>
+              <h2 className="font-display font-bold text-lg">{t.settings.autoSyncMediaTitle}</h2>
+              <p className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--vico-text-muted)' }}>
+                {t.settings.autoSyncMediaDesc}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={!canEditSettings}
+            role="switch"
+            aria-checked={Boolean(settings.autoSyncMedia)}
+            data-testid="toggle-auto-sync-media"
+            onClick={() => {
+              onHaptic();
+              onUpdateSettings({ autoSyncMedia: !settings.autoSyncMedia });
+            }}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer border disabled:opacity-50 whitespace-nowrap ${
+              settings.autoSyncMedia ? 'bg-emerald-600 text-white border-emerald-500' : ''
+            }`}
+            style={
+              settings.autoSyncMedia
+                ? undefined
+                : { borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }
+            }
+          >
+            {t.settings.autoSyncMediaToggle}: {settings.autoSyncMedia ? 'ON' : 'OFF'}
+          </button>
+        </div>
+      </section>
+
       {/* 4. Offline Language & Resource Packs (3 Lang + 3 Utility Packs) */}
       <section className="vico-glass rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex items-start gap-3">

@@ -47,6 +47,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   activeRole: 'guest_admin',
   collabSessionId: 'VICO-ROOM-7492',
   localAi: DEFAULT_LOCAL_AI_CONFIG,
+  autoSyncMedia: false,
+  agentSkills: [],
   subscription: {
     tier: 'community',
     billingCycle: 'monthly',

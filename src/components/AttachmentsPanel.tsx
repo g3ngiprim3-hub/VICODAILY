@@ -37,6 +37,7 @@ import {
   formatAttachmentBytes,
   formatDurationSec,
   inferAttachmentKind,
+  isMediaAttachment,
   processAudioAttachment,
   processPdfFile,
 } from '../utils/attachments';
@@ -48,12 +49,15 @@ interface AttachmentsPanelProps {
   attachments: NoteAttachment[];
   mode: 'edit' | 'view';
   compact?: boolean;
+  iconOnlyToolbar?: boolean;
   canEdit?: boolean;
   isLoading?: boolean;
   defaultSyncStatus?: AttachmentSyncStatus;
   canSyncCloud?: boolean;
+  autoSyncMedia?: boolean;
   afterImageSlot?: React.ReactNode;
   onChange?: (next: NoteAttachment[]) => void;
+  onSyncAttachment?: (attId: string) => void;
   onRetrySync?: () => void;
   onNotify?: (msg: string) => void;
   onHaptic?: () => void;
@@ -66,18 +70,22 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
   attachments,
   mode,
   compact = false,
+  iconOnlyToolbar = false,
   canEdit = true,
   isLoading = false,
   defaultSyncStatus = 'local',
   canSyncCloud = false,
+  autoSyncMedia = false,
   afterImageSlot,
   onChange,
+  onSyncAttachment,
   onRetrySync,
   onNotify,
   onHaptic,
 }) => {
   const [processingMsg, setProcessingMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [confirmSyncAtt, setConfirmSyncAtt] = useState<NoteAttachment | null>(null);
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
@@ -126,6 +134,8 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
   }, [previewItem]);
 
   const initialStatus: AttachmentSyncStatus = canSyncCloud ? 'pending' : defaultSyncStatus;
+  const mediaInitialStatus: AttachmentSyncStatus =
+    autoSyncMedia && canSyncCloud ? 'pending' : 'local';
 
   const commitAttachments = (next: NoteAttachment[]) => {
     latestAttachmentsRef.current = next;
@@ -143,7 +153,7 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
 
     try {
       for (const file of files) {
-        const processed = await compressImageFile(file, current, lang, initialStatus);
+        const processed = await compressImageFile(file, current, lang, mediaInitialStatus);
         current = [...current, processed];
         commitAttachments(current);
       }
@@ -168,7 +178,7 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
 
     try {
       for (const file of files) {
-        const processed = await processPdfFile(file, current, lang, initialStatus);
+        const processed = await processPdfFile(file, current, lang, mediaInitialStatus);
         current = [...current, processed];
         commitAttachments(current);
       }
@@ -199,7 +209,7 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
           undefined,
           current,
           lang,
-          initialStatus
+          mediaInitialStatus
         );
         current = [...current, processed];
         commitAttachments(current);
@@ -317,7 +327,7 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
             durationSec,
             latestAttachmentsRef.current,
             lang,
-            initialStatus
+            mediaInitialStatus
           );
           commitAttachments([...latestAttachmentsRef.current, att]);
           onHaptic?.();
@@ -416,6 +426,44 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
     );
   };
 
+  const confirmSyncAction = () => {
+    if (!confirmSyncAtt) return;
+    const targetId = confirmSyncAtt.id;
+    onHaptic?.();
+    setConfirmSyncAtt(null);
+    if (onSyncAttachment) {
+      onSyncAttachment(targetId);
+    } else if (onChange) {
+      const next = latestAttachmentsRef.current.map((a) =>
+        a.id === targetId ? { ...a, syncStatus: 'pending' as const, updatedAt: Date.now() } : a
+      );
+      commitAttachments(next);
+      onNotify?.(t.attachments.syncMediaQueued);
+    }
+  };
+
+  const renderSyncMediaBtn = (att: NoteAttachment) => {
+    if (!isMediaAttachment(att)) return null;
+    const status = att.syncStatus || 'local';
+    if (status !== 'local' && status !== 'error') return null;
+    if (!onSyncAttachment && !onChange) return null;
+    return (
+      <button
+        type="button"
+        data-testid={`att-sync-btn-${att.id}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          onHaptic?.();
+          setConfirmSyncAtt(att);
+        }}
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-sky-600 text-white hover:bg-sky-500 cursor-pointer shrink-0 transition-colors"
+      >
+        <RefreshCw className="w-2.5 h-2.5" />
+        <span>{t.attachments.syncMediaBtn}</span>
+      </button>
+    );
+  };
+
   const totalBytes = estimateAttachmentsBytes(attachments);
   const hasPending = attachments.some((a) => a.syncStatus === 'pending' || a.syncStatus === 'error');
 
@@ -472,20 +520,26 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
             className="hidden"
           />
 
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className={`flex items-center flex-wrap ${iconOnlyToolbar ? 'gap-1' : 'gap-1.5'}`}>
             <button
               type="button"
               disabled={Boolean(processingMsg) || attachments.length >= MAX_ATTACHMENTS_PER_ITEM}
               onClick={() => imageInputRef.current?.click()}
+              title={t.attachments.attachImage}
+              aria-label={t.attachments.attachImage}
               data-testid="attach-image-btn"
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-45 hover:opacity-85"
+              className={`inline-flex items-center justify-center border cursor-pointer disabled:opacity-45 hover:opacity-85 ${
+                iconOnlyToolbar
+                  ? 'w-7 h-7 rounded-lg p-0'
+                  : 'gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold'
+              }`}
               style={{
                 background: 'var(--vico-surface-subtle)',
                 borderColor: 'var(--vico-border)',
               }}
             >
               <ImageIcon className="w-3.5 h-3.5 text-sky-500" />
-              <span>{t.attachments.attachImage}</span>
+              {!iconOnlyToolbar && <span>{t.attachments.attachImage}</span>}
             </button>
 
             {afterImageSlot}
@@ -494,27 +548,41 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
               type="button"
               disabled={Boolean(processingMsg) || attachments.length >= MAX_ATTACHMENTS_PER_ITEM}
               onClick={() => pdfInputRef.current?.click()}
+              title={t.attachments.attachPdf}
+              aria-label={t.attachments.attachPdf}
               data-testid="attach-pdf-btn"
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-45 hover:opacity-85"
+              className={`inline-flex items-center justify-center border cursor-pointer disabled:opacity-45 hover:opacity-85 ${
+                iconOnlyToolbar
+                  ? 'w-7 h-7 rounded-lg p-0'
+                  : 'gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold'
+              }`}
               style={{
                 background: 'var(--vico-surface-subtle)',
                 borderColor: 'var(--vico-border)',
               }}
             >
               <FileText className="w-3.5 h-3.5 text-rose-500" />
-              <span>{t.attachments.attachPdf}</span>
+              {!iconOnlyToolbar && <span>{t.attachments.attachPdf}</span>}
             </button>
 
             {isRecording ? (
               <button
                 type="button"
                 onClick={() => stopVoiceRecording(false)}
+                title={t.attachments.stopRecording}
+                aria-label={t.attachments.stopRecording}
                 data-testid="stop-voice-record-btn"
-                className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-bold bg-rose-500 text-white cursor-pointer animate-pulse"
+                className={`inline-flex items-center justify-center gap-1 font-bold bg-rose-500 text-white cursor-pointer animate-pulse ${
+                  iconOnlyToolbar
+                    ? 'h-7 px-2 rounded-lg text-[10px]'
+                    : 'px-2.5 min-h-[34px] rounded-xl text-xs'
+                }`}
               >
                 <Square className="w-3 h-3" />
                 <span>
-                  {t.attachments.stopRecording} · {formatDurationSec(recordSeconds)}
+                  {iconOnlyToolbar
+                    ? formatDurationSec(recordSeconds)
+                    : `${t.attachments.stopRecording} · ${formatDurationSec(recordSeconds)}`}
                 </span>
               </button>
             ) : (
@@ -522,15 +590,21 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
                 type="button"
                 disabled={Boolean(processingMsg) || attachments.length >= MAX_ATTACHMENTS_PER_ITEM}
                 onClick={() => void startVoiceRecording()}
+                title={t.attachments.recordVoice}
+                aria-label={t.attachments.recordVoice}
                 data-testid="record-voice-btn"
-                className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-45 hover:opacity-85"
+                className={`inline-flex items-center justify-center border cursor-pointer disabled:opacity-45 hover:opacity-85 ${
+                  iconOnlyToolbar
+                    ? 'w-7 h-7 rounded-lg p-0'
+                    : 'gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold'
+                }`}
                 style={{
                   background: 'var(--vico-surface-subtle)',
                   borderColor: 'var(--vico-border)',
                 }}
               >
                 <Mic className="w-3.5 h-3.5 text-indigo-500" />
-                <span>{t.attachments.recordVoice}</span>
+                {!iconOnlyToolbar && <span>{t.attachments.recordVoice}</span>}
               </button>
             )}
 
@@ -540,14 +614,18 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
               onClick={() => audioInputRef.current?.click()}
               title={t.attachments.uploadAudio}
               aria-label={t.attachments.uploadAudio}
-              className="inline-flex items-center gap-1 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-45 hover:opacity-85"
+              className={`inline-flex items-center justify-center border cursor-pointer disabled:opacity-45 hover:opacity-85 ${
+                iconOnlyToolbar
+                  ? 'w-7 h-7 rounded-lg p-0'
+                  : 'gap-1 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold'
+              }`}
               style={{
                 background: 'var(--vico-surface-subtle)',
                 borderColor: 'var(--vico-border)',
               }}
             >
               <Upload className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t.attachments.uploadAudio}</span>
+              {!iconOnlyToolbar && <span className="hidden sm:inline">{t.attachments.uploadAudio}</span>}
             </button>
 
             <button
@@ -558,8 +636,14 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
                 setErrorMsg(null);
                 setShowLinkInput((v) => !v);
               }}
+              title={t.attachments.addLink}
+              aria-label={t.attachments.addLink}
               data-testid="toggle-link-input-btn"
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-45 hover:opacity-85"
+              className={`inline-flex items-center justify-center border cursor-pointer disabled:opacity-45 hover:opacity-85 ${
+                iconOnlyToolbar
+                  ? 'w-7 h-7 rounded-lg p-0'
+                  : 'gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold'
+              }`}
               style={
                 showLinkInput
                   ? {
@@ -574,7 +658,7 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
               }
             >
               <Link2 className="w-3.5 h-3.5 text-emerald-500" />
-              <span>{t.attachments.addLink}</span>
+              {!iconOnlyToolbar && <span>{t.attachments.addLink}</span>}
             </button>
           </div>
 
@@ -718,7 +802,7 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
       )}
 
       {/* Empty State (edit mode) */}
-      {!isLoading && !processingMsg && attachments.length === 0 && mode === 'edit' && (
+      {!isLoading && !processingMsg && attachments.length === 0 && mode === 'edit' && !iconOnlyToolbar && (
         <p
           data-testid="attachments-empty"
           className="text-xs px-3 py-2.5 rounded-xl border border-dashed"
@@ -804,11 +888,14 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
                     </div>
                   </div>
                   <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate font-medium">{att.name}</span>
-                    <span className="font-mono-code opacity-75 shrink-0 tabular-nums">
-                      {formatAttachmentBytes(att.size)}
-                      {savedPct > 0 ? ` · -${savedPct}%` : ''}
-                    </span>
+                    <span className="truncate font-medium flex-1 min-w-0">{att.name}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {renderSyncMediaBtn(att)}
+                      <span className="font-mono-code opacity-75 shrink-0 tabular-nums">
+                        {formatAttachmentBytes(att.size)}
+                        {savedPct > 0 ? ` · -${savedPct}%` : ''}
+                      </span>
+                    </div>
                   </div>
                 </div>
               );
@@ -831,6 +918,7 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
                       <span className="text-xs font-semibold truncate">{att.name}</span>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {renderSyncMediaBtn(att)}
                       {renderStatusBadge(att)}
                       <a
                         href={att.dataUrl}
@@ -934,6 +1022,7 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
+                  {renderSyncMediaBtn(att)}
                   {renderStatusBadge(att)}
                   {att.dataUrl && (
                     <button
@@ -1053,6 +1142,54 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
                   />
                 )
               ) : null}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Media Sync Confirmation Modal */}
+      {confirmSyncAtt && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={t.attachments.syncMediaConfirmTitle}
+          data-testid="media-sync-confirm-dialog"
+          onClick={() => setConfirmSyncAtt(null)}
+        >
+          <div
+            className="vico-glass-strong w-full max-w-sm rounded-2xl p-5 border space-y-4 shadow-2xl"
+            style={{ borderColor: 'var(--vico-border-strong)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1.5 text-center">
+              <p className="font-display font-bold text-base">
+                {t.attachments.syncMediaConfirmTitle}
+              </p>
+              <p className="text-xs truncate opacity-75 font-mono-code">
+                {confirmSyncAtt.name}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                data-testid="media-sync-confirm-yes"
+                onClick={confirmSyncAction}
+                className="min-h-[42px] px-4 py-2 rounded-xl text-sm font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer transition-colors"
+              >
+                {t.attachments.syncMediaYes}
+              </button>
+              <button
+                type="button"
+                data-testid="media-sync-confirm-no"
+                onClick={() => {
+                  onHaptic?.();
+                  setConfirmSyncAtt(null);
+                }}
+                className="min-h-[42px] px-4 py-2 rounded-xl text-sm font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer transition-colors"
+              >
+                {t.attachments.syncMediaNo}
+              </button>
             </div>
           </div>
         </div>

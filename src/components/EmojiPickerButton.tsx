@@ -56,6 +56,7 @@ interface EmojiPickerButtonProps {
   disabled?: boolean;
   onHaptic?: () => void;
   testId?: string;
+  iconOnly?: boolean;
 }
 
 interface PopoverCoords {
@@ -114,6 +115,7 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
   disabled = false,
   onHaptic,
   testId = 'emoji-picker-btn',
+  iconOnly = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [activeCatId, setActiveCatId] = useState<EmojiCategory['id']>('work');
@@ -466,6 +468,7 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={value ? `${labels.chooseEmoji}: ${value}` : labels.chooseEmoji}
+        title={labels.chooseEmoji}
         data-testid={testId}
         onPointerDown={(e) => e.stopPropagation()}
         onMouseDown={(e) => {
@@ -474,7 +477,9 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
           e.stopPropagation();
         }}
         onClick={handleToggleOpen}
-        className="inline-flex items-center gap-1.5 px-2.5 min-h-[34px] rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-45 hover:opacity-90 transition-colors whitespace-nowrap"
+        className={`inline-flex items-center justify-center rounded-lg text-xs font-semibold border cursor-pointer disabled:opacity-45 hover:opacity-90 transition-colors whitespace-nowrap ${
+          iconOnly ? 'w-7 h-7 p-0' : 'gap-1.5 px-2.5 min-h-[34px] rounded-xl'
+        }`}
         style={
           open || value
             ? {
@@ -490,17 +495,19 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
         }
       >
         {value ? (
-          <span className="text-base leading-none" aria-hidden="true">
+          <span className={iconOnly ? 'text-sm leading-none' : 'text-base leading-none'} aria-hidden="true">
             {value}
           </span>
         ) : (
           <Smile className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-hidden="true" />
         )}
-        <span>{labels.emojiBtn}</span>
-        <ChevronDown
-          className={`w-3 h-3 opacity-70 transition-transform ${open ? 'rotate-180' : ''}`}
-          aria-hidden="true"
-        />
+        {!iconOnly && <span>{labels.emojiBtn}</span>}
+        {!iconOnly && (
+          <ChevronDown
+            className={`w-3 h-3 opacity-70 transition-transform ${open ? 'rotate-180' : ''}`}
+            aria-hidden="true"
+          />
+        )}
       </button>
 
       {value && !disabled && (
@@ -521,7 +528,9 @@ export const EmojiPickerButton: React.FC<EmojiPickerButtonProps> = ({
           title={labels.remove}
           aria-label={labels.remove}
           data-testid={`${testId}-remove`}
-          className="inline-flex items-center justify-center w-7 h-[34px] rounded-xl border text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer transition-colors shrink-0"
+          className={`inline-flex items-center justify-center w-7 border text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer transition-colors shrink-0 ${
+            iconOnly ? 'h-7 rounded-lg' : 'h-[34px] rounded-xl'
+          }`}
           style={{
             background: 'var(--vico-surface-subtle)',
             borderColor: 'var(--vico-border)',

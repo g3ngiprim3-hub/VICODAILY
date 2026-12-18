@@ -1,23 +1,31 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
   CheckCircle2,
   Cpu,
+  Pencil,
   RotateCcw,
+  Save,
+  Search,
   Send,
   Settings2,
   Sparkles,
+  Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import type {
   BrainAgentCheckpoint,
   BrainAgentMessage,
+  BrainAgentSkill,
   LangCode,
   LocalAiConfig,
   MindMapDoc,
   MultiApiConfig,
   SpreadsheetDoc,
 } from '../types';
+import { I18N, type Translations } from '../data/i18n';
 import {
   getActiveProviderSummary,
   normalizeMultiApiConfig,
@@ -29,6 +37,7 @@ import {
 import { runBrainAgentPrompt } from '../utils/brainAgent';
 
 interface BrainAgentChatProps {
+  t?: Translations;
   lang: LangCode;
   multiApiConfig?: MultiApiConfig;
   localAiConfig?: LocalAiConfig;
@@ -40,6 +49,7 @@ interface BrainAgentChatProps {
   allMindMaps: MindMapDoc[];
   messages: BrainAgentMessage[];
   checkpoints: BrainAgentCheckpoint[];
+  agentSkills?: BrainAgentSkill[];
   compact?: boolean;
   preferredContext?: 'spreadsheet' | 'mindmap' | 'auto';
   onMessagesChange: (next: BrainAgentMessage[]) => void;
@@ -47,6 +57,7 @@ interface BrainAgentChatProps {
   onRestoreCheckpoint: (cp: BrainAgentCheckpoint) => void;
   onUpdateMultiApiConfig: (next: MultiApiConfig) => void;
   onUpdateLocalAiConfig?: (next: LocalAiConfig) => void;
+  onUpdateAgentSkills?: (next: BrainAgentSkill[]) => void;
   onSaveSpreadsheet: (doc: SpreadsheetDoc) => void;
   onSaveMindMap: (doc: MindMapDoc) => void;
   onOpenMultiApiTab?: () => void;
@@ -54,7 +65,60 @@ interface BrainAgentChatProps {
   onHaptic: () => void;
 }
 
+const MAX_AGENT_SKILLS = 200;
+
+function detectSkillFormat(fileName: string): 'md' | 'json' | 'skill' | null {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.md')) return 'md';
+  if (lower.endsWith('.json')) return 'json';
+  if (lower.endsWith('.skill')) return 'skill';
+  return null;
+}
+
+function parseUploadedSkillFile(
+  fileName: string,
+  rawText: string,
+  format: 'md' | 'json' | 'skill'
+): { name: string; description: string; content: string } {
+  const baseName = fileName.replace(/\.(md|json|skill)$/i, '').replace(/[_-]+/g, ' ').trim() || fileName;
+  if (format === 'json') {
+    try {
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const name =
+        typeof parsed.name === 'string' && parsed.name.trim()
+          ? parsed.name.trim()
+          : typeof parsed.title === 'string' && parsed.title.trim()
+          ? parsed.title.trim()
+          : baseName;
+      const description =
+        typeof parsed.description === 'string'
+          ? parsed.description.trim()
+          : typeof parsed.summary === 'string'
+          ? parsed.summary.trim()
+          : '';
+      const content =
+        typeof parsed.content === 'string'
+          ? parsed.content
+          : typeof parsed.instructions === 'string'
+          ? parsed.instructions
+          : typeof parsed.prompt === 'string'
+          ? parsed.prompt
+          : JSON.stringify(parsed, null, 2);
+      return { name: name.slice(0, 80), description: description.slice(0, 200), content };
+    } catch {
+      return { name: baseName.slice(0, 80), description: '', content: rawText };
+    }
+  }
+  const trimmed = rawText.trim();
+  const headingMatch = trimmed.match(/^#\s+(.+)$/m);
+  const name = headingMatch ? headingMatch[1].trim() : baseName;
+  const descMatch = trimmed.match(/^(?!#)(.{8,160})$/m);
+  const description = descMatch ? descMatch[1].trim() : '';
+  return { name: name.slice(0, 80), description: description.slice(0, 200), content: rawText };
+}
+
 export const BrainAgentChat: React.FC<BrainAgentChatProps> = ({
+  t,
   lang,
   multiApiConfig,
   localAiConfig,
@@ -66,6 +130,7 @@ export const BrainAgentChat: React.FC<BrainAgentChatProps> = ({
   allMindMaps,
   messages,
   checkpoints,
+  agentSkills = [],
   compact = false,
   preferredContext = 'auto',
   onMessagesChange,
@@ -73,6 +138,7 @@ export const BrainAgentChat: React.FC<BrainAgentChatProps> = ({
   onRestoreCheckpoint,
   onUpdateMultiApiConfig,
   onUpdateLocalAiConfig,
+  onUpdateAgentSkills,
   onSaveSpreadsheet,
   onSaveMindMap,
   onOpenMultiApiTab,
@@ -81,6 +147,8 @@ export const BrainAgentChat: React.FC<BrainAgentChatProps> = ({
 }) => {
   const L = (es: string, en: string, zh: string) =>
     lang === 'zh' ? zh : lang === 'en' ? en : es;
+  const st = (t || I18N[lang]).agentSkills;
+  const ct = t || I18N[lang];
 
   const safeMultiApi = useMemo(() => normalizeMultiApiConfig(multiApiConfig), [multiApiConfig]);
   const safeLocalAi = useMemo(() => normalizeLocalAiConfig(localAiConfig), [localAiConfig]);
@@ -95,6 +163,120 @@ export const BrainAgentChat: React.FC<BrainAgentChatProps> = ({
 
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [skillQuery, setSkillQuery] = useState('');
+  const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const skillFileInputRef = useRef<HTMLInputElement>(null);
+
+  const activeSkills = useMemo(
+    () => agentSkills.filter((s) => s.enabled),
+    [agentSkills]
+  );
+  const filteredSkills = useMemo(() => {
+    const q = skillQuery.trim().toLowerCase();
+    if (!q) return agentSkills;
+    return agentSkills.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        s.description.toLowerCase().includes(q) ||
+        s.fileName.toLowerCase().includes(q) ||
+        s.format.toLowerCase().includes(q)
+    );
+  }, [agentSkills, skillQuery]);
+
+  const handleUploadSkills = async (files: FileList | null) => {
+    if (!files || !files.length || !onUpdateAgentSkills) return;
+    if (agentSkills.length >= MAX_AGENT_SKILLS) {
+      onNotify(st.limitReached);
+      return;
+    }
+    const remaining = MAX_AGENT_SKILLS - agentSkills.length;
+    const nextToAdd: BrainAgentSkill[] = [];
+    let invalidCount = 0;
+
+    for (let i = 0; i < files.length; i++) {
+      if (nextToAdd.length >= remaining) {
+        onNotify(st.limitReached);
+        break;
+      }
+      const file = files[i];
+      const format = detectSkillFormat(file.name);
+      if (!format) {
+        invalidCount++;
+        continue;
+      }
+      const rawText = await file.text();
+      const parsed = parseUploadedSkillFile(file.name, rawText, format);
+      const now = Date.now();
+      nextToAdd.push({
+        id: `skill_${now}_${i}_${Math.random().toString(36).slice(2, 7)}`,
+        name: parsed.name,
+        description: parsed.description,
+        fileName: file.name,
+        format,
+        content: parsed.content,
+        enabled: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    if (invalidCount > 0) {
+      onNotify(st.invalidFormat);
+    }
+    if (nextToAdd.length > 0) {
+      onUpdateAgentSkills([...nextToAdd, ...agentSkills].slice(0, MAX_AGENT_SKILLS));
+      onNotify(`${nextToAdd.length} ${st.uploadedCount}`);
+      setSkillsOpen(true);
+    }
+    if (skillFileInputRef.current) skillFileInputRef.current.value = '';
+  };
+
+  const handleToggleSkill = (id: string) => {
+    if (!onUpdateAgentSkills) return;
+    onHaptic();
+    onUpdateAgentSkills(
+      agentSkills.map((s) => (s.id === id ? { ...s, enabled: !s.enabled, updatedAt: Date.now() } : s))
+    );
+  };
+
+  const handleDeleteSkill = (id: string) => {
+    if (!onUpdateAgentSkills) return;
+    onHaptic();
+    if (editingSkillId === id) setEditingSkillId(null);
+    onUpdateAgentSkills(agentSkills.filter((s) => s.id !== id));
+  };
+
+  const startEditSkill = (skill: BrainAgentSkill) => {
+    setEditingSkillId(skill.id);
+    setEditName(skill.name);
+    setEditDesc(skill.description);
+    setEditContent(skill.content);
+  };
+
+  const saveEditSkill = () => {
+    if (!onUpdateAgentSkills || !editingSkillId) return;
+    const cleanName = editName.trim();
+    if (!cleanName) return;
+    onHaptic();
+    onUpdateAgentSkills(
+      agentSkills.map((s) =>
+        s.id === editingSkillId
+          ? {
+              ...s,
+              name: cleanName.slice(0, 80),
+              description: editDesc.trim().slice(0, 200),
+              content: editContent,
+              updatedAt: Date.now(),
+            }
+          : s
+      )
+    );
+    setEditingSkillId(null);
+  };
 
   const starterPrompts = [
     L(
@@ -147,6 +329,7 @@ export const BrainAgentChat: React.FC<BrainAgentChatProps> = ({
         allMindMaps,
         airGap,
         preferredContext,
+        activeSkills,
       });
 
       if (result.updatedMultiApiConfig) {
@@ -268,6 +451,30 @@ export const BrainAgentChat: React.FC<BrainAgentChatProps> = ({
             <span>{L('Fusión APIs', 'API Fusion', 'API 融合')}</span>
           </button>
 
+          {onUpdateAgentSkills && (
+            <button
+              type="button"
+              onClick={() => {
+                onHaptic();
+                setSkillsOpen((v) => !v);
+              }}
+              data-testid="agent-skills-toggle-btn"
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                skillsOpen || activeSkills.length > 0 ? 'bg-indigo-600 text-white border-transparent' : ''
+              }`}
+              style={
+                skillsOpen || activeSkills.length > 0
+                  ? undefined
+                  : { background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }
+              }
+            >
+              <Upload className="w-3 h-3" />
+              <span>
+                {skillsOpen ? st.hidePanel : st.showPanel} ({activeSkills.length}/{agentSkills.length})
+              </span>
+            </button>
+          )}
+
           {onOpenMultiApiTab && (
             <button
               type="button"
@@ -287,6 +494,237 @@ export const BrainAgentChat: React.FC<BrainAgentChatProps> = ({
           )}
         </div>
       </div>
+
+      {/* Collapsible Skills Panel (.md / .json / .skill, max 200) */}
+      {onUpdateAgentSkills && skillsOpen && (
+        <div
+          data-testid="agent-skills-panel"
+          className="rounded-xl border p-3 space-y-2.5"
+          style={{
+            background: 'var(--vico-surface-subtle)',
+            borderColor: 'var(--vico-border-strong)',
+          }}
+        >
+          <div className="flex items-start justify-between gap-2 flex-wrap">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold">{st.title}</span>
+                <span className="text-[10px] font-mono-code font-bold px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-400">
+                  {activeSkills.length} {st.activeLabel} · {agentSkills.length}/{MAX_AGENT_SKILLS}
+                </span>
+              </div>
+              <p className="text-[11px] opacity-70 mt-0.5">{st.subtitle}</p>
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <input
+                ref={skillFileInputRef}
+                type="file"
+                multiple
+                accept=".md,.json,.skill,text/markdown,application/json,text/plain"
+                className="hidden"
+                data-testid="agent-skills-file-input"
+                onChange={(e) => void handleUploadSkills(e.target.files)}
+              />
+              <button
+                type="button"
+                disabled={!canEdit || agentSkills.length >= MAX_AGENT_SKILLS}
+                onClick={() => skillFileInputRef.current?.click()}
+                data-testid="agent-skills-upload-btn"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-45 cursor-pointer"
+              >
+                <Upload className="w-3 h-3" />
+                <span>{st.uploadBtn}</span>
+              </button>
+              {agentSkills.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => {
+                      onHaptic();
+                      onUpdateAgentSkills(
+                        agentSkills.map((s) => ({ ...s, enabled: true, updatedAt: Date.now() }))
+                      );
+                    }}
+                    className="px-2 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer disabled:opacity-45"
+                    style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
+                  >
+                    {st.enableAll}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => {
+                      onHaptic();
+                      onUpdateAgentSkills(
+                        agentSkills.map((s) => ({ ...s, enabled: false, updatedAt: Date.now() }))
+                      );
+                    }}
+                    className="px-2 py-1.5 rounded-lg text-[11px] font-semibold border cursor-pointer disabled:opacity-45"
+                    style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
+                  >
+                    {st.disableAll}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {agentSkills.length > 0 && (
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 opacity-50 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={skillQuery}
+                onChange={(e) => setSkillQuery(e.target.value)}
+                placeholder={st.searchPlaceholder}
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs border outline-none"
+                style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border)' }}
+              />
+            </div>
+          )}
+
+          {editingSkillId && (
+            <div
+              data-testid="agent-skill-editor"
+              className="p-2.5 rounded-lg border space-y-2"
+              style={{ background: 'var(--vico-surface-strong)', borderColor: 'var(--vico-border-strong)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold">{st.editSkillTitle}</span>
+                <button
+                  type="button"
+                  onClick={() => setEditingSkillId(null)}
+                  className="p-1 rounded hover:bg-black/10 cursor-pointer"
+                  aria-label={ct.close}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="block text-[10px] font-semibold opacity-80">
+                  {st.nameLabel}
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg text-xs border outline-none"
+                    style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+                  />
+                </label>
+                <label className="block text-[10px] font-semibold opacity-80">
+                  {st.descLabel}
+                  <input
+                    type="text"
+                    value={editDesc}
+                    onChange={(e) => setEditDesc(e.target.value)}
+                    className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg text-xs border outline-none"
+                    style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+                  />
+                </label>
+              </div>
+              <label className="block text-[10px] font-semibold opacity-80">
+                {st.contentLabel}
+                <textarea
+                  value={editContent}
+                  onChange={(e) => setEditContent(e.target.value)}
+                  rows={4}
+                  className="mt-0.5 w-full px-2.5 py-1.5 rounded-lg text-xs font-mono-code border outline-none resize-y"
+                  style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+                />
+              </label>
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEditingSkillId(null)}
+                  className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer"
+                  style={{ borderColor: 'var(--vico-border)' }}
+                >
+                  {ct.cancel}
+                </button>
+                <button
+                  type="button"
+                  onClick={saveEditSkill}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  <Save className="w-3 h-3" />
+                  <span>{ct.save}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {agentSkills.length === 0 ? (
+            <p className="text-[11px] opacity-65 text-center py-2">{st.emptyState}</p>
+          ) : (
+            <div className="max-h-52 overflow-y-auto space-y-1.5 pr-0.5">
+              {filteredSkills.map((sk) => (
+                <div
+                  key={sk.id}
+                  data-testid={`agent-skill-item-${sk.id}`}
+                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border"
+                  style={{
+                    background: 'var(--vico-surface-strong)',
+                    borderColor: sk.enabled ? 'var(--vico-accent)' : 'var(--vico-border)',
+                  }}
+                >
+                  <label className="flex items-start gap-2 min-w-0 flex-1 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sk.enabled}
+                      disabled={!canEdit}
+                      onChange={() => handleToggleSkill(sk.id)}
+                      className="mt-0.5 accent-indigo-600 cursor-pointer"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-bold truncate">{sk.name}</span>
+                        <span className="font-mono-code text-[10px] px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-400">
+                          .{sk.format}
+                        </span>
+                        <span
+                          className={`text-[10px] font-semibold px-1.5 py-0.2 rounded ${
+                            sk.enabled
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-slate-500/15 opacity-70'
+                          }`}
+                        >
+                          {sk.enabled ? st.activeBadge : st.inactiveBadge}
+                        </span>
+                      </div>
+                      {sk.description && (
+                        <p className="text-[10px] opacity-70 truncate mt-0.5">{sk.description}</p>
+                      )}
+                    </div>
+                  </label>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => startEditSkill(sk)}
+                      className="p-1.5 rounded-lg hover:bg-black/10 cursor-pointer disabled:opacity-40"
+                      title={ct.edit}
+                      aria-label={ct.edit}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => handleDeleteSkill(sk.id)}
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15 cursor-pointer disabled:opacity-40"
+                      title={ct.delete}
+                      aria-label={ct.delete}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Starter Suggestions */}
       <div className="flex items-center gap-1.5 flex-wrap">

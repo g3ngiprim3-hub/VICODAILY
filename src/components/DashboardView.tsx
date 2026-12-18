@@ -1,7 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BellRing,
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -9,30 +11,44 @@ import {
   Image as ImageIcon,
   Link2,
   Pin,
+  Play,
   Plus,
   ShieldCheck,
+  Square,
   Upload,
+  Volume2,
   X,
 } from 'lucide-react';
 import type {
   AlarmItem,
+  AlarmRepeatType,
   AppSettings,
+  AttachmentSyncStatus,
   CalendarCellEntry,
   CalendarCellMediaImage,
   CalendarCellMediaLink,
+  LangCode,
   NoteAttachment,
+  NoteColorId,
   NoteItem,
   ReminderItem,
 } from '../types';
 import type { Translations } from '../data/i18n';
 import { BANNER_PRESETS } from '../data/seedData';
 import { inferAttachmentKind } from '../utils/attachments';
+import { ALARM_TONES, playAlarmTone, stopAlarmTone } from '../utils/audio';
+import { normalizeCustomDays } from '../utils/alarmsSync';
 import {
   formatLocalDateKey,
   generateCalendarMatrix,
+  generateId,
   generateWeekDays,
   getDayItemsWithOverflow,
 } from '../utils/core';
+import { AttachmentsPanel } from './AttachmentsPanel';
+import { EmojiPickerButton } from './EmojiPickerButton';
+import { NOTE_COLORS, NOTE_TEXT_COLORS } from './NotesView';
+import { WheelPicker } from './WheelPicker';
 
 interface DashboardViewProps {
   t: Translations;
@@ -41,9 +57,17 @@ interface DashboardViewProps {
   reminders: ReminderItem[];
   alarms: AlarmItem[];
   canEdit: boolean;
+  canSyncCloud?: boolean;
+  autoSyncMedia?: boolean;
+  defaultAttachmentStatus?: AttachmentSyncStatus;
   onUpdateBanner: (preset: AppSettings['bannerPreset'], customDataUrl?: string) => void;
   onQuickCreateNote: (dateKey: string, title: string) => void;
   onQuickCreateReminder: (dateKey: string, title: string, time: string) => void;
+  onSaveNote?: (note: NoteItem) => void;
+  onSaveAlarm?: (alarm: AlarmItem) => void;
+  onSaveReminder?: (rem: ReminderItem) => void;
+  onRetryAttachmentSync?: () => void;
+  onNotify?: (msg: string) => void;
   onOpenNotes: () => void;
   onOpenAlarms: () => void;
   onHaptic: () => void;
@@ -54,6 +78,26 @@ const WEEKDAYS: Record<AppSettings['lang'], string[]> = {
   en: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
   zh: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'],
 };
+
+const QUICK_TIMES = ['08:00', '09:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00', '22:00'];
+const NOTE_CATEGORIES = ['Trabajo', 'Producto', 'Personal', 'Ideas', 'Privado'];
+const DEFAULT_DAY_MODAL_WIDTH = 376;
+const MIN_DAY_MODAL_WIDTH = 280;
+const WEEKDAY_OPTIONS: Array<{ day: number; label: Record<LangCode, string> }> = [
+  { day: 1, label: { es: 'Lun', en: 'Mon', zh: '一' } },
+  { day: 2, label: { es: 'Mar', en: 'Tue', zh: '二' } },
+  { day: 3, label: { es: 'Mié', en: 'Wed', zh: '三' } },
+  { day: 4, label: { es: 'Jue', en: 'Thu', zh: '四' } },
+  { day: 5, label: { es: 'Vie', en: 'Fri', zh: '五' } },
+  { day: 6, label: { es: 'Sáb', en: 'Sat', zh: '六' } },
+  { day: 0, label: { es: 'Dom', en: 'Sun', zh: '日' } },
+];
+
+function addDaysToDateKey(dateKey: string, delta: number): string {
+  const [y, m, d] = dateKey.split('-').map((n) => parseInt(n, 10));
+  const dt = new Date(y || 2026, (m || 1) - 1, (d || 1) + delta);
+  return formatLocalDateKey(dt);
+}
 
 const URL_REGEX = /https?:\/\/[^\s<>"{}|\\^`[\]]+/gi;
 
@@ -129,19 +173,55 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   reminders,
   alarms,
   canEdit,
+  canSyncCloud = false,
+  autoSyncMedia = false,
+  defaultAttachmentStatus = 'local',
   onUpdateBanner,
   onQuickCreateNote,
   onQuickCreateReminder,
+  onSaveNote,
+  onSaveAlarm,
+  onSaveReminder,
+  onRetryAttachmentSync,
+  onNotify,
   onOpenNotes,
   onOpenAlarms,
   onHaptic,
 }) => {
   const [viewMode, setViewMode] = useState<'month' | 'week'>('month');
   const [cursorDate, setCursorDate] = useState(() => new Date());
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const [pickerYear, setPickerYear] = useState(() => new Date().getFullYear());
   const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
+  const [dayModalTab, setDayModalTab] = useState<'agenda' | 'alarm' | 'reminder'>('agenda');
   const [showBannerPicker, setShowBannerPicker] = useState(false);
+
+  // Full Note draft inside Agenda modal
   const [quickTitle, setQuickTitle] = useState('');
+  const [noteContent, setNoteContent] = useState('');
+  const [noteCategory, setNoteCategory] = useState('Trabajo');
+  const [noteTagsRaw, setNoteTagsRaw] = useState('');
+  const [noteDate, setNoteDate] = useState('');
   const [quickTime, setQuickTime] = useState('10:00');
+  const [noteColor, setNoteColor] = useState<NoteColorId>('sky');
+  const [noteTextColor, setNoteTextColor] = useState('');
+  const [noteEmoji, setNoteEmoji] = useState<string | undefined>(undefined);
+  const [noteToneId, setNoteToneId] = useState<string>(ALARM_TONES[0].id);
+  const [notePinned, setNotePinned] = useState(true);
+  const [noteAttachments, setNoteAttachments] = useState<NoteAttachment[]>([]);
+
+  // Alarm & Reminder draft inside Calendar modal
+  const [schTitle, setSchTitle] = useState('');
+  const [schDesc, setSchDesc] = useState('');
+  const [schDateTime, setSchDateTime] = useState('2026-12-18T10:00');
+  const [schToneId, setSchToneId] = useState(ALARM_TONES[0].id);
+  const [schEmoji, setSchEmoji] = useState<string | undefined>(undefined);
+  const [schRepeat, setSchRepeat] = useState<AlarmRepeatType>('once');
+  const [schCustomDays, setSchCustomDays] = useState<number[]>(() => [new Date().getDay()]);
+  const [schAttachments, setSchAttachments] = useState<NoteAttachment[]>([]);
+  const [showWheelInModal, setShowWheelInModal] = useState(false);
+  const [playingTone, setPlayingTone] = useState<string | null>(null);
+
   const [hoveredCellImage, setHoveredCellImage] = useState<{
     dateKey: string;
     src: string;
@@ -155,10 +235,95 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     links: CalendarCellMediaLink[];
   } | null>(null);
   const [modalLightboxSrc, setModalLightboxSrc] = useState<{ src: string; name: string } | null>(null);
+  const [modalWidth, setModalWidth] = useState<number>(DEFAULT_DAY_MODAL_WIDTH);
+  const titleTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const el = titleTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [quickTitle, selectedDayKey, dayModalTab, modalWidth]);
+
+  const startModalHorizontalResize = (side: 'left' | 'right') => (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = modalWidth;
+    const maxW = Math.max(MIN_DAY_MODAL_WIDTH, Math.min(920, window.innerWidth - 24));
+
+    const handleMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const delta = side === 'right' ? dx * 2 : -dx * 2;
+      const next = Math.max(MIN_DAY_MODAL_WIDTH, Math.min(maxW, Math.round(startWidth + delta)));
+      setModalWidth(next);
+    };
+
+    const handleUp = () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    document.body.style.cursor = 'ew-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
 
   const today = useMemo(() => new Date(), []);
   const todayKey = formatLocalDateKey(today);
+
+  const openDayModal = (dateKey: string) => {
+    onHaptic();
+    stopAlarmTone();
+    setPlayingTone(null);
+    setSelectedDayKey(dateKey);
+    setDayModalTab('agenda');
+    setQuickTitle('');
+    setNoteContent('');
+    setNoteTagsRaw('');
+    setNoteDate(dateKey);
+    setQuickTime('10:00');
+    setNoteColor('sky');
+    setNoteTextColor('');
+    setNoteEmoji(undefined);
+    setNoteToneId(ALARM_TONES[0].id);
+    setNotePinned(true);
+    setNoteAttachments([]);
+    setSchTitle('');
+    setSchDesc('');
+    setSchDateTime(`${dateKey}T10:00`);
+    setSchToneId(ALARM_TONES[0].id);
+    setSchEmoji(undefined);
+    setSchRepeat('once');
+    setSchCustomDays([new Date().getDay()]);
+    setSchAttachments([]);
+    setShowWheelInModal(false);
+  };
+
+  const closeDayModal = () => {
+    stopAlarmTone();
+    setPlayingTone(null);
+    setSelectedDayKey(null);
+  };
+
+  const handlePreviewTone = (id: string) => {
+    onHaptic();
+    if (playingTone === id) {
+      stopAlarmTone();
+      setPlayingTone(null);
+      return;
+    }
+    setPlayingTone(id);
+    playAlarmTone(id, false);
+    const tone = ALARM_TONES.find((x) => x.id === id);
+    window.setTimeout(() => {
+      setPlayingTone((curr) => (curr === id ? null : curr));
+    }, Math.ceil((tone?.durationSec || 2.6) * 1000));
+  };
 
   // Combine notes, reminders, alarms & events into a high-density date map
   const entriesByDate = useMemo(() => {
@@ -247,6 +412,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const raw = cursorDate.toLocaleDateString(localeStr, { month: 'long', year: 'numeric' });
     return raw.charAt(0).toUpperCase() + raw.slice(1);
   }, [cursorDate, localeStr]);
+
+  const monthNames = useMemo(() => {
+    return Array.from({ length: 12 }, (_, idx) => {
+      const raw = new Date(2026, idx, 1).toLocaleDateString(localeStr, { month: 'short' });
+      return raw.charAt(0).toUpperCase() + raw.slice(1);
+    });
+  }, [localeStr]);
 
   const bannerSrc =
     (settings.bannerPreset === 'custom' && settings.customBannerDataUrl
@@ -474,9 +646,139 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
-            <h2 className="font-display font-bold text-base sm:text-lg tracking-tight whitespace-nowrap">
-              {monthLabel}
-            </h2>
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="calendar-month-picker-trigger"
+                onClick={() => {
+                  onHaptic();
+                  setPickerYear(cursorDate.getFullYear());
+                  setMonthPickerOpen((v) => !v);
+                }}
+                aria-haspopup="dialog"
+                aria-expanded={monthPickerOpen}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl hover:bg-sky-500/10 cursor-pointer transition-colors"
+              >
+                <span className="font-display font-bold text-base sm:text-lg tracking-tight whitespace-nowrap">
+                  {monthLabel}
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 opacity-70 transition-transform ${monthPickerOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {monthPickerOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-30"
+                    onClick={() => setMonthPickerOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    role="dialog"
+                    aria-label={t.dashboard.selectMonthTitle}
+                    data-testid="calendar-month-picker-popover"
+                    className="absolute left-0 top-full mt-2 z-40 w-72 rounded-2xl p-3.5 border shadow-2xl space-y-3"
+                    style={{
+                      background: 'var(--vico-surface-strong)',
+                      borderColor: 'var(--vico-border-strong)',
+                      color: 'var(--vico-text)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        aria-label={t.dashboard.prevYear}
+                        disabled={pickerYear <= 2025}
+                        onClick={() => {
+                          onHaptic();
+                          setPickerYear((y) => Math.max(2025, y - 1));
+                        }}
+                        className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-35 hover:opacity-80"
+                        style={{ borderColor: 'var(--vico-border)' }}
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <span className="font-mono-code font-bold text-base tabular-nums">
+                        {pickerYear}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={t.dashboard.nextYear}
+                        disabled={pickerYear >= 2090}
+                        onClick={() => {
+                          onHaptic();
+                          setPickerYear((y) => Math.min(2090, y + 1));
+                        }}
+                        className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-35 hover:opacity-80"
+                        style={{ borderColor: 'var(--vico-border)' }}
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {monthNames.map((mName, idx) => {
+                        const isActive =
+                          cursorDate.getFullYear() === pickerYear && cursorDate.getMonth() === idx;
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            data-testid={`month-picker-btn-${idx}`}
+                            onClick={() => {
+                              onHaptic();
+                              setCursorDate(new Date(pickerYear, idx, 1));
+                              setViewMode('month');
+                              setMonthPickerOpen(false);
+                            }}
+                            className="py-2 px-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors"
+                            style={
+                              isActive
+                                ? {
+                                    background: 'var(--vico-accent)',
+                                    color: 'var(--vico-accent-fg)',
+                                    borderColor: 'var(--vico-accent)',
+                                  }
+                                : {
+                                    background: 'var(--vico-surface-subtle)',
+                                    borderColor: 'var(--vico-border)',
+                                  }
+                            }
+                          >
+                            {mName}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1 border-t" style={{ borderColor: 'var(--vico-border)' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onHaptic();
+                          const now = new Date();
+                          setCursorDate(now);
+                          setPickerYear(now.getFullYear());
+                          setMonthPickerOpen(false);
+                        }}
+                        className="text-xs font-semibold cursor-pointer hover:underline"
+                        style={{ color: 'var(--vico-accent)' }}
+                      >
+                        {t.today}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMonthPickerOpen(false)}
+                        className="text-xs opacity-70 hover:opacity-100 cursor-pointer"
+                      >
+                        {t.close}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-4 flex-wrap">
@@ -570,17 +872,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     key={cell.dateKey}
                     role="button"
                     tabIndex={0}
-                    onClick={() => {
-                      onHaptic();
-                      setSelectedDayKey(cell.dateKey);
-                      setQuickTitle('');
-                    }}
+                    onClick={() => openDayModal(cell.dateKey)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        onHaptic();
-                        setSelectedDayKey(cell.dateKey);
-                        setQuickTitle('');
+                        openDayModal(cell.dateKey);
                       }
                     }}
                     data-testid={`cal-cell-${cell.dateKey}`}
@@ -780,179 +1076,825 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
-      {/* Day Quick View & Fast Create Modal */}
-      {selectedDayKey && (
+      {/* Day Quick View & Full Create Modal (Agenda / Alarm / Reminder) */}
+      {selectedDayKey && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-3 overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="day-modal-title"
+          onClick={closeDayModal}
         >
-          <div className="vico-glass-strong w-full max-w-lg rounded-2xl p-6 space-y-4 max-h-[88vh] flex flex-col">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h3 id="day-modal-title" className="font-display font-bold text-lg">
-                  {t.dashboard.dayDetailTitle}
-                </h3>
-                <p className="font-mono-code text-xs tabular-nums" style={{ color: 'var(--vico-text-muted)' }}>
-                  {selectedDayKey} · {selectedEntries.length}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedDayKey(null)}
-                aria-label={t.close}
-                className="p-1.5 rounded-lg hover:opacity-75 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+          <div
+            className="relative flex flex-col"
+            style={{
+              width: `${modalWidth}px`,
+              maxWidth: 'calc(100vw - 24px)',
+              maxHeight: 'min(74vh, 560px)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Left Horizontal Resize Handle */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize left"
+              onPointerDown={startModalHorizontalResize('left')}
+              onDoubleClick={() => setModalWidth(DEFAULT_DAY_MODAL_WIDTH)}
+              className="group absolute -left-1.5 top-4 bottom-4 w-3 cursor-ew-resize touch-none z-20 flex items-center justify-center"
+            >
+              <span className="w-1 h-9 rounded-full bg-white/30 group-hover:bg-sky-400 transition-colors" />
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-              {selectedEntries.length === 0 ? (
-                <p className="text-sm py-6 text-center" style={{ color: 'var(--vico-text-muted)' }}>
-                  {t.dashboard.noEventsDay}
-                </p>
-              ) : (
-                selectedEntries.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="p-3 rounded-xl border flex items-start gap-3"
-                    style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
-                  >
-                    <div className="mt-0.5">
-                      {renderEntryKindIcon(entry.kind, 'w-4 h-4')}
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold truncate">
-                          {entry.emoji && (
-                            <span className="mr-1.5" aria-hidden="true">
-                              {entry.emoji}
-                            </span>
-                          )}
-                          {entry.title}
-                        </p>
-                        {entry.time && (
-                          <span className="font-mono-code text-xs tabular-nums opacity-70">{entry.time}</span>
-                        )}
-                      </div>
-                      {entry.description && (
-                        <p className="text-xs whitespace-pre-line opacity-80 line-clamp-3">
-                          {entry.description}
-                        </p>
-                      )}
-                      {entry.images && entry.images.length > 0 && (
-                        <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                          {entry.images.map((img) => (
+            {/* Right Horizontal Resize Handle */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize right"
+              onPointerDown={startModalHorizontalResize('right')}
+              onDoubleClick={() => setModalWidth(DEFAULT_DAY_MODAL_WIDTH)}
+              className="group absolute -right-1.5 top-4 bottom-4 w-3 cursor-ew-resize touch-none z-20 flex items-center justify-center"
+            >
+              <span className="w-1 h-9 rounded-full bg-white/30 group-hover:bg-sky-400 transition-colors" />
+            </div>
+
+            <div
+              className="vico-glass-strong w-full rounded-2xl p-2.5 sm:p-3 space-y-2 flex flex-col overflow-hidden border"
+              style={{ borderColor: 'var(--vico-border-strong)', maxHeight: 'min(74vh, 560px)' }}
+            >
+            {/* Header + 3 Direct Tabs */}
+            <div className="space-y-1.5 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 id="day-modal-title" className="font-display font-bold text-sm leading-tight truncate">
+                    {t.dashboard.dayDetailTitle}
+                  </h3>
+                  <p className="font-mono-code text-[10px] tabular-nums" style={{ color: 'var(--vico-text-muted)' }}>
+                    {selectedDayKey} · {selectedEntries.length}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeDayModal}
+                  aria-label={t.close}
+                  className="p-1 rounded-lg hover:opacity-75 cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div
+                className="grid grid-cols-3 gap-0.5 p-0.5 rounded-xl border"
+                style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+                role="tablist"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dayModalTab === 'agenda'}
+                  data-testid="day-modal-tab-agenda"
+                  onClick={() => {
+                    onHaptic();
+                    setDayModalTab('agenda');
+                  }}
+                  className="min-h-[28px] px-1.5 py-0.5 rounded-lg text-[10px] font-semibold cursor-pointer inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                  style={
+                    dayModalTab === 'agenda'
+                      ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+                      : { color: 'var(--vico-text-muted)' }
+                  }
+                >
+                  <CalendarDays className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{t.dashboard.agendaTab}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dayModalTab === 'alarm'}
+                  data-testid="day-modal-tab-alarm"
+                  onClick={() => {
+                    onHaptic();
+                    setDayModalTab('alarm');
+                    setSchDateTime(`${selectedDayKey}T${quickTime || '10:00'}`);
+                  }}
+                  className="min-h-[28px] px-1.5 py-0.5 rounded-lg text-[10px] font-semibold cursor-pointer inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                  style={
+                    dayModalTab === 'alarm'
+                      ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+                      : { color: 'var(--vico-text-muted)' }
+                  }
+                >
+                  <BellRing className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{t.dashboard.alarmTab}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={dayModalTab === 'reminder'}
+                  data-testid="day-modal-tab-reminder"
+                  onClick={() => {
+                    onHaptic();
+                    setDayModalTab('reminder');
+                    setSchDateTime(`${selectedDayKey}T${quickTime || '10:00'}`);
+                  }}
+                  className="min-h-[28px] px-1.5 py-0.5 rounded-lg text-[10px] font-semibold cursor-pointer inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                  style={
+                    dayModalTab === 'reminder'
+                      ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }
+                      : { color: 'var(--vico-text-muted)' }
+                  }
+                >
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{t.dashboard.reminderTab}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-2 pr-1">
+              {dayModalTab === 'agenda' ? (
+                <>
+                  {/* Existing entries on this date */}
+                  <div className="space-y-2">
+                    {selectedEntries.length === 0 ? (
+                      <p className="text-xs py-3 text-center rounded-xl border border-dashed" style={{ color: 'var(--vico-text-muted)', borderColor: 'var(--vico-border)' }}>
+                        {t.dashboard.noEventsDay}
+                      </p>
+                    ) : (
+                      selectedEntries.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className="p-2.5 rounded-xl border flex items-start gap-2.5"
+                          style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
+                        >
+                          <div className="mt-0.5">
+                            {renderEntryKindIcon(entry.kind, 'w-4 h-4')}
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-sm font-semibold truncate">
+                                {entry.emoji && (
+                                  <span className="mr-1.5" aria-hidden="true">
+                                    {entry.emoji}
+                                  </span>
+                                )}
+                                {entry.title}
+                              </p>
+                              {entry.time && (
+                                <span className="font-mono-code text-xs tabular-nums opacity-70">{entry.time}</span>
+                              )}
+                            </div>
+                            {entry.description && (
+                              <p className="text-xs whitespace-pre-line opacity-80 line-clamp-2">
+                                {entry.description}
+                              </p>
+                            )}
+                            {entry.images && entry.images.length > 0 && (
+                              <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                                {entry.images.map((img) =>
+                                  img.src ? (
+                                    <button
+                                      key={img.id}
+                                      type="button"
+                                      onClick={() => setModalLightboxSrc({ src: img.src, name: img.name })}
+                                      className="w-10 h-10 rounded-lg overflow-hidden border cursor-zoom-in hover:opacity-90"
+                                      style={{ borderColor: 'var(--vico-border)' }}
+                                      title={img.name}
+                                    >
+                                      <img
+                                        src={img.src}
+                                        alt={img.name}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </button>
+                                  ) : null
+                                )}
+                              </div>
+                            )}
+                            {entry.links && entry.links.length > 0 && (
+                              <div className="space-y-0.5">
+                                {entry.links.map((lnk) => (
+                                  <a
+                                    key={lnk.id}
+                                    href={lnk.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="flex items-center gap-1 text-[11px] font-mono-code text-sky-600 dark:text-sky-400 hover:underline break-all"
+                                  >
+                                    <Link2 className="w-3 h-3 shrink-0" />
+                                    <span>{lnk.url}</span>
+                                  </a>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Full Note Composer inside Agenda Tab */}
+                  {canEdit && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!quickTitle.trim() && !noteContent.trim()) return;
+                        onHaptic();
+                        stopAlarmTone();
+                        setPlayingTone(null);
+                        const finalTitle = quickTitle.trim() || noteContent.trim().slice(0, 36);
+                        if (onSaveNote) {
+                          const now = Date.now();
+                          onSaveNote({
+                            id: generateId('note'),
+                            title: finalTitle,
+                            content: noteContent.trim(),
+                            category: noteCategory,
+                            tags: noteTagsRaw
+                              .split(',')
+                              .map((s) => s.trim().toLowerCase())
+                              .filter(Boolean),
+                            color: noteColor,
+                            textColor: noteTextColor || undefined,
+                            toneId: noteToneId || undefined,
+                            emoji: noteEmoji || undefined,
+                            pinned: notePinned,
+                            date: noteDate || selectedDayKey,
+                            time: quickTime || undefined,
+                            attachments: noteAttachments,
+                            createdAt: now,
+                            updatedAt: now,
+                          });
+                        } else {
+                          onQuickCreateNote(noteDate || selectedDayKey, finalTitle);
+                        }
+                        setQuickTitle('');
+                        setNoteContent('');
+                        setNoteTagsRaw('');
+                        setNoteEmoji(undefined);
+                        setNoteAttachments([]);
+                      }}
+                      className="pt-2 border-t space-y-1.5"
+                      style={{ borderColor: 'var(--vico-border)' }}
+                    >
+                      <h4 className="font-display font-bold text-[11px]">{t.dashboard.quickAddNote}</h4>
+
+                      {/* Quick Date & Time Click Chips */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <span className="text-[10px] font-semibold opacity-70 mr-0.5">{t.dashboard.quickDateLabel}:</span>
+                          {[
+                            { label: selectedDayKey, key: selectedDayKey },
+                            { label: '+1d', key: addDaysToDateKey(selectedDayKey, 1) },
+                            { label: '+2d', key: addDaysToDateKey(selectedDayKey, 2) },
+                            { label: '+7d', key: addDaysToDateKey(selectedDayKey, 7) },
+                          ].map((opt) => (
                             <button
-                              key={img.id}
+                              key={opt.label}
                               type="button"
-                              onClick={() => setModalLightboxSrc({ src: img.src, name: img.name })}
-                              className="w-12 h-12 rounded-lg overflow-hidden border cursor-zoom-in hover:opacity-90"
-                              style={{ borderColor: 'var(--vico-border)' }}
-                              title={img.name}
+                              onClick={() => {
+                                onHaptic();
+                                setNoteDate(opt.key);
+                              }}
+                              className="px-1.5 py-0.5 rounded-md text-[10px] font-mono-code font-semibold border cursor-pointer"
+                              style={
+                                (noteDate || selectedDayKey) === opt.key
+                                  ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)', borderColor: 'var(--vico-accent)' }
+                                  : { background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }
+                              }
                             >
-                              <img
-                                src={img.src}
-                                alt={img.name}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
+                              {opt.label}
                             </button>
                           ))}
+                          <input
+                            type="date"
+                            value={noteDate || selectedDayKey}
+                            max="2090-12-31"
+                            onChange={(e) => setNoteDate(e.target.value)}
+                            className="px-1.5 py-0.5 rounded-md text-[10px] border font-mono-code"
+                            style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                          />
                         </div>
-                      )}
-                      {entry.links && entry.links.length > 0 && (
-                        <div className="space-y-1 pt-0.5">
-                          {entry.links.map((lnk) => (
-                            <a
-                              key={lnk.id}
-                              href={lnk.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="flex items-center gap-1.5 text-[11px] font-mono-code text-sky-600 dark:text-sky-400 hover:underline break-all"
+
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <span className="text-[10px] font-semibold opacity-70 mr-0.5">{t.dashboard.quickTimeLabel}:</span>
+                          {QUICK_TIMES.map((tm) => (
+                            <button
+                              key={tm}
+                              type="button"
+                              onClick={() => {
+                                onHaptic();
+                                setQuickTime(tm);
+                              }}
+                              className="px-1.5 py-0.5 rounded-md text-[10px] font-mono-code font-semibold border cursor-pointer"
+                              style={
+                                quickTime === tm
+                                  ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)', borderColor: 'var(--vico-accent)' }
+                                  : { background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }
+                              }
                             >
-                              <Link2 className="w-3 h-3 shrink-0" />
-                              <span>{lnk.url}</span>
-                            </a>
+                              {tm}
+                            </button>
+                          ))}
+                          <input
+                            type="time"
+                            value={quickTime}
+                            onChange={(e) => setQuickTime(e.target.value)}
+                            aria-label="Time"
+                            className="px-1.5 py-0.5 rounded-md text-[10px] border font-mono-code"
+                            style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                          />
+                        </div>
+                      </div>
+
+                      <textarea
+                        ref={titleTextareaRef}
+                        rows={1}
+                        value={quickTitle}
+                        onChange={(e) => setQuickTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                          }
+                        }}
+                        placeholder={t.notes.titlePlaceholder}
+                        className="w-full px-2.5 py-1 rounded-lg text-xs font-semibold border resize-none overflow-hidden leading-snug"
+                        style={{
+                          background: 'var(--vico-surface-subtle)',
+                          borderColor: 'var(--vico-border)',
+                          color: noteTextColor || 'var(--vico-text)',
+                        }}
+                      />
+
+                      <textarea
+                        rows={2}
+                        value={noteContent}
+                        onChange={(e) => setNoteContent(e.target.value)}
+                        placeholder={t.notes.contentPlaceholder}
+                        className="w-full px-2.5 py-1 rounded-lg text-xs border resize-y leading-snug min-h-[40px]"
+                        style={{
+                          background: 'var(--vico-surface-subtle)',
+                          borderColor: 'var(--vico-border)',
+                          color: noteTextColor || 'var(--vico-text)',
+                        }}
+                      />
+
+                      <div className="grid grid-cols-2 gap-1.5 min-w-0">
+                        <select
+                          value={noteCategory}
+                          onChange={(e) => setNoteCategory(e.target.value)}
+                          aria-label={t.notes.categoryLabel}
+                          className="w-full min-w-0 px-2 py-1 rounded-lg text-[11px] border"
+                          style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                        >
+                          {NOTE_CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          value={noteTagsRaw}
+                          onChange={(e) => setNoteTagsRaw(e.target.value)}
+                          placeholder={settings.lang === 'es' ? 'etiqueta con comas' : t.notes.tagsPlaceholder}
+                          aria-label={settings.lang === 'es' ? 'etiqueta con comas' : t.notes.tagsPlaceholder}
+                          title={settings.lang === 'es' ? 'etiqueta con comas' : t.notes.tagsPlaceholder}
+                          className="w-full min-w-0 px-2 py-1 rounded-lg text-[11px] border"
+                          style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                        />
+                      </div>
+
+                      {/* Note Color + Emoji Icon + Pin Icon */}
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1 flex-wrap min-w-0">
+                          <span className="text-[10px] font-semibold opacity-70 mr-0.5">{t.dashboard.noteColorLabel}:</span>
+                          {(Object.keys(NOTE_COLORS) as NoteColorId[]).map((cid) => (
+                            <button
+                              key={cid}
+                              type="button"
+                              onClick={() => setNoteColor(cid)}
+                              aria-label={NOTE_COLORS[cid].label}
+                              aria-pressed={noteColor === cid}
+                              className={`w-3.5 h-3.5 rounded-full cursor-pointer transition-transform ${
+                                noteColor === cid ? 'scale-110 ring-1 ring-offset-1 ring-sky-500' : 'opacity-75 hover:opacity-100'
+                              }`}
+                              style={{ background: NOTE_COLORS[cid].swatch }}
+                            />
                           ))}
                         </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <EmojiPickerButton
+                            value={noteEmoji}
+                            onChange={setNoteEmoji}
+                            lang={settings.lang}
+                            disabled={!canEdit}
+                            onHaptic={onHaptic}
+                            testId="agenda-note-emoji-btn"
+                            iconOnly
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setNotePinned((p) => !p)}
+                            aria-pressed={notePinned}
+                            aria-label={t.notes.pinnedSection}
+                            title={t.notes.pinnedSection}
+                            className="inline-flex items-center justify-center w-7 h-7 p-0 rounded-lg border cursor-pointer"
+                            style={
+                              notePinned
+                                ? { background: 'var(--vico-accent-soft)', borderColor: 'var(--vico-accent)', color: 'var(--vico-accent)' }
+                                : { borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }
+                            }
+                          >
+                            <Pin className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Text Color + Sound Type */}
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                        <div className="flex items-center gap-1 flex-wrap min-w-0">
+                          <span className="text-[10px] font-semibold opacity-70 mr-0.5">{t.dashboard.textColorLabel}:</span>
+                          {NOTE_TEXT_COLORS.map((tc) => (
+                            <button
+                              key={tc.id}
+                              type="button"
+                              onClick={() => {
+                                onHaptic();
+                                setNoteTextColor(tc.hex);
+                              }}
+                              aria-label={tc.label}
+                              aria-pressed={noteTextColor === tc.hex}
+                              className={`w-3.5 h-3.5 rounded-full border cursor-pointer transition-transform ${
+                                noteTextColor === tc.hex ? 'scale-110 ring-1 ring-offset-1 ring-sky-500' : 'opacity-80 hover:opacity-100'
+                              }`}
+                              style={{ background: tc.hex || 'var(--vico-text)', borderColor: 'var(--vico-border)' }}
+                            />
+                          ))}
+                        </div>
+
+                        <div className="flex items-center gap-1 min-w-0 flex-1 max-w-full">
+                          <Volume2 className="w-3 h-3 opacity-70 shrink-0" />
+                          <select
+                            value={noteToneId}
+                            onChange={(e) => setNoteToneId(e.target.value)}
+                            aria-label={t.dashboard.soundTypeLabel}
+                            className="flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] border truncate"
+                            style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                          >
+                            {ALARM_TONES.map((tone) => (
+                              <option key={tone.id} value={tone.id}>
+                                {tone.name[settings.lang]}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => handlePreviewTone(noteToneId)}
+                            aria-label={playingTone === noteToneId ? t.alarms.stopTone : t.alarms.previewTone}
+                            className="p-1 rounded-lg border cursor-pointer hover:opacity-80 shrink-0"
+                            style={{ borderColor: 'var(--vico-border)' }}
+                          >
+                            {playingTone === noteToneId ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      <AttachmentsPanel
+                        t={t}
+                        lang={settings.lang}
+                        targetType="note"
+                        attachments={noteAttachments}
+                        mode="edit"
+                        compact
+                        iconOnlyToolbar
+                        canEdit={canEdit}
+                        defaultSyncStatus={defaultAttachmentStatus}
+                        canSyncCloud={canSyncCloud}
+                        autoSyncMedia={autoSyncMedia}
+                        onChange={setNoteAttachments}
+                        onRetrySync={onRetryAttachmentSync}
+                        onNotify={onNotify}
+                        onHaptic={onHaptic}
+                      />
+
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="submit"
+                          disabled={!quickTitle.trim() && !noteContent.trim()}
+                          data-testid="day-modal-save-note-btn"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-45"
+                          style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{t.dashboard.saveNoteBtn}</span>
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </>
+              ) : (
+                /* Alarm / Reminder Complete Form inside Calendar Modal */
+                canEdit && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!schTitle.trim()) return;
+                      onHaptic();
+                      stopAlarmTone();
+                      setPlayingTone(null);
+                      const now = Date.now();
+                      const cleanCustomDays =
+                        schRepeat === 'custom' ? normalizeCustomDays(schCustomDays) : undefined;
+                      if (dayModalTab === 'alarm' && onSaveAlarm) {
+                        onSaveAlarm({
+                          id: generateId('alm'),
+                          title: schTitle.trim(),
+                          description: schDesc.trim(),
+                          dateTime: schDateTime,
+                          toneId: schToneId,
+                          emoji: schEmoji || undefined,
+                          enabled: true,
+                          repeat: schRepeat,
+                          ...(cleanCustomDays ? { customDays: cleanCustomDays } : {}),
+                          attachments: schAttachments,
+                          createdAt: now,
+                          updatedAt: now,
+                        });
+                      } else if (dayModalTab === 'reminder') {
+                        if (onSaveReminder) {
+                          onSaveReminder({
+                            id: generateId('rem'),
+                            title: schTitle.trim(),
+                            description: schDesc.trim(),
+                            dateTime: schDateTime,
+                            toneId: schToneId,
+                            emoji: schEmoji || undefined,
+                            completed: false,
+                            triggered: false,
+                            repeat: schRepeat,
+                            ...(cleanCustomDays ? { customDays: cleanCustomDays } : {}),
+                            attachments: schAttachments,
+                            createdAt: now,
+                            updatedAt: now,
+                          });
+                        } else {
+                          const [dk, tm] = schDateTime.split('T');
+                          onQuickCreateReminder(dk || selectedDayKey, schTitle.trim(), tm || '10:00');
+                        }
+                      }
+                      setSchTitle('');
+                      setSchDesc('');
+                      setSchEmoji(undefined);
+                      setSchAttachments([]);
+                      setDayModalTab('agenda');
+                    }}
+                    className="space-y-2"
+                  >
+                    {/* Quick Date & Time Presets */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-semibold opacity-70">{t.dashboard.quickDateLabel}:</span>
+                        {[
+                          { label: selectedDayKey, key: selectedDayKey },
+                          { label: '+1d', key: addDaysToDateKey(selectedDayKey, 1) },
+                          { label: '+7d', key: addDaysToDateKey(selectedDayKey, 7) },
+                        ].map((opt) => {
+                          const curDk = schDateTime.split('T')[0];
+                          const curTm = schDateTime.split('T')[1] || '10:00';
+                          return (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => {
+                                onHaptic();
+                                setSchDateTime(`${opt.key}T${curTm}`);
+                              }}
+                              className="px-2 py-1 rounded-lg text-[11px] font-mono-code font-semibold border cursor-pointer"
+                              style={
+                                curDk === opt.key
+                                  ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)', borderColor: 'var(--vico-accent)' }
+                                  : { background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }
+                              }
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                        <input
+                          type="datetime-local"
+                          value={schDateTime}
+                          max="2090-12-31T23:59"
+                          onChange={(e) => setSchDateTime(e.target.value)}
+                          className="px-2 py-1 rounded-lg text-[11px] border font-mono-code"
+                          style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-1 flex-wrap">
+                        <span className="text-[11px] font-semibold opacity-70 mr-1">{t.dashboard.quickTimeLabel}:</span>
+                        {QUICK_TIMES.map((tm) => {
+                          const curDk = schDateTime.split('T')[0] || selectedDayKey;
+                          const curTm = schDateTime.split('T')[1];
+                          return (
+                            <button
+                              key={tm}
+                              type="button"
+                              onClick={() => {
+                                onHaptic();
+                                setSchDateTime(`${curDk}T${tm}`);
+                              }}
+                              className="px-2 py-0.5 rounded-lg text-[11px] font-mono-code font-semibold border cursor-pointer"
+                              style={
+                                curTm === tm
+                                  ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)', borderColor: 'var(--vico-accent)' }
+                                  : { background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }
+                              }
+                            >
+                              {tm}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onHaptic();
+                          setShowWheelInModal((v) => !v);
+                        }}
+                        className="text-[11px] font-semibold cursor-pointer hover:underline"
+                        style={{ color: 'var(--vico-accent)' }}
+                      >
+                        {showWheelInModal ? t.dashboard.hideWheelBtn : t.dashboard.openWheelBtn}
+                      </button>
+
+                      {showWheelInModal && (
+                        <WheelPicker
+                          value={schDateTime}
+                          labels={{
+                            year: t.alarms.year,
+                            month: t.alarms.month,
+                            day: t.alarms.day,
+                            hour: t.alarms.hour,
+                            minute: t.alarms.minute,
+                          }}
+                          onChange={setSchDateTime}
+                          onTick={onHaptic}
+                        />
                       )}
                     </div>
-                  </div>
-                ))
+
+                    <div className="flex gap-1.5 items-center min-w-0">
+                      <input
+                        type="text"
+                        value={schTitle}
+                        onChange={(e) => setSchTitle(e.target.value)}
+                        placeholder={dayModalTab === 'alarm' ? t.alarms.newAlarm : t.alarms.newReminder}
+                        className="flex-1 min-w-0 px-2.5 py-1 rounded-lg text-xs font-semibold border"
+                        style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                      />
+                      <EmojiPickerButton
+                        value={schEmoji}
+                        onChange={setSchEmoji}
+                        lang={settings.lang}
+                        disabled={!canEdit}
+                        onHaptic={onHaptic}
+                        testId={`day-modal-${dayModalTab}-emoji-btn`}
+                        iconOnly
+                      />
+                    </div>
+
+                    <input
+                      type="text"
+                      value={schDesc}
+                      onChange={(e) => setSchDesc(e.target.value)}
+                      placeholder={t.links.descPlaceholder}
+                      className="w-full px-2.5 py-1 rounded-lg text-xs border"
+                      style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 min-w-0">
+                      <select
+                        value={schRepeat}
+                        onChange={(e) => setSchRepeat(e.target.value as AlarmRepeatType)}
+                        aria-label={t.alarms.repeatLabel}
+                        className="w-full min-w-0 px-2 py-1 rounded-lg text-[11px] border"
+                        style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                      >
+                        <option value="once">{t.alarms.repeatOnce}</option>
+                        <option value="daily">{t.alarms.repeatDaily}</option>
+                        <option value="weekdays">{t.alarms.repeatWeekdays}</option>
+                        <option value="weekly">{t.alarms.repeatWeekly}</option>
+                        <option value="custom">{t.alarms.repeatCustom}</option>
+                      </select>
+
+                      <div className="flex items-center gap-1 min-w-0">
+                        <Volume2 className="w-3 h-3 opacity-70 shrink-0" />
+                        <select
+                          value={schToneId}
+                          onChange={(e) => setSchToneId(e.target.value)}
+                          aria-label={t.alarms.toneLabel}
+                          className="flex-1 min-w-0 px-2 py-1 rounded-lg text-[11px] border truncate"
+                          style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)', color: 'var(--vico-text)' }}
+                        >
+                          {ALARM_TONES.map((tone) => (
+                            <option key={tone.id} value={tone.id}>
+                              {tone.name[settings.lang]}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handlePreviewTone(schToneId)}
+                          aria-label={playingTone === schToneId ? t.alarms.stopTone : t.alarms.previewTone}
+                          className="p-1 rounded-lg border cursor-pointer hover:opacity-80 shrink-0"
+                          style={{ borderColor: 'var(--vico-border)' }}
+                        >
+                          {playingTone === schToneId ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {schRepeat === 'custom' && (
+                      <div className="grid grid-cols-7 gap-1.5">
+                        {WEEKDAY_OPTIONS.map((opt) => {
+                          const active = schCustomDays.includes(opt.day);
+                          return (
+                            <button
+                              key={opt.day}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => {
+                                onHaptic();
+                                setSchCustomDays((prev) =>
+                                  prev.includes(opt.day)
+                                    ? prev.length > 1
+                                      ? prev.filter((d) => d !== opt.day)
+                                      : prev
+                                    : normalizeCustomDays([...prev, opt.day])
+                                );
+                              }}
+                              className="min-h-[34px] rounded-lg text-xs font-semibold border cursor-pointer"
+                              style={
+                                active
+                                  ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)', borderColor: 'var(--vico-accent)' }
+                                  : { background: 'var(--vico-surface-subtle)', color: 'var(--vico-text-muted)', borderColor: 'var(--vico-border)' }
+                              }
+                            >
+                              {opt.label[settings.lang]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <AttachmentsPanel
+                      t={t}
+                      lang={settings.lang}
+                      targetType={dayModalTab === 'alarm' ? 'alarm' : 'reminder'}
+                      attachments={schAttachments}
+                      mode="edit"
+                      compact
+                      iconOnlyToolbar
+                      canEdit={canEdit}
+                      defaultSyncStatus={defaultAttachmentStatus}
+                      canSyncCloud={canSyncCloud}
+                      autoSyncMedia={autoSyncMedia}
+                      onChange={setSchAttachments}
+                      onRetrySync={onRetryAttachmentSync}
+                      onNotify={onNotify}
+                      onHaptic={onHaptic}
+                    />
+
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={!schTitle.trim()}
+                        data-testid={`day-modal-save-${dayModalTab}-btn`}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-45"
+                        style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>
+                          {dayModalTab === 'alarm' ? t.dashboard.saveAlarmBtn : t.dashboard.saveReminderBtn}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                )
               )}
             </div>
-
-            {canEdit && (
-              <div className="pt-3 border-t space-y-2.5" style={{ borderColor: 'var(--vico-border)' }}>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={quickTitle}
-                    onChange={(e) => setQuickTitle(e.target.value)}
-                    placeholder={t.notes.titlePlaceholder}
-                    className="flex-1 px-3 py-2 rounded-xl text-sm border"
-                    style={{
-                      background: 'var(--vico-surface-subtle)',
-                      borderColor: 'var(--vico-border)',
-                      color: 'var(--vico-text)',
-                    }}
-                  />
-                  <input
-                    type="time"
-                    value={quickTime}
-                    onChange={(e) => setQuickTime(e.target.value)}
-                    aria-label="Time"
-                    className="w-28 px-2.5 py-2 rounded-xl text-sm border font-mono-code"
-                    style={{
-                      background: 'var(--vico-surface-subtle)',
-                      borderColor: 'var(--vico-border)',
-                      color: 'var(--vico-text)',
-                    }}
-                  />
-                </div>
-                <div className="flex gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    disabled={!quickTitle.trim()}
-                    onClick={() => {
-                      if (!quickTitle.trim()) return;
-                      onHaptic();
-                      onQuickCreateNote(selectedDayKey, quickTitle.trim());
-                      setQuickTitle('');
-                    }}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-45"
-                    style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t.dashboard.quickAddNote}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!quickTitle.trim()}
-                    onClick={() => {
-                      if (!quickTitle.trim()) return;
-                      onHaptic();
-                      onQuickCreateReminder(selectedDayKey, quickTitle.trim(), quickTime);
-                      setQuickTitle('');
-                    }}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-45"
-                    style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t.dashboard.quickAddReminder}</span>
-                  </button>
-                </div>
-              </div>
-            )}
+            </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Lightbox for Modal Image Thumbnails */}
-      {modalLightboxSrc && modalLightboxSrc.src && (
+      {modalLightboxSrc && modalLightboxSrc.src && typeof document !== 'undefined' && createPortal(
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
           onClick={() => setModalLightboxSrc(null)}
@@ -975,7 +1917,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               className="max-w-full max-h-[82vh] object-contain"
             />
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

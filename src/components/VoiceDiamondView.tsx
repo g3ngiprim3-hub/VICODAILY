@@ -18,6 +18,7 @@ import {
 import type {
   BrainAgentCheckpoint,
   BrainAgentMessage,
+  BrainAgentSkill,
   CustomMindMapTemplate,
   LangCode,
   LocalAiConfig,
@@ -413,6 +414,8 @@ interface VoiceDiamondViewProps {
   onDeleteCustomMindMapTemplate?: (id: string) => void;
   onUpdateMultiApi?: (next: MultiApiConfig) => void;
   onUpdateLocalAi?: (next: LocalAiConfig) => void;
+  agentSkills?: BrainAgentSkill[];
+  onUpdateAgentSkills?: (next: BrainAgentSkill[]) => void;
   onRestoreBrainCheckpoint?: (cp: BrainAgentCheckpoint) => void;
   onHaptic: () => void;
   onNotify: (msg: string) => void;
@@ -456,6 +459,8 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
   onDeleteCustomMindMapTemplate,
   onUpdateMultiApi,
   onUpdateLocalAi,
+  agentSkills = [],
+  onUpdateAgentSkills,
   onRestoreBrainCheckpoint,
   onHaptic,
   onNotify,
@@ -836,6 +841,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
         />
       ) : tab === 'agent' ? (
         <BrainAgentChat
+          t={t}
           lang={lang}
           multiApiConfig={multiApiConfig}
           localAiConfig={localAiConfig}
@@ -847,12 +853,14 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
           allMindMaps={mindmaps}
           messages={agentMessages}
           checkpoints={agentCheckpoints}
+          agentSkills={agentSkills}
           preferredContext="auto"
           onMessagesChange={setAgentMessages}
           onAddCheckpoint={(cp) => setAgentCheckpoints((prev) => [cp, ...prev.slice(0, 14)])}
           onRestoreCheckpoint={(cp) => onRestoreBrainCheckpoint?.(cp)}
           onUpdateMultiApiConfig={(next) => onUpdateMultiApi?.(next)}
           onUpdateLocalAiConfig={onUpdateLocalAi}
+          onUpdateAgentSkills={onUpdateAgentSkills}
           onSaveSpreadsheet={onSaveSpreadsheet}
           onSaveMindMap={onSaveMindMap}
           onOpenMultiApiTab={() => setTab('multiapi')}
@@ -863,6 +871,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
         <div className="space-y-3">
           {agentDrawerOpen && (
             <BrainAgentChat
+              t={t}
               lang={lang}
               multiApiConfig={multiApiConfig}
               localAiConfig={localAiConfig}
@@ -874,6 +883,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
               allMindMaps={mindmaps}
               messages={agentMessages}
               checkpoints={agentCheckpoints}
+              agentSkills={agentSkills}
               compact
               preferredContext="spreadsheet"
               onMessagesChange={setAgentMessages}
@@ -881,6 +891,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
               onRestoreCheckpoint={(cp) => onRestoreBrainCheckpoint?.(cp)}
               onUpdateMultiApiConfig={(next) => onUpdateMultiApi?.(next)}
               onUpdateLocalAiConfig={onUpdateLocalAi}
+              onUpdateAgentSkills={onUpdateAgentSkills}
               onSaveSpreadsheet={onSaveSpreadsheet}
               onSaveMindMap={onSaveMindMap}
               onOpenMultiApiTab={() => setTab('multiapi')}
@@ -909,6 +920,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
         <div className="space-y-3">
           {agentDrawerOpen && (
             <BrainAgentChat
+              t={t}
               lang={lang}
               multiApiConfig={multiApiConfig}
               localAiConfig={localAiConfig}
@@ -920,6 +932,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
               allMindMaps={mindmaps}
               messages={agentMessages}
               checkpoints={agentCheckpoints}
+              agentSkills={agentSkills}
               compact
               preferredContext="mindmap"
               onMessagesChange={setAgentMessages}
@@ -927,6 +940,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
               onRestoreCheckpoint={(cp) => onRestoreBrainCheckpoint?.(cp)}
               onUpdateMultiApiConfig={(next) => onUpdateMultiApi?.(next)}
               onUpdateLocalAiConfig={onUpdateLocalAi}
+              onUpdateAgentSkills={onUpdateAgentSkills}
               onSaveSpreadsheet={onSaveSpreadsheet}
               onSaveMindMap={onSaveMindMap}
               onOpenMultiApiTab={() => setTab('multiapi')}

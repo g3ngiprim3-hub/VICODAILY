@@ -62,6 +62,9 @@ export interface NoteItem {
   emoji?: string;
   pinned: boolean;
   date?: string; // Optional YYYY-MM-DD to display on calendar
+  time?: string; // Optional HH:mm
+  textColor?: string; // Optional custom text color hex
+  toneId?: string; // Optional alarm/notification sound tone id
   attachments: NoteAttachment[];
   floating?: boolean;
   floatX?: number;
@@ -254,7 +257,21 @@ export interface AppSettings {
   customMindMapTemplates?: CustomMindMapTemplate[];
   multiApi?: MultiApiConfig;
   localAi?: LocalAiConfig;
+  autoSyncMedia?: boolean;
+  agentSkills?: BrainAgentSkill[];
   subscription?: SubscriptionState;
+}
+
+export interface BrainAgentSkill {
+  id: string;
+  name: string;
+  description: string;
+  fileName: string;
+  format: 'md' | 'json' | 'skill';
+  content: string;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export type SubscriptionTier = 'community' | 'pro' | 'teams';
