@@ -270,13 +270,15 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
                   </button>
                 </div>
               </div>
-              <iframe
-                key={activeProvider.id}
-                src={activeProvider.url}
-                title={activeProvider.name}
-                referrerPolicy="no-referrer"
-                className="w-full flex-1 bg-white border-0 min-h-[420px]"
-              />
+              {activeProvider.url && (
+                <iframe
+                  key={activeProvider.id}
+                  src={activeProvider.url}
+                  title={activeProvider.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full flex-1 bg-white border-0 min-h-[420px]"
+                />
+              )}
             </div>
           ) : (
             <div className="flex-1 p-6 flex flex-col justify-between gap-4">
@@ -884,12 +886,14 @@ export const SandboxView: React.FC<SandboxViewProps> = ({
               </button>
             </div>
           </div>
-          <iframe
-            title={fullscreenAiProvider.name}
-            src={fullscreenAiProvider.url}
-            referrerPolicy="no-referrer"
-            className="flex-1 w-full border-0 bg-white"
-          />
+          {fullscreenAiProvider.url && (
+            <iframe
+              title={fullscreenAiProvider.name}
+              src={fullscreenAiProvider.url}
+              referrerPolicy="no-referrer"
+              className="flex-1 w-full border-0 bg-white"
+            />
+          )}
         </div>
       )}
     </div>

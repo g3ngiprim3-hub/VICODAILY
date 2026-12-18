@@ -45,6 +45,7 @@ import {
   parseLocalDateTimeMs,
 } from '../utils/notifications';
 import { AttachmentsPanel } from './AttachmentsPanel';
+import { EmojiPickerButton } from './EmojiPickerButton';
 import { WheelPicker } from './WheelPicker';
 
 interface AlarmsViewProps {
@@ -128,6 +129,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   const [toneId, setToneId] = useState(ALARM_TONES[0].id);
   const [repeat, setRepeat] = useState<AlarmRepeatType>('once');
   const [customDays, setCustomDays] = useState<number[]>(() => [new Date().getDay()]);
+  const [emoji, setEmoji] = useState<string | undefined>(undefined);
   const [attachments, setAttachments] = useState<NoteAttachment[]>([]);
   const [playingTone, setPlayingTone] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
@@ -145,6 +147,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
     setToneId(ALARM_TONES[0].id);
     setRepeat('once');
     setCustomDays([d.getDay()]);
+    setEmoji(undefined);
     setAttachments([]);
     setFormError('');
   };
@@ -158,6 +161,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
     setDateTime(alarm.dateTime);
     setToneId(alarm.toneId || ALARM_TONES[0].id);
     setRepeat(alarm.repeat || 'once');
+    setEmoji(alarm.emoji);
     const baseMs = parseLocalDateTimeMs(alarm.dateTime);
     const fallbackDay = baseMs ? new Date(baseMs).getDay() : new Date().getDay();
     setCustomDays(
@@ -179,6 +183,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
     setDateTime(rem.dateTime);
     setToneId(rem.toneId || ALARM_TONES[0].id);
     setRepeat(rem.repeat || 'once');
+    setEmoji(rem.emoji);
     const baseMs = parseLocalDateTimeMs(rem.dateTime);
     const fallbackDay = baseMs ? new Date(baseMs).getDay() : new Date().getDay();
     setCustomDays(
@@ -337,6 +342,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
         description: description.trim(),
         dateTime,
         toneId,
+        emoji: emoji || undefined,
         enabled: existingAlarm ? existingAlarm.enabled : true,
         repeat,
         ...(cleanCustomDays ? { customDays: cleanCustomDays } : { customDays: undefined }),
@@ -354,6 +360,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
         description: description.trim(),
         dateTime,
         toneId,
+        emoji: emoji || undefined,
         completed: existingRem ? existingRem.completed : false,
         triggered: existingRem?.dateTime === dateTime ? existingRem.triggered : false,
         repeat,
@@ -371,6 +378,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   const handleTest3D = (item?: {
     id: string;
     title: string;
+    emoji?: string;
     description: string;
     dateTime: string;
     toneId: string;
@@ -387,6 +395,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
           title.trim() ||
           alarms[0]?.title ||
           (lang === 'zh' ? 'VICO 宁静唤醒' : lang === 'en' ? 'Serene VICO Wake-Up' : 'Despertar Sereno VICO'),
+        emoji: emoji || alarms[0]?.emoji,
         description:
           description.trim() ||
           alarms[0]?.description ||
@@ -571,7 +580,14 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                 {activePopup.kind === 'alarm' ? t.alarms.holoHeaderAlarm : t.alarms.holoHeaderReminder} ·{' '}
                 <span className="font-mono-code tabular-nums">{activePopup.dateTime.split('T')[1] || activePopup.dateTime}</span>
               </p>
-              <p className="font-display font-bold text-base truncate">{activePopup.title}</p>
+              <p className="font-display font-bold text-base truncate">
+                {activePopup.emoji && (
+                  <span className="mr-1.5" aria-hidden="true">
+                    {activePopup.emoji}
+                  </span>
+                )}
+                {activePopup.title}
+              </p>
               {activePopup.description && (
                 <p className="text-xs truncate" style={{ color: 'var(--vico-text-muted)' }}>
                   {activePopup.description}
@@ -939,6 +955,16 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
             isLoading={isLoading}
             defaultSyncStatus={defaultAttachmentStatus}
             canSyncCloud={canSyncAttachments}
+            afterImageSlot={
+              <EmojiPickerButton
+                value={emoji}
+                onChange={setEmoji}
+                lang={lang}
+                disabled={!canEdit}
+                onHaptic={onHaptic}
+                testId={tab === 'alarms' ? 'alarm-emoji-picker-btn' : 'reminder-emoji-picker-btn'}
+              />
+            }
             onChange={setAttachments}
             onRetrySync={onRetryAttachmentSync}
             onNotify={onNotify}
@@ -1027,7 +1053,14 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                             <span className="font-mono-code text-2xl font-bold tabular-nums leading-none">
                               {tm}
                             </span>
-                            <span className="text-sm font-semibold truncate">{alarm.title}</span>
+                            <span className="text-sm font-semibold truncate">
+                              {alarm.emoji && (
+                                <span className="mr-1.5" aria-hidden="true">
+                                  {alarm.emoji}
+                                </span>
+                              )}
+                              {alarm.title}
+                            </span>
                           </div>
                           <p className="text-xs mt-1" style={{ color: 'var(--vico-text-muted)' }}>
                             {dk} · {repeatLabel(alarm.repeat, alarm.customDays)} · {toneObj.name[lang]}
@@ -1051,6 +1084,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                                 id: alarm.id,
                                 kind: 'alarm',
                                 title: alarm.title,
+                                emoji: alarm.emoji,
                                 description: alarm.description,
                                 dateTime: alarm.dateTime,
                                 toneId: alarm.toneId,
@@ -1231,6 +1265,11 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                           </button>
                           <div className="min-w-0 pt-1">
                             <p className={`text-sm font-semibold truncate ${rem.completed ? 'line-through' : ''}`}>
+                              {rem.emoji && (
+                                <span className="mr-1.5" aria-hidden="true">
+                                  {rem.emoji}
+                                </span>
+                              )}
                               {rem.title}
                             </p>
                             <p className="text-xs mt-0.5 font-mono-code tabular-nums" style={{ color: 'var(--vico-text-muted)' }}>
@@ -1258,6 +1297,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                                 id: rem.id,
                                 kind: 'reminder',
                                 title: rem.title,
+                                emoji: rem.emoji,
                                 description: rem.description,
                                 dateTime: rem.dateTime,
                                 toneId: rem.toneId,

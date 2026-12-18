@@ -468,6 +468,7 @@ export function resolveAlarmsByUpdatedAt(params: {
       if (!localAlarm || remote.updatedAt > localTs) {
         alarmMap.set(remoteAlarm.id, {
           ...remoteAlarm,
+          ...(localAlarm?.emoji ? { emoji: localAlarm.emoji } : {}),
           ...(localAlarm?.attachments?.length && !remoteAlarm.attachments?.length
             ? { attachments: localAlarm.attachments }
             : {}),
@@ -483,6 +484,7 @@ export function resolveAlarmsByUpdatedAt(params: {
       if (!localRem || remote.updatedAt > localTs) {
         reminderMap.set(remoteRem.id, {
           ...remoteRem,
+          ...(localRem?.emoji ? { emoji: localRem.emoji } : {}),
           ...(localRem?.attachments?.length && !remoteRem.attachments?.length
             ? { attachments: localRem.attachments }
             : {}),

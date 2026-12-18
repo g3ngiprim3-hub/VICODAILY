@@ -1749,6 +1749,7 @@ function AppWorkspace() {
             id: a.id,
             kind: 'alarm',
             title: a.title,
+            emoji: a.emoji,
             description: a.description,
             dateTime: nowKey,
             toneId: a.toneId,
@@ -1782,6 +1783,7 @@ function AppWorkspace() {
             id: r.id,
             kind: 'reminder',
             title: r.title,
+            emoji: r.emoji,
             description: r.description,
             dateTime: nowKey,
             toneId: r.toneId,
@@ -3323,6 +3325,27 @@ function AppWorkspace() {
             onDownloadPack={handleDownloadPack}
             onExportJson={handleExportJson}
             onImportJson={handleImportJson}
+            onInstallTemplate={({ spreadsheet, mindmap }) => {
+              if (spreadsheet) {
+                saveSpreadsheet(spreadsheet);
+                notify(
+                  settings.lang === 'zh'
+                    ? `已安装模板“${spreadsheet.title}”到智能表格。`
+                    : settings.lang === 'en'
+                    ? `Template "${spreadsheet.title}" installed to Spreadsheets.`
+                    : `Plantilla "${spreadsheet.title}" instalada en Hojas de Cálculo.`
+                );
+              } else if (mindmap) {
+                saveMindMap(mindmap);
+                notify(
+                  settings.lang === 'zh'
+                    ? `已安装模板“${mindmap.title}”到思维导图。`
+                    : settings.lang === 'en'
+                    ? `Template "${mindmap.title}" installed to Mind Maps.`
+                    : `Plantilla "${mindmap.title}" instalada en Mapas Mentales.`
+                );
+              }
+            }}
             onCreateRestorePoint={handleCreateRestorePoint}
             onRestorePoint={handleRestorePoint}
             onDeleteRestorePoint={handleDeleteRestorePoint}

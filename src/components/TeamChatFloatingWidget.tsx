@@ -535,7 +535,7 @@ export const BrainTeamBlock: React.FC<BrainTeamBlockProps> = ({
                           )}
                         </div>
 
-                        {loaded && att.kind === 'image' && (
+                        {loaded && loaded.url && att.kind === 'image' && (
                           <img
                             src={loaded.url}
                             alt={att.name}

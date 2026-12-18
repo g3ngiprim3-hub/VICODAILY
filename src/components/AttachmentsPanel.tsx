@@ -52,6 +52,7 @@ interface AttachmentsPanelProps {
   isLoading?: boolean;
   defaultSyncStatus?: AttachmentSyncStatus;
   canSyncCloud?: boolean;
+  afterImageSlot?: React.ReactNode;
   onChange?: (next: NoteAttachment[]) => void;
   onRetrySync?: () => void;
   onNotify?: (msg: string) => void;
@@ -69,6 +70,7 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
   isLoading = false,
   defaultSyncStatus = 'local',
   canSyncCloud = false,
+  afterImageSlot,
   onChange,
   onRetrySync,
   onNotify,
@@ -349,8 +351,10 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
   };
 
   const openModalPreview = (att: NoteAttachment) => {
+    if (!att.dataUrl) return;
     onHaptic?.();
     const url = att.dataUrl.startsWith('data:') ? dataUrlToBlobUrl(att.dataUrl) : att.dataUrl;
+    if (!url) return;
     setPreviewItem({ att, blobUrl: url });
   };
 
@@ -483,6 +487,8 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
               <ImageIcon className="w-3.5 h-3.5 text-sky-500" />
               <span>{t.attachments.attachImage}</span>
             </button>
+
+            {afterImageSlot}
 
             <button
               type="button"
@@ -747,30 +753,44 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
                   }}
                 >
                   <div className="relative group">
-                    <img
-                      src={att.dataUrl}
-                      alt={att.name}
-                      onClick={() => openModalPreview(att)}
-                      className={`w-full object-cover cursor-pointer ${compact ? 'max-h-32' : 'max-h-44'}`}
-                    />
+                    {att.dataUrl ? (
+                      <img
+                        src={att.dataUrl}
+                        alt={att.name}
+                        onClick={() => openModalPreview(att)}
+                        className={`w-full object-cover cursor-pointer ${compact ? 'max-h-32' : 'max-h-44'}`}
+                      />
+                    ) : (
+                      <div
+                        className={`w-full flex items-center justify-center gap-2 px-3 text-xs ${compact ? 'h-20' : 'h-28'}`}
+                        style={{ color: 'var(--vico-text-muted)' }}
+                      >
+                        <ImageIcon className="w-4 h-4 shrink-0 opacity-70" />
+                        <span className="truncate">{att.name}</span>
+                      </div>
+                    )}
                     <div className="absolute top-2 left-2">{renderStatusBadge(att)}</div>
                     <div className="absolute bottom-2 right-2 flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openModalPreview(att)}
-                        aria-label={`${t.attachments.preview} ${att.name}`}
-                        className="p-1.5 rounded-lg bg-black/65 text-white hover:bg-black/85 cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
-                      <a
-                        href={att.dataUrl}
-                        download={att.name}
-                        aria-label={`${t.attachments.download} ${att.name}`}
-                        className="p-1.5 rounded-lg bg-black/65 text-white hover:bg-black/85"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                      </a>
+                      {att.dataUrl && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openModalPreview(att)}
+                            aria-label={`${t.attachments.preview} ${att.name}`}
+                            className="p-1.5 rounded-lg bg-black/65 text-white hover:bg-black/85 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <a
+                            href={att.dataUrl}
+                            download={att.name}
+                            aria-label={`${t.attachments.download} ${att.name}`}
+                            className="p-1.5 rounded-lg bg-black/65 text-white hover:bg-black/85"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </a>
+                        </>
+                      )}
                       {mode === 'edit' && canEdit && (
                         <button
                           type="button"
@@ -1018,19 +1038,21 @@ export const AttachmentsPanel: React.FC<AttachmentsPanelProps> = ({
             </div>
 
             <div className="flex-1 overflow-auto p-3 flex items-center justify-center bg-black/20">
-              {inferAttachmentKind(previewItem.att) === 'image' ? (
-                <img
-                  src={previewItem.blobUrl}
-                  alt={previewItem.att.name}
-                  className="max-w-full max-h-[72vh] object-contain rounded-lg"
-                />
-              ) : (
-                <iframe
-                  src={previewItem.blobUrl}
-                  title={previewItem.att.name}
-                  className="w-full h-[70vh] rounded-lg bg-white"
-                />
-              )}
+              {previewItem.blobUrl ? (
+                inferAttachmentKind(previewItem.att) === 'image' ? (
+                  <img
+                    src={previewItem.blobUrl}
+                    alt={previewItem.att.name}
+                    className="max-w-full max-h-[72vh] object-contain rounded-lg"
+                  />
+                ) : (
+                  <iframe
+                    src={previewItem.blobUrl}
+                    title={previewItem.att.name}
+                    className="w-full h-[70vh] rounded-lg bg-white"
+                  />
+                )
+              ) : null}
             </div>
           </div>
         </div>

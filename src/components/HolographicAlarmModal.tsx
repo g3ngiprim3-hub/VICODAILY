@@ -121,6 +121,11 @@ export const HolographicAlarmModal: React.FC<HolographicAlarmModalProps> = ({
             </p>
 
             <h2 id="holo-alarm-title" className="font-display font-bold text-2xl sm:text-3xl pt-1">
+              {alarm.emoji && (
+                <span className="mr-2" aria-hidden="true">
+                  {alarm.emoji}
+                </span>
+              )}
               {alarm.title}
             </h2>
 

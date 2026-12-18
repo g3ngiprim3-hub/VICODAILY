@@ -18,6 +18,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
   onSnapshot,
   orderBy,
@@ -51,10 +52,22 @@ import {
   isValidFirestoreRoomId,
   type RoomEligibilityResult,
 } from './collabSecurity';
+import { getAirGapState } from './airgap';
 
 const app = initializeApp(firebaseConfig);
 const configuredDbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-export const db = configuredDbId ? getFirestore(app, configuredDbId) : getFirestore(app);
+function createFirestoreInstance() {
+  try {
+    return initializeFirestore(
+      app,
+      { experimentalForceLongPolling: true },
+      configuredDbId || undefined
+    );
+  } catch {
+    return configuredDbId ? getFirestore(app, configuredDbId) : getFirestore(app);
+  }
+}
+export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -112,6 +125,9 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
+  if ((typeof navigator !== 'undefined' && navigator.onLine === false) || getAirGapState().enabled) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {

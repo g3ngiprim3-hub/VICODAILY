@@ -1,27 +1,50 @@
 import React, { useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Crown,
   Database,
   Download,
   ExternalLink,
+  FileSpreadsheet,
+  GitBranch,
   Globe,
   HardDriveDownload,
   History,
+  KeyRound,
+  Lock,
   LogOut,
   Palette,
   Play,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
-import type { AppSettings, CustomHapticSound, LangCode, PreSyncRestorePoint, ThemeId } from '../types';
+import type {
+  AppSettings,
+  CustomHapticSound,
+  LangCode,
+  MindMapDoc,
+  PreSyncRestorePoint,
+  SpreadsheetDoc,
+  ThemeId,
+} from '../types';
 import type { Translations } from '../data/i18n';
 import { OFFLINE_PACKS } from '../data/seedData';
 import { BUILTIN_HAPTICS, normalizeBase64Audio, playHapticClick } from '../utils/audio';
 import { generateId } from '../utils/core';
 import { exportRealPackFile } from '../utils/packs';
+import { dbExportSnapshot } from '../utils/db';
+import {
+  decryptSnapshotZeroKnowledge,
+  encryptSnapshotZeroKnowledge,
+  type EncryptedVaultEnvelope,
+} from '../utils/e2eeVault';
+import { BILLING_CHECKOUT_URLS, evaluateSubscriptionState } from '../utils/licensing';
+import { EXECUTIVE_TEMPLATES, downloadTemplateFile } from '../data/executiveTemplates';
+import { ProUpgradeModal } from './ProUpgradeModal';
 import { SettingsLocalAiPanel } from './SettingsLocalAiPanel';
 import { SettingsGuideBook } from './SettingsGuideBook';
 
@@ -34,6 +57,7 @@ interface SettingsViewProps {
   onDownloadPack: (packId: string) => void | Promise<void>;
   onExportJson: () => void;
   onImportJson: (file: File, mode: 'merge' | 'replace') => void;
+  onInstallTemplate?: (payload: { spreadsheet?: SpreadsheetDoc; mindmap?: MindMapDoc }) => void | Promise<void>;
   onCreateRestorePoint: () => void | Promise<void>;
   onRestorePoint: (pointId: string) => void | Promise<void>;
   onDeleteRestorePoint: (pointId: string) => void | Promise<void>;
@@ -52,6 +76,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDownloadPack,
   onExportJson,
   onImportJson,
+  onInstallTemplate,
   onCreateRestorePoint,
   onRestorePoint,
   onDeleteRestorePoint,
@@ -66,9 +91,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [downloadingPackId, setDownloadingPackId] = useState<string | null>(null);
   const [restoringPointId, setRestoringPointId] = useState<string | null>(null);
+  const [upgradeModalContext, setUpgradeModalContext] = useState<string | null>(null);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [vaultPassphrase, setVaultPassphrase] = useState('');
+  const [vaultBusy, setVaultBusy] = useState(false);
 
   const audioFileRef = useRef<HTMLInputElement | null>(null);
   const jsonFileRef = useRef<HTMLInputElement | null>(null);
+  const vaultFileRef = useRef<HTMLInputElement | null>(null);
+
+  const subEval = evaluateSubscriptionState(settings.subscription);
+  const L = (es: string, en: string, zh: string) =>
+    settings.lang === 'zh' ? zh : settings.lang === 'en' ? en : es;
 
   const themes: Array<{ id: ThemeId; label: string; preview: string; accent: string }> = [
     {
@@ -163,6 +197,82 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!file) return;
     onImportJson(file, importMode);
     e.target.value = '';
+  };
+
+  const handleExportE2eeVault = async () => {
+    if (vaultPassphrase.trim().length < 8) {
+      onNotify(
+        L(
+          'Usa una clave maestra de al menos 8 caracteres para cifrar la bóveda.',
+          'Enter a master passphrase of at least 8 characters.',
+          '请输入至少 8 个字符的主密码以加密保险库。'
+        )
+      );
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      const snapshot = await dbExportSnapshot();
+      const envelope = await encryptSnapshotZeroKnowledge(snapshot, vaultPassphrase);
+      const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vico-vault-${new Date().toISOString().slice(0, 10)}.vico-vault`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onHaptic();
+      onNotify(
+        L(
+          'Bóveda E2EE AES-256-GCM cifrada localmente y descargada.',
+          'Zero-Knowledge AES-256-GCM vault encrypted locally and downloaded.',
+          '零知识 AES-256-GCM 保险库已在本地加密并下载。'
+        )
+      );
+    } catch {
+      onNotify(L('No se pudo cifrar la bóveda E2EE.', 'Failed to encrypt E2EE vault.', '加密失败。'));
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleImportE2eeVault = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (vaultPassphrase.trim().length < 8) {
+      onNotify(
+        L(
+          'Ingresa la clave maestra para descifrar este archivo .vico-vault.',
+          'Enter your master passphrase to decrypt this .vico-vault file.',
+          '请输入主密码以解密此 .vico-vault 文件。'
+        )
+      );
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      const rawText = await file.text();
+      const envelope = JSON.parse(rawText) as EncryptedVaultEnvelope;
+      const snapshot = await decryptSnapshotZeroKnowledge(envelope, vaultPassphrase);
+      const decryptedFile = new File(
+        [JSON.stringify(snapshot)],
+        'decrypted-vault.json',
+        { type: 'application/json' }
+      );
+      onImportJson(decryptedFile, 'merge');
+      onHaptic();
+    } catch {
+      onNotify(
+        L(
+          'Clave incorrecta o archivo .vico-vault corrupto.',
+          'Incorrect passphrase or corrupted .vico-vault file.',
+          '主密码错误或 .vico-vault 文件损坏。'
+        )
+      );
+    } finally {
+      setVaultBusy(false);
+    }
   };
 
   return (
@@ -834,6 +944,254 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
+      {/* Suscripción VICO Pro (Merchant of Record & Offline License Token) */}
+      <section className="vico-glass rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div className="flex items-start gap-3">
+            <Crown className="w-5 h-5 text-amber-500 mt-0.5 shrink-0" />
+            <div>
+              <h2 className="font-display font-bold text-lg">
+                {L('Suscripción VICO Pro', 'VICO Pro Subscription', 'VICO Pro 订阅与许可')}
+              </h2>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
+                {L(
+                  'Plan actual · Validación criptográfica offline hasta 30 días sin consultar al servidor',
+                  'Current tier · Offline cryptographic license verification up to 30 days',
+                  '当前方案 · 支持最长 30 天完全离线非对称加密许可验证'
+                )}
+              </p>
+            </div>
+          </div>
+
+          <span className="font-mono-code text-xs font-bold uppercase tabular-nums">
+            {subEval.effectiveTier}
+            {subEval.isProOrHigher ? ` · ${subEval.offlineDaysLeft}d offline` : ' · $0'}
+          </span>
+        </div>
+
+        <div
+          className="p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
+        >
+          <div className="space-y-1">
+            <p className="text-sm font-bold">
+              {subEval.effectiveTier === 'teams'
+                ? 'VICO Teams ($18 / usuario / mes)'
+                : subEval.effectiveTier === 'pro'
+                ? 'VICO Pro ($9.99 / mes · $89 / año)'
+                : 'VICO Community ($0 — Soberanía Local-First)'}
+            </p>
+            <p className="text-xs" style={{ color: 'var(--vico-text-muted)' }}>
+              {L(
+                'IndexedDB, AirGap, WebGPU local, BYOK y exportaciones XLSX/PNG 4K son 100% gratis para siempre.',
+                'IndexedDB, AirGap, local WebGPU, BYOK, and XLSX/4K PNG exports stay 100% free forever.',
+                'IndexedDB、AirGap、本地 WebGPU、BYOK 与 XLSX/4K PNG 导出永久免费。'
+              )}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onHaptic();
+                setUpgradeModalContext(null);
+                setUpgradeModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+              style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>
+                {subEval.isProOrHigher
+                  ? L('Gestionar / Licencia Offline', 'Manage / Offline License', '管理订阅 / 离线许可')
+                  : L('Ver Planes VICO Pro', 'Upgrade to VICO Pro', '升级 VICO Pro')}
+              </span>
+            </button>
+            <a
+              href={BILLING_CHECKOUT_URLS.stripePortal}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => onHaptic()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border cursor-pointer hover:opacity-85"
+              style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface)' }}
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-sky-500" />
+              <span>{L('Portal de Facturación', 'Billing Portal', '账单门户')}</span>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      {/* Bóveda E2EE Zero-Knowledge (.vico-vault) */}
+      <section className="vico-glass rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <Lock className="w-5 h-5 text-emerald-500 mt-0.5 shrink-0" />
+          <div>
+            <h2 className="font-display font-bold text-lg">
+              {L('Bóveda Cifrada Zero-Knowledge (AES-256-GCM)', 'Zero-Knowledge E2EE Vault (AES-256-GCM)', '零知识端到端加密保险库 (AES-256-GCM)')}
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
+              {L(
+                'Tu clave maestra deriva mediante PBKDF2-SHA256 (250k iteraciones) en tu dispositivo y nunca toca ningún servidor.',
+                'Master key derives locally via PBKDF2-SHA256 (250k iterations) and never leaves your device.',
+                '主密钥通过本地 PBKDF2-SHA256（250k 次迭代）派生，永不上传服务器。'
+              )}
+            </p>
+          </div>
+        </div>
+
+        <input
+          ref={vaultFileRef}
+          type="file"
+          accept=".vico-vault,application/json"
+          onChange={handleImportE2eeVault}
+          className="hidden"
+        />
+
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="password"
+            value={vaultPassphrase}
+            onChange={(e) => setVaultPassphrase(e.target.value)}
+            placeholder={L('Clave maestra (mín. 8 caracteres)...', 'Master passphrase (min 8 chars)...', '主密码（至少 8 位）...')}
+            className="flex-1 px-3 py-2 rounded-xl text-xs sm:text-sm border"
+            style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}
+          />
+          <button
+            type="button"
+            disabled={vaultBusy}
+            onClick={() => void handleExportE2eeVault()}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>{L('Exportar .vico-vault', 'Export .vico-vault', '导出加密 .vico-vault')}</span>
+          </button>
+          {canEditSettings && (
+            <button
+              type="button"
+              disabled={vaultBusy}
+              onClick={() => vaultFileRef.current?.click()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{L('Descifrar y Fusionar', 'Decrypt & Merge', '解密并合并')}</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Ecosistema de Plantillas Ejecutivas Descargables */}
+      <section className="vico-glass rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex items-start gap-3">
+          <FileSpreadsheet className="w-5 h-5 text-indigo-500 mt-0.5 shrink-0" />
+          <div>
+            <h2 className="font-display font-bold text-lg">
+              {L('Ecosistema de Plantillas Ejecutivas', 'Executive Templates Ecosystem', '高管模板生态中心')}
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--vico-text-muted)' }}>
+              {L(
+                'Modelos financieros, tableros de KPIs y árboles de decisión instalables en IndexedDB o descargables en JSON.',
+                'Financial cash-flow models, KPI scorecards, and decision trees installable to IndexedDB or downloadable as JSON.',
+                '可一键安装至 IndexedDB 或导出为 JSON 的财务现金流、KPI 看板与战略决策树模板。'
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {EXECUTIVE_TEMPLATES.map((tpl) => {
+            const lockedPro = tpl.tier === 'pro' && !subEval.isProOrHigher;
+            return (
+              <div
+                key={tpl.id}
+                className="p-4 rounded-xl border flex flex-col justify-between gap-3"
+                style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--vico-text-muted)' }}>
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      {tpl.kind === 'spreadsheet' ? (
+                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" />
+                      ) : (
+                        <GitBranch className="w-3.5 h-3.5 text-indigo-500" />
+                      )}
+                      {tpl.category[settings.lang]}
+                    </span>
+                    <span className="font-mono-code font-semibold uppercase">
+                      {tpl.tier === 'pro' ? 'Pro' : 'Free'}
+                    </span>
+                  </div>
+                  <p className="text-sm font-bold">{tpl.title[settings.lang]}</p>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--vico-text-muted)' }}>
+                    {tpl.description[settings.lang]}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!canEditSettings}
+                    onClick={async () => {
+                      onHaptic();
+                      if (lockedPro) {
+                        setUpgradeModalContext(
+                          L(
+                            `La plantilla "${tpl.title[settings.lang]}" forma parte del Pack de Plantillas Ejecutivas VICO Pro.`,
+                            `"${tpl.title[settings.lang]}" is included in the VICO Pro Executive Templates Pack.`,
+                            `“${tpl.title[settings.lang]}” 属于 VICO Pro 高管模板包。`
+                          )
+                        );
+                        setUpgradeModalOpen(true);
+                        return;
+                      }
+                      if (tpl.kind === 'spreadsheet' && tpl.buildSpreadsheet) {
+                        await onInstallTemplate?.({ spreadsheet: tpl.buildSpreadsheet(settings.lang) });
+                      } else if (tpl.kind === 'mindmap' && tpl.buildMindMap) {
+                        await onInstallTemplate?.({ mindmap: tpl.buildMindMap(settings.lang) });
+                      }
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+                  >
+                    <span>
+                      {lockedPro
+                        ? L('Desbloquear Pro', 'Unlock Pro', '解锁 Pro')
+                        : L('Instalar en Bóveda', 'Install Locally', '安装到本地')}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onHaptic();
+                      if (lockedPro) {
+                        setUpgradeModalContext(
+                          L(
+                            `Desbloquea VICO Pro para descargar "${tpl.title[settings.lang]}".`,
+                            `Unlock VICO Pro to download "${tpl.title[settings.lang]}".`,
+                            `解锁 VICO Pro 以下载“${tpl.title[settings.lang]}”。`
+                          )
+                        );
+                        setUpgradeModalOpen(true);
+                        return;
+                      }
+                      downloadTemplateFile(tpl, settings.lang);
+                    }}
+                    title={L('Descargar .vico-tpl.json', 'Download .vico-tpl.json', '下载 .vico-tpl.json')}
+                    className="p-2 rounded-lg border cursor-pointer hover:opacity-85"
+                    style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface)' }}
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* 6. Account / Return to Welcome Screen */}
       <section className="vico-glass rounded-2xl p-5 sm:p-6 flex items-center justify-between gap-4 flex-wrap">
         <div>
@@ -855,6 +1213,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>{t.settings.switchAccount}</span>
         </button>
       </section>
+
+      <ProUpgradeModal
+        open={upgradeModalOpen}
+        lang={settings.lang}
+        currentTier={subEval.effectiveTier}
+        featureContext={upgradeModalContext || undefined}
+        onClose={() => setUpgradeModalOpen(false)}
+        onActivateLicense={(nextSub) => onUpdateSettings({ subscription: nextSub })}
+        onNotify={onNotify}
+        onHaptic={onHaptic}
+      />
     </div>
   );
 };

@@ -21,6 +21,7 @@ import type {
 import type { Translations } from '../data/i18n';
 import { generateId } from '../utils/core';
 import { AttachmentsPanel } from './AttachmentsPanel';
+import { EmojiPickerButton } from './EmojiPickerButton';
 
 export const NOTE_COLORS: Record<
   NoteColorId,
@@ -117,6 +118,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [category, setCategory] = useState('Trabajo');
   const [tagsRaw, setTagsRaw] = useState('');
   const [color, setColor] = useState<NoteColorId>('sky');
+  const [emoji, setEmoji] = useState<string | undefined>(undefined);
   const [pinned, setPinned] = useState(false);
   const [date, setDate] = useState('');
   const [attachments, setAttachments] = useState<NoteAttachment[]>([]);
@@ -130,6 +132,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setCategory(selectedCat === 'ALL' ? 'Trabajo' : selectedCat);
     setTagsRaw('');
     setColor('sky');
+    setEmoji(undefined);
     setPinned(false);
     setDate('');
     setAttachments([]);
@@ -145,6 +148,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     setCategory(note.category);
     setTagsRaw(note.tags.join(', '));
     setColor(note.color);
+    setEmoji(note.emoji);
     setPinned(note.pinned);
     setDate(note.date || '');
     setAttachments(note.attachments || []);
@@ -186,6 +190,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           category,
           tags,
           color,
+          emoji: emoji || undefined,
           pinned,
           date: date || undefined,
           attachments,
@@ -198,6 +203,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           category,
           tags,
           color,
+          emoji: emoji || undefined,
           pinned,
           date: date || undefined,
           attachments,
@@ -238,6 +244,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       .filter(
         (n) =>
           !q ||
+          (n.emoji || '').includes(q) ||
           n.title.toLowerCase().includes(q) ||
           n.content.toLowerCase().includes(q) ||
           n.tags.some((tg) => tg.includes(q))
@@ -267,6 +274,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <h3 className="font-display font-bold text-base leading-snug break-words">
+              {note.emoji && (
+                <span className="mr-1.5 inline-block" aria-hidden="true">
+                  {note.emoji}
+                </span>
+              )}
               {note.title}
             </h3>
             <p className="text-[11px] mt-0.5 opacity-70">
@@ -640,23 +652,34 @@ export const NotesView: React.FC<NotesViewProps> = ({
               }}
             />
 
-            {/* 5 Elegant Colors + Pin */}
+            {/* 5 Elegant Colors + Emoji Picker + Pin */}
             <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
-              <div className="flex items-center gap-2" role="radiogroup" aria-label="Note color">
-                {(Object.keys(NOTE_COLORS) as NoteColorId[]).map((cid) => (
-                  <button
-                    key={cid}
-                    type="button"
-                    onClick={() => setColor(cid)}
-                    aria-label={NOTE_COLORS[cid].label}
-                    aria-checked={color === cid}
-                    role="radio"
-                    className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${
-                      color === cid ? 'scale-125 ring-2 ring-offset-2 ring-sky-500' : 'opacity-75 hover:opacity-100'
-                    }`}
-                    style={{ background: NOTE_COLORS[cid].swatch }}
-                  />
-                ))}
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <div className="flex items-center gap-2" role="radiogroup" aria-label="Note color">
+                  {(Object.keys(NOTE_COLORS) as NoteColorId[]).map((cid) => (
+                    <button
+                      key={cid}
+                      type="button"
+                      onClick={() => setColor(cid)}
+                      aria-label={NOTE_COLORS[cid].label}
+                      aria-checked={color === cid}
+                      role="radio"
+                      className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${
+                        color === cid ? 'scale-125 ring-2 ring-offset-2 ring-sky-500' : 'opacity-75 hover:opacity-100'
+                      }`}
+                      style={{ background: NOTE_COLORS[cid].swatch }}
+                    />
+                  ))}
+                </div>
+
+                <EmojiPickerButton
+                  value={emoji}
+                  onChange={setEmoji}
+                  lang={lang}
+                  disabled={!canEdit}
+                  onHaptic={onHaptic}
+                  testId="note-emoji-picker-btn"
+                />
               </div>
 
               <button

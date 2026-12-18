@@ -59,6 +59,7 @@ export interface NoteItem {
   category: string;
   tags: string[];
   color: NoteColorId;
+  emoji?: string;
   pinned: boolean;
   date?: string; // Optional YYYY-MM-DD to display on calendar
   attachments: NoteAttachment[];
@@ -92,6 +93,7 @@ export interface ReminderItem {
   description: string;
   dateTime: string; // ISO local 'YYYY-MM-DDTHH:mm'
   toneId: string;
+  emoji?: string;
   completed: boolean;
   triggered?: boolean;
   repeat?: AlarmRepeatType;
@@ -108,6 +110,7 @@ export interface AlarmItem {
   description: string;
   dateTime: string; // ISO local 'YYYY-MM-DDTHH:mm'
   toneId: string;
+  emoji?: string;
   enabled: boolean;
   repeat: AlarmRepeatType;
   customDays?: number[]; // 0 (Sun) .. 6 (Sat) for 'custom' recurrence
@@ -251,6 +254,20 @@ export interface AppSettings {
   customMindMapTemplates?: CustomMindMapTemplate[];
   multiApi?: MultiApiConfig;
   localAi?: LocalAiConfig;
+  subscription?: SubscriptionState;
+}
+
+export type SubscriptionTier = 'community' | 'pro' | 'teams';
+
+export interface SubscriptionState {
+  tier: SubscriptionTier;
+  billingCycle: 'monthly' | 'annual';
+  licenseToken?: string;
+  issuedAt?: number;
+  expiresAt?: number;
+  offlineGraceUntil?: number;
+  customerEmail?: string;
+  provider?: 'lemonsqueezy' | 'stripe' | 'offline_token';
 }
 
 export type LocalAiDeviceProfile = 'desktop' | 'mobile';
@@ -576,21 +593,37 @@ export interface CustomMindMapTemplate {
   createdAt: number;
 }
 
+export interface CalendarCellMediaImage {
+  id: string;
+  name: string;
+  src: string;
+}
+
+export interface CalendarCellMediaLink {
+  id: string;
+  name: string;
+  url: string;
+}
+
 export interface CalendarCellEntry {
   id: string;
   kind: 'note' | 'reminder' | 'alarm' | 'event';
   title: string;
+  emoji?: string;
   time?: string;
   description?: string;
   dateKey: string; // YYYY-MM-DD
   colorClass: string;
   dotColor: string;
+  images?: CalendarCellMediaImage[];
+  links?: CalendarCellMediaLink[];
 }
 
 export interface ActiveAlarmPopupData {
   id: string;
   kind: 'alarm' | 'reminder';
   title: string;
+  emoji?: string;
   description: string;
   dateTime: string;
   toneId: string;
