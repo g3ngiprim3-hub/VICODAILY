@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowUpDown,
   Edit3,
   Eye,
   EyeOff,
+  Filter,
   Layers,
   Pin,
   Plus,
@@ -21,6 +23,15 @@ import type {
 import type { Translations } from '../data/i18n';
 import { generateId } from '../utils/core';
 import { ALARM_TONES, playAlarmTone, stopAlarmTone } from '../utils/audio';
+import {
+  filterAndSortNotes,
+  formatByteSize,
+  getNoteSizeBytes,
+  localizeNoteCategory,
+  localizeNoteColor,
+  type ItemSortMode,
+  type NotesExtraFilter,
+} from '../utils/sortAndSearch';
 import { AttachmentsPanel } from './AttachmentsPanel';
 import { EmojiPickerButton } from './EmojiPickerButton';
 
@@ -126,8 +137,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const isDark = theme !== 'crystal';
   const [search, setSearch] = useState('');
   const [selectedCat, setSelectedCat] = useState<string>('ALL');
+  const [sortMode, setSortMode] = useState<ItemSortMode>('date_desc');
+  const [extraFilter, setExtraFilter] = useState<NotesExtraFilter>('all');
   const [editing, setEditing] = useState<NoteItem | null>(null);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!focusedNoteId) return;
+    const el = document.querySelector(`[data-testid="note-card-${focusedNoteId}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [focusedNoteId]);
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -269,30 +290,37 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [notes]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return notes
-      .filter((n) => (selectedCat === 'ALL' ? true : n.category === selectedCat))
-      .filter(
-        (n) =>
-          !q ||
-          (n.emoji || '').includes(q) ||
-          n.title.toLowerCase().includes(q) ||
-          n.content.toLowerCase().includes(q) ||
-          n.tags.some((tg) => tg.includes(q))
-      )
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [notes, selectedCat, search]);
+    return filterAndSortNotes(notes, {
+      search,
+      category: selectedCat,
+      extraFilter,
+      sortMode,
+    });
+  }, [notes, selectedCat, search, extraFilter, sortMode]);
 
   const pinnedNotes = filtered.filter((n) => n.pinned);
   const otherNotes = filtered.filter((n) => !n.pinned);
   const floatingCount = notes.filter((n) => n.floating).length;
 
+  const formatShortDate = (ts?: number) => {
+    if (!ts) return '';
+    try {
+      const locale = lang === 'zh' ? 'zh-CN' : lang === 'en' ? 'en-US' : 'es-ES';
+      return new Date(ts).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+    } catch {
+      return '';
+    }
+  };
+
   const renderCard = (note: NoteItem) => {
     const palette = NOTE_COLORS[note.color] || NOTE_COLORS.sky;
     const isFocused = focusedNoteId === note.id;
+    const sizeLabel = formatByteSize(getNoteSizeBytes(note));
+    const displayDate = note.date || formatShortDate(sortMode === 'modified_desc' ? note.updatedAt : note.createdAt);
     return (
       <article
         key={note.id}
+        data-testid={`note-card-${note.id}`}
         className={`rounded-2xl p-4 border flex flex-col gap-3 transition-all ${
           isFocused ? 'ring-2 ring-sky-500 scale-[1.01]' : ''
         }`}
@@ -315,10 +343,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
               )}
               {note.title}
             </h3>
-            <p className="text-[11px] mt-0.5 opacity-70">
-              {note.category}
-              {note.date ? ` · ${note.date}` : ''}
+            <p className="text-[11px] mt-0.5 opacity-70 tabular-nums">
+              {localizeNoteCategory(note.category, lang)}
+              {displayDate ? ` · ${displayDate}` : ''}
               {note.time ? ` ${note.time}` : ''}
+              {` · ${sizeLabel}`}
               {note.tags.length > 0 ? ` · ${note.tags.map((tg) => `#${tg}`).join(' ')}` : ''}
             </p>
           </div>
@@ -464,27 +493,74 @@ export const NotesView: React.FC<NotesViewProps> = ({
         </div>
       </div>
 
-      {/* Search & Category Filter */}
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-[220px] max-w-md">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t.search}
-            aria-label={t.search}
-            className="w-full pl-9 pr-3 py-2 rounded-xl text-sm border"
-            style={{
-              background: 'var(--vico-surface)',
-              borderColor: 'var(--vico-border)',
-              color: 'var(--vico-text)',
-            }}
-          />
+      {/* Search, Sort & Category Filter */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={t.search}
+              aria-label={t.search}
+              className="w-full pl-9 pr-3 py-2 rounded-xl text-sm border"
+              style={{
+                background: 'var(--vico-surface)',
+                borderColor: 'var(--vico-border)',
+                color: 'var(--vico-text)',
+              }}
+            />
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium" style={{ background: 'var(--vico-surface)', borderColor: 'var(--vico-border)' }}>
+              <ArrowUpDown className="w-3.5 h-3.5 opacity-65 shrink-0" />
+              <span className="sr-only">{t.sortAndFilter.sortLabel}</span>
+              <select
+                value={sortMode}
+                data-testid="notes-sort-select"
+                aria-label={t.sortAndFilter.sortLabel}
+                onChange={(e) => {
+                  onHaptic();
+                  setSortMode(e.target.value as ItemSortMode);
+                }}
+                className="bg-transparent text-xs font-semibold cursor-pointer focus:outline-none"
+                style={{ color: 'var(--vico-text)' }}
+              >
+                <option value="date_desc">{t.sortAndFilter.dateDesc}</option>
+                <option value="date_asc">{t.sortAndFilter.dateAsc}</option>
+                <option value="modified_desc">{t.sortAndFilter.modifiedDesc}</option>
+                <option value="size_desc">{t.sortAndFilter.sizeDesc}</option>
+                <option value="title_asc">{t.sortAndFilter.titleAsc}</option>
+              </select>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium" style={{ background: 'var(--vico-surface)', borderColor: 'var(--vico-border)' }}>
+              <Filter className="w-3.5 h-3.5 opacity-65 shrink-0" />
+              <span className="sr-only">{t.sortAndFilter.filterLabel}</span>
+              <select
+                value={extraFilter}
+                data-testid="notes-filter-select"
+                aria-label={t.sortAndFilter.filterLabel}
+                onChange={(e) => {
+                  onHaptic();
+                  setExtraFilter(e.target.value as NotesExtraFilter);
+                }}
+                className="bg-transparent text-xs font-semibold cursor-pointer focus:outline-none"
+                style={{ color: 'var(--vico-text)' }}
+              >
+                <option value="all">{t.sortAndFilter.all}</option>
+                <option value="pinned">{t.sortAndFilter.pinnedOnly}</option>
+                <option value="floating">{t.sortAndFilter.floatingOnly}</option>
+                <option value="with_attachments">{t.sortAndFilter.withAttachments}</option>
+              </select>
+            </label>
+          </div>
         </div>
 
         <div
-          className="flex items-center gap-1 p-1 rounded-xl border overflow-x-auto no-scrollbar max-w-full"
+          className="flex items-center gap-1 p-1 rounded-xl border overflow-x-auto no-scrollbar max-w-full w-fit"
           style={{ background: 'var(--vico-surface)', borderColor: 'var(--vico-border)' }}
         >
           <button
@@ -519,7 +595,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     : { color: 'var(--vico-text-muted)' }
                 }
               >
-                {cat} ({count})
+                {localizeNoteCategory(cat, lang)} ({count})
               </button>
             );
           })}
@@ -530,18 +606,37 @@ export const NotesView: React.FC<NotesViewProps> = ({
       {filtered.length === 0 ? (
         <div className="vico-glass rounded-2xl p-10 text-center space-y-3">
           <p className="text-sm" style={{ color: 'var(--vico-text-muted)' }}>
-            {t.notes.emptyState}
+            {search || extraFilter !== 'all' || selectedCat !== 'ALL'
+              ? t.sortAndFilter.noMatches
+              : t.notes.emptyState}
           </p>
-          {canEdit && (
-            <button
-              type="button"
-              onClick={openNew}
-              className="px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer"
-              style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
-            >
-              {t.notes.newNote}
-            </button>
-          )}
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            {(search || extraFilter !== 'all' || selectedCat !== 'ALL') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onHaptic();
+                  setSearch('');
+                  setSelectedCat('ALL');
+                  setExtraFilter('all');
+                }}
+                className="px-4 py-2 rounded-xl text-sm font-medium border cursor-pointer"
+                style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface)' }}
+              >
+                {t.sortAndFilter.resetFilters}
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={openNew}
+                className="px-4 py-2 rounded-xl text-sm font-semibold cursor-pointer"
+                style={{ background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)' }}
+              >
+                {t.notes.newNote}
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="space-y-6">
@@ -656,7 +751,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 >
                   {categories.map((c) => (
                     <option key={c} value={c}>
-                      {c}
+                      {localizeNoteCategory(c, lang)}
                     </option>
                   ))}
                 </select>
@@ -703,7 +798,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       key={cid}
                       type="button"
                       onClick={() => setColor(cid)}
-                      aria-label={NOTE_COLORS[cid].label}
+                      aria-label={localizeNoteColor(cid, lang)}
                       aria-checked={color === cid}
                       role="radio"
                       className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${

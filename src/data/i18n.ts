@@ -203,6 +203,10 @@ export interface Translations {
     createdConfirmation: string;
     unknownCommand: string;
     ttsReplay: string;
+    voiceLangLabel: string;
+    intentNote: string;
+    intentReminder: string;
+    intentAlarm: string;
   };
   links: {
     title: string;
@@ -395,6 +399,43 @@ export interface Translations {
     showPanel: string;
     hidePanel: string;
     skillsAppliedLabel: string;
+  };
+  sortAndFilter: {
+    sortLabel: string;
+    filterLabel: string;
+    dateDesc: string;
+    dateAsc: string;
+    scheduledAsc: string;
+    modifiedDesc: string;
+    sizeDesc: string;
+    titleAsc: string;
+    all: string;
+    pinnedOnly: string;
+    floatingOnly: string;
+    withAttachments: string;
+    activeOnly: string;
+    inactiveOnly: string;
+    noMatches: string;
+    resetFilters: string;
+  };
+  globalSearch: {
+    placeholder: string;
+    suggestionsLabel: string;
+    resultsLabel: string;
+    recentLabel: string;
+    noResults: string;
+    clearLabel: string;
+    openSearchLabel: string;
+    types: {
+      note: string;
+      alarm: string;
+      reminder: string;
+      link: string;
+      rss: string;
+      voice: string;
+      mindmap: string;
+      sandbox: string;
+    };
   };
 }
 
@@ -602,6 +643,10 @@ export const I18N: Record<LangCode, Translations> = {
       createdConfirmation: 'Guardado en IndexedDB',
       unknownCommand: 'No reconocí el tipo exacto. Guardado como nota rápida.',
       ttsReplay: 'Repetir voz',
+      voiceLangLabel: 'Idioma de reconocimiento de voz',
+      intentNote: 'Nota',
+      intentReminder: 'Recordatorio',
+      intentAlarm: 'Alarma',
     },
     links: {
       title: 'Links y Lector RSS',
@@ -794,6 +839,43 @@ export const I18N: Record<LangCode, Translations> = {
       showPanel: 'Skills',
       hidePanel: 'Ocultar skills',
       skillsAppliedLabel: 'Skills aplicadas',
+    },
+    sortAndFilter: {
+      sortLabel: 'Ordenar',
+      filterLabel: 'Filtrar',
+      dateDesc: 'Más recientes primero',
+      dateAsc: 'Más antiguos primero',
+      scheduledAsc: 'Próxima hora',
+      modifiedDesc: 'Última modificación',
+      sizeDesc: 'Mayor tamaño',
+      titleAsc: 'Título (A–Z)',
+      all: 'Todos',
+      pinnedOnly: 'Fijadas',
+      floatingOnly: 'Flotantes',
+      withAttachments: 'Con adjuntos',
+      activeOnly: 'Activos',
+      inactiveOnly: 'Completados / Pausados',
+      noMatches: 'Sin resultados para este filtro o búsqueda.',
+      resetFilters: 'Limpiar filtros',
+    },
+    globalSearch: {
+      placeholder: 'Buscar notas, alarmas, recordatorios...',
+      suggestionsLabel: 'Sugerencias',
+      resultsLabel: 'Resultados',
+      recentLabel: 'Recientes',
+      noResults: 'Sin coincidencias para tu búsqueda.',
+      clearLabel: 'Limpiar búsqueda',
+      openSearchLabel: 'Abrir buscador global',
+      types: {
+        note: 'Nota',
+        alarm: 'Alarma',
+        reminder: 'Recordatorio',
+        link: 'Enlace',
+        rss: 'RSS',
+        voice: 'Voz',
+        mindmap: 'Mapa',
+        sandbox: 'App',
+      },
     },
   },
   en: {
@@ -999,6 +1081,10 @@ export const I18N: Record<LangCode, Translations> = {
       createdConfirmation: 'Saved to IndexedDB',
       unknownCommand: 'Could not detect exact intent. Saved as a quick note.',
       ttsReplay: 'Replay voice',
+      voiceLangLabel: 'Voice recognition language',
+      intentNote: 'Note',
+      intentReminder: 'Reminder',
+      intentAlarm: 'Alarm',
     },
     links: {
       title: 'Links & RSS Reader',
@@ -1191,6 +1277,43 @@ export const I18N: Record<LangCode, Translations> = {
       showPanel: 'Skills',
       hidePanel: 'Hide skills',
       skillsAppliedLabel: 'Skills applied',
+    },
+    sortAndFilter: {
+      sortLabel: 'Sort',
+      filterLabel: 'Filter',
+      dateDesc: 'Newest first',
+      dateAsc: 'Oldest first',
+      scheduledAsc: 'Upcoming time',
+      modifiedDesc: 'Last modified',
+      sizeDesc: 'Largest size',
+      titleAsc: 'Title (A–Z)',
+      all: 'All',
+      pinnedOnly: 'Pinned',
+      floatingOnly: 'Floating',
+      withAttachments: 'With attachments',
+      activeOnly: 'Active',
+      inactiveOnly: 'Completed / Paused',
+      noMatches: 'No items match this filter or search.',
+      resetFilters: 'Reset filters',
+    },
+    globalSearch: {
+      placeholder: 'Search notes, alarms, reminders...',
+      suggestionsLabel: 'Suggestions',
+      resultsLabel: 'Results',
+      recentLabel: 'Recent',
+      noResults: 'No matching items found.',
+      clearLabel: 'Clear search',
+      openSearchLabel: 'Open global search',
+      types: {
+        note: 'Note',
+        alarm: 'Alarm',
+        reminder: 'Reminder',
+        link: 'Link',
+        rss: 'RSS',
+        voice: 'Voice',
+        mindmap: 'Mind Map',
+        sandbox: 'App',
+      },
     },
   },
   zh: {
@@ -1396,6 +1519,10 @@ export const I18N: Record<LangCode, Translations> = {
       createdConfirmation: '已保存至 IndexedDB',
       unknownCommand: '未匹配明确类型，已保存为快速笔记。',
       ttsReplay: '重播语音',
+      voiceLangLabel: '语音识别语言',
+      intentNote: '笔记',
+      intentReminder: '提醒',
+      intentAlarm: '闹钟',
     },
     links: {
       title: '链接收藏与 RSS 阅读器',
@@ -1588,6 +1715,43 @@ export const I18N: Record<LangCode, Translations> = {
       showPanel: '技能',
       hidePanel: '收起技能',
       skillsAppliedLabel: '已应用技能',
+    },
+    sortAndFilter: {
+      sortLabel: '排序',
+      filterLabel: '筛选',
+      dateDesc: '最新优先',
+      dateAsc: '最早优先',
+      scheduledAsc: '即将到期',
+      modifiedDesc: '最近修改',
+      sizeDesc: '体积最大',
+      titleAsc: '标题 (A–Z)',
+      all: '全部',
+      pinnedOnly: '已置顶',
+      floatingOnly: '悬浮中',
+      withAttachments: '含附件',
+      activeOnly: '进行中',
+      inactiveOnly: '已完成 / 已暂停',
+      noMatches: '没有符合当前筛选或搜索条件的项目。',
+      resetFilters: '清除筛选',
+    },
+    globalSearch: {
+      placeholder: '搜索笔记、闹钟、提醒...',
+      suggestionsLabel: '推荐词',
+      resultsLabel: '搜索结果',
+      recentLabel: '最近记录',
+      noResults: '未找到相关内容。',
+      clearLabel: '清空搜索',
+      openSearchLabel: '打开全局搜索',
+      types: {
+        note: '笔记',
+        alarm: '闹钟',
+        reminder: '提醒',
+        link: '链接',
+        rss: 'RSS',
+        voice: '语音',
+        mindmap: '脑图',
+        sandbox: '应用',
+      },
     },
   },
 };

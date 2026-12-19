@@ -70,6 +70,7 @@ import {
   writeCachedRoomId,
 } from './utils/collabSecurity';
 import { parseVoiceCommand, speakConfirmation, type ParsedVoiceCommand } from './utils/nlp';
+import type { GlobalSearchDataset, GlobalSearchResult } from './utils/sortAndSearch';
 import { installRealOfflinePack } from './utils/packs';
 import {
   dispatchLockScreenNotification,
@@ -275,6 +276,8 @@ function AppWorkspace() {
   const [readerArticle, setReaderArticle] = useState<ReadableArticle | null>(null);
   const [activeAlarmPopup, setActiveAlarmPopup] = useState<ActiveAlarmPopupData | null>(null);
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null);
+  const [focusedAlarmId, setFocusedAlarmId] = useState<string | null>(null);
+  const [focusedReminderId, setFocusedReminderId] = useState<string | null>(null);
   const [lastVoiceResult, setLastVoiceResult] = useState<ParsedVoiceCommand | null>(null);
   const [shareDraft, setShareDraft] = useState<{ draft: ShareTargetDraft; external: boolean } | null>(null);
   const [blockedCount, setBlockedCount] = useState(0);
@@ -2572,22 +2575,31 @@ function AppWorkspace() {
     return () => navigator.serviceWorker.removeEventListener('message', onMsg);
   }, [handleSnoozeItem, handleTurnOffTarget, notify, settings.lang]);
 
-  // Execute Offline NLP Voice Command (ES / EN / ZH)
+  // Execute Offline NLP Voice Command (ES / EN / ZH / YUE)
   const executeVoiceTranscript = useCallback(
-    (transcript: string) => {
-      const parsed = parseVoiceCommand(transcript, settings.lang, new Date());
+    (transcript: string, speechLocale?: string) => {
+      const parsed = parseVoiceCommand(transcript, settings.lang, new Date(), speechLocale);
       let createdId = '';
+      const voicePrefix =
+        parsed.speechLocale === 'zh-HK'
+          ? '粵語'
+          : parsed.lang === 'zh'
+          ? '语音'
+          : parsed.lang === 'en'
+          ? 'Voice'
+          : 'Voz';
 
       if (parsed.intent === 'alarm') {
         const alm: AlarmItem = {
           id: generateId('alm'),
           title: parsed.title,
-          description: `Voz (${parsed.lang.toUpperCase()}): "${parsed.raw}"`,
+          description: `${voicePrefix} (${(parsed.speechLocale || parsed.lang).toUpperCase()}): "${parsed.raw}"`,
           dateTime: parsed.dateTime || formatLocalDateTimeInput(new Date(Date.now() + 3600000)),
           toneId: 'crystal_chime',
           enabled: true,
           repeat: 'once',
           createdAt: Date.now(),
+          updatedAt: Date.now(),
         };
         createdId = alm.id;
         saveAlarm(alm);
@@ -2595,11 +2607,12 @@ function AppWorkspace() {
         const rem: ReminderItem = {
           id: generateId('rem'),
           title: parsed.title,
-          description: `Voz (${parsed.lang.toUpperCase()}): "${parsed.raw}"`,
+          description: `${voicePrefix} (${(parsed.speechLocale || parsed.lang).toUpperCase()}): "${parsed.raw}"`,
           dateTime: parsed.dateTime || formatLocalDateTimeInput(new Date(Date.now() + 3600000)),
           toneId: 'ambient_harp',
           completed: false,
           createdAt: Date.now(),
+          updatedAt: Date.now(),
         };
         createdId = rem.id;
         saveReminder(rem);
@@ -2609,7 +2622,7 @@ function AppWorkspace() {
           title: parsed.title,
           content: parsed.raw,
           category: 'Ideas',
-          tags: ['voz', parsed.lang],
+          tags: [parsed.speechLocale === 'zh-HK' ? '粵語' : parsed.lang === 'zh' ? '语音' : parsed.lang === 'en' ? 'voice' : 'voz', parsed.lang],
           color: 'sky',
           pinned: false,
           date: formatLocalDateKey(new Date()),
@@ -2635,7 +2648,7 @@ function AppWorkspace() {
       dbPut('voice_logs', log).catch(() => undefined);
       scheduleCloudUpsert('voice_logs', log as unknown as Record<string, unknown> & { id: string });
       setLastVoiceResult(parsed);
-      speakConfirmation(parsed.spokenConfirmation, parsed.lang);
+      speakConfirmation(parsed.spokenConfirmation, parsed.lang, parsed.speechLocale);
       notify(parsed.spokenConfirmation);
     },
     [notify, saveAlarm, saveNote, saveReminder, scheduleCloudUpsert, settings.lang]
@@ -3094,6 +3107,80 @@ function AppWorkspace() {
     [newsBatchFlag]
   );
 
+  const globalSearchData: GlobalSearchDataset = useMemo(
+    () => ({
+      notes,
+      alarms,
+      reminders,
+      links,
+      feeds,
+      voiceLogs,
+      mindmaps,
+      sandboxLibrary,
+    }),
+    [alarms, feeds, links, mindmaps, notes, reminders, sandboxLibrary, voiceLogs]
+  );
+
+  const handleSelectSearchResult = useCallback(
+    (res: GlobalSearchResult) => {
+      haptic();
+      switch (res.kind) {
+        case 'note':
+          setSection('notes');
+          setFocusedNoteId(res.id);
+          break;
+        case 'alarm':
+          setSection('alarms');
+          setFocusedReminderId(null);
+          setFocusedAlarmId(res.id);
+          break;
+        case 'reminder':
+          setSection('alarms');
+          setFocusedAlarmId(null);
+          setFocusedReminderId(res.id);
+          break;
+        case 'link':
+          setSection('links');
+          break;
+        case 'rss': {
+          const feed = feeds.find((f) => f.id === res.id);
+          const art = feed?.articles?.find((a) => a.id === res.feedArticleId);
+          if (art) {
+            const rawBody = art.content || art.summary || '';
+            const paragraphs = rawBody
+              .split(/\n{2,}|\n/)
+              .map((p) => p.trim())
+              .filter(Boolean);
+            setReaderArticle({
+              title: art.title,
+              source: art.feedTitle || feed?.title || 'RSS',
+              category: art.category || 'General',
+              url: art.url,
+              publishedAt: art.publishedAt,
+              summary: art.summary,
+              paragraphs: paragraphs.length > 0 ? paragraphs : [art.summary || art.title],
+              faviconBg: art.faviconColor,
+              faviconGlyph: art.faviconLetter,
+            });
+          } else {
+            setSection('links');
+          }
+          break;
+        }
+        case 'voice':
+        case 'mindmap':
+          setSection('voice');
+          break;
+        case 'sandbox':
+          setSection('sandbox');
+          break;
+        default:
+          break;
+      }
+    },
+    [feeds, haptic]
+  );
+
   const handleRefreshNews = () => {
     if (settings.airGap) {
       notify(t.newsBlockedByAirGap);
@@ -3196,6 +3283,8 @@ function AppWorkspace() {
         airGap={settings.airGap}
         blockedCount={blockedCount}
         news={news}
+        globalSearchData={globalSearchData}
+        onSelectSearchResult={handleSelectSearchResult}
         isGoogleSignedIn={settings.auth.mode === 'google'}
         isSyncing={isManualSyncing}
         onSyncNow={handleManualSync}
@@ -3339,6 +3428,12 @@ function AppWorkspace() {
             canSyncAttachments={attachmentEligibility.canSync}
             autoSyncMedia={Boolean(settings.autoSyncMedia)}
             defaultAttachmentStatus={attachmentEligibility.defaultStatus}
+            focusedAlarmId={focusedAlarmId}
+            focusedReminderId={focusedReminderId}
+            onClearFocus={() => {
+              setFocusedAlarmId(null);
+              setFocusedReminderId(null);
+            }}
             onSaveAlarm={saveAlarm}
             onDeleteAlarm={deleteAlarm}
             onSaveReminder={saveReminder}

@@ -1,9 +1,10 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
   FileSpreadsheet,
   GitBranch,
+  Globe,
   KeyRound,
   Layers,
   Mic,
@@ -33,9 +34,12 @@ import type {
 import type { Translations } from '../data/i18n';
 import {
   VOICE_COMMANDS_150,
+  VOICE_LANG_OPTIONS,
+  resolveSpeechRecognitionLang,
   speakConfirmation,
   type ParsedVoiceCommand,
   type VoiceIntent,
+  type VoiceRecognitionLang,
 } from '../utils/nlp';
 import { DiamondCrystalSvg } from './VicoLogo';
 import { BrainSpreadsheets } from './BrainSpreadsheets';
@@ -43,6 +47,51 @@ import { BrainMindMap } from './BrainMindMap';
 import { BrainTeamBlock } from './TeamChatFloatingWidget';
 import { BrainMultiApiPanel } from './BrainMultiApiPanel';
 import { BrainAgentChat } from './BrainAgentChat';
+
+const VOICE_LANG_STORAGE_KEY = 'vico_voice_rec_lang';
+const VOICE_LANG_EVENT = 'vico:voice-lang-change';
+
+function readStoredVoiceLang(): VoiceRecognitionLang {
+  if (typeof window === 'undefined') return 'auto';
+  try {
+    const val = window.localStorage.getItem(VOICE_LANG_STORAGE_KEY);
+    if (val === 'auto' || val === 'es-ES' || val === 'en-US' || val === 'zh-CN' || val === 'zh-HK') {
+      return val;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'auto';
+}
+
+function writeStoredVoiceLang(next: VoiceRecognitionLang): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(VOICE_LANG_STORAGE_KEY, next);
+    window.dispatchEvent(new CustomEvent<VoiceRecognitionLang>(VOICE_LANG_EVENT, { detail: next }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function useSyncedVoiceLang(): [VoiceRecognitionLang, (next: VoiceRecognitionLang) => void] {
+  const [choice, setChoice] = useState<VoiceRecognitionLang>(() => readStoredVoiceLang());
+
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<VoiceRecognitionLang>).detail;
+      if (detail) setChoice(detail);
+    };
+    window.addEventListener(VOICE_LANG_EVENT, handler);
+    return () => window.removeEventListener(VOICE_LANG_EVENT, handler);
+  }, []);
+
+  const update = (next: VoiceRecognitionLang) => {
+    setChoice(next);
+    writeStoredVoiceLang(next);
+  };
+  return [choice, update];
+}
 
 interface SpeechRecognitionLike {
   lang: string;
@@ -56,7 +105,11 @@ interface SpeechRecognitionLike {
   stop: () => void;
 }
 
-function createSpeechRecognition(lang: LangCode, targetWin?: Window): SpeechRecognitionLike | null {
+function createSpeechRecognition(
+  lang: LangCode,
+  targetWin?: Window,
+  preferredLang: VoiceRecognitionLang = 'auto'
+): SpeechRecognitionLike | null {
   const hostWin = targetWin || (typeof window !== 'undefined' ? window : undefined);
   if (!hostWin) return null;
   const w = hostWin as unknown as {
@@ -67,7 +120,7 @@ function createSpeechRecognition(lang: LangCode, targetWin?: Window): SpeechReco
   const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition || fallback?.SpeechRecognition || fallback?.webkitSpeechRecognition;
   if (!Ctor) return null;
   const rec = new Ctor();
-  rec.lang = lang === 'zh' ? 'zh-CN' : lang === 'en' ? 'en-US' : 'es-ES';
+  rec.lang = resolveSpeechRecognitionLang(preferredLang, lang);
   rec.continuous = true;
   rec.interimResults = true;
   rec.maxAlternatives = 3;
@@ -137,8 +190,9 @@ let activeVoicePiPWindow: Window | null = null;
 
 export async function launchDesktopVoicePiP(
   lang: LangCode,
-  onExecuteTranscript: (transcript: string) => void,
-  onFallbackToast: () => void
+  onExecuteTranscript: (transcript: string, speechLocale?: string) => void,
+  onFallbackToast: () => void,
+  preferredLang: VoiceRecognitionLang = readStoredVoiceLang()
 ): Promise<boolean> {
   if (activeVoicePiPWindow && !activeVoicePiPWindow.closed) {
     activeVoicePiPWindow.focus();
@@ -232,7 +286,8 @@ export async function launchDesktopVoicePiP(
       const clean = text.trim();
       if (!clean || executedCurrent) return;
       executedCurrent = true;
-      onExecuteTranscript(clean);
+      const activeLocale = resolveSpeechRecognitionLang(preferredLang, lang);
+      onExecuteTranscript(clean, activeLocale);
       status.textContent = `✓ ${clean}`;
       liveText = '';
     };
@@ -268,7 +323,7 @@ export async function launchDesktopVoicePiP(
         return;
       }
       stopNoise = cleanup;
-      rec = createSpeechRecognition(lang, pip);
+      rec = createSpeechRecognition(lang, pip, preferredLang);
       if (rec) {
         rec.onresult = (ev) => {
           let joined = '';
@@ -398,7 +453,7 @@ interface VoiceDiamondViewProps {
   spreadsheets: SpreadsheetDoc[];
   mindmaps: MindMapDoc[];
   customMindMapTemplates?: CustomMindMapTemplate[];
-  onExecuteTranscript: (transcript: string) => void;
+  onExecuteTranscript: (transcript: string, speechLocale?: string) => void;
   onToggleFloatingDiamond: () => void;
   onSendTeamMessage: (msg: TeamChatMessage) => void;
   onDeleteTeamMessage: (id: string) => void;
@@ -480,6 +535,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
   const [cmdLang, setCmdLang] = useState<'all' | LangCode>('all');
   const [cmdIntent, setCmdIntent] = useState<'all' | VoiceIntent>('all');
   const [cmdSearch, setCmdSearch] = useState('');
+  const [voiceRecLang, setVoiceRecLang] = useSyncedVoiceLang();
 
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const stopAudioFilterRef = useRef<(() => void) | null>(null);
@@ -528,7 +584,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
     }
     stopAudioFilterRef.current = cleanup;
 
-    const rec = createSpeechRecognition(lang);
+    const rec = createSpeechRecognition(lang, undefined, voiceRecLang);
     if (rec) {
       recRef.current = rec;
       rec.onresult = (ev) => {
@@ -543,7 +599,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
         const finalText = transcriptRef.current.trim();
         if (finalText && !recExecutedRef.current) {
           recExecutedRef.current = true;
-          onExecuteTranscript(finalText);
+          onExecuteTranscript(finalText, resolveSpeechRecognitionLang(voiceRecLang, lang));
           setLiveTranscript('');
         }
       };
@@ -590,14 +646,17 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
     const spoken = transcriptRef.current.trim();
     if (spoken && !recExecutedRef.current) {
       recExecutedRef.current = true;
-      onExecuteTranscript(spoken);
+      onExecuteTranscript(spoken, resolveSpeechRecognitionLang(voiceRecLang, lang));
       setLiveTranscript('');
     }
   };
 
   const openPiPDiamond = async () => {
     onHaptic();
-    await launchDesktopVoicePiP(lang, onExecuteTranscript, () => {
+    await launchDesktopVoicePiP(
+      lang,
+      onExecuteTranscript,
+      () => {
       onNotify(
         lang === 'zh'
           ? '桌面画中画需要 Chrome/Edge；已开启全局悬浮钻石。'
@@ -606,7 +665,9 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
           : 'Desktop PiP requires desktop Chrome/Edge. Activating always-on-top Floating Diamond.'
       );
       if (!floatingDiamond) onToggleFloatingDiamond();
-    });
+      },
+      voiceRecLang
+    );
   };
 
   const filteredCommands = useMemo(() => {
@@ -735,7 +796,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
           }
         >
           <Users className="w-3.5 h-3.5" />
-          <span>Team</span>
+          <span>{t.nav.collab}</span>
         </button>
         <button
           type="button"
@@ -1038,25 +1099,54 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
               </button>
             </form>
 
-            {/* Quick Trilingual Examples */}
+            {/* Voice Recognition Language Selector (ES / EN / Mandarin / Cantonese) */}
+            <div className="w-full flex items-center justify-center gap-1.5 flex-wrap" role="group" aria-label={t.voice.voiceLangLabel}>
+              <Globe className="w-3.5 h-3.5 opacity-65 shrink-0" />
+              {VOICE_LANG_OPTIONS.map((opt) => {
+                const active = voiceRecLang === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    data-testid={`voice-lang-${opt.value}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      onHaptic();
+                      setVoiceRecLang(opt.value);
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors"
+                    style={
+                      active
+                        ? { background: 'var(--vico-accent)', color: 'var(--vico-accent-fg)', borderColor: 'transparent' }
+                        : { background: 'var(--vico-surface-subtle)', color: 'var(--vico-text-muted)', borderColor: 'var(--vico-border)' }
+                    }
+                  >
+                    {opt.label[lang]}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Quick Multilingual Examples (ES / EN / Mandarin / Cantonese) */}
             <div className="flex items-center justify-center gap-2 flex-wrap text-xs">
               {[
-                'crea una nota revisar presupuesto',
-                'set an alarm tomorrow at 7:30 run',
-                '提醒我 15分钟后 喝水',
+                { text: 'crea una nota revisar presupuesto', locale: 'es-ES' },
+                { text: 'set an alarm tomorrow at 7:30 run', locale: 'en-US' },
+                { text: '提醒我 15分钟后 喝水', locale: 'zh-CN' },
+                { text: '唔該較個鬧鐘 聽朝七點半 跑步', locale: 'zh-HK' },
               ].map((sample) => (
                 <button
-                  key={sample}
+                  key={sample.text}
                   type="button"
                   disabled={!canEdit}
                   onClick={() => {
                     onHaptic();
-                    onExecuteTranscript(sample);
+                    onExecuteTranscript(sample.text, sample.locale);
                   }}
                   className="px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer hover:opacity-80 disabled:opacity-45"
                   style={{ borderColor: 'var(--vico-border)', background: 'var(--vico-surface-subtle)' }}
                 >
-                  “{sample}”
+                  “{sample.text}”
                 </button>
               ))}
             </div>
@@ -1080,7 +1170,7 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => speakConfirmation(lastResult.spokenConfirmation, lastResult.lang)}
+                    onClick={() => speakConfirmation(lastResult.spokenConfirmation, lastResult.lang, lastResult.speechLocale)}
                     className="inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer"
                   >
                     <Volume2 className="w-3.5 h-3.5" />
@@ -1188,7 +1278,13 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
                         : { color: 'var(--vico-text-muted)' }
                     }
                   >
-                    {it === 'all' ? t.all : it}
+                    {it === 'all'
+                      ? t.all
+                      : it === 'note'
+                      ? t.voice.intentNote
+                      : it === 'reminder'
+                      ? t.voice.intentReminder
+                      : t.voice.intentAlarm}
                   </button>
                 ))}
               </div>
@@ -1208,7 +1304,13 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
                     <span>·</span>
                     <span className="font-semibold uppercase">{cmd.lang}</span>
                     <span>·</span>
-                    <span className={`font-semibold ${intentBadgeColor(cmd.intent)}`}>{cmd.intent}</span>
+                    <span className={`font-semibold ${intentBadgeColor(cmd.intent)}`}>
+                      {cmd.intent === 'note'
+                        ? t.voice.intentNote
+                        : cmd.intent === 'reminder'
+                        ? t.voice.intentReminder
+                        : t.voice.intentAlarm}
+                    </span>
                   </div>
                   <p className="text-sm font-bold mt-0.5 break-words">{cmd.phrase}</p>
                   <p className="text-[11px] opacity-75 mt-0.5 break-words">{cmd.example}</p>
@@ -1241,7 +1343,7 @@ interface FloatingDiamondWidgetProps {
   visible: boolean;
   lang: LangCode;
   canEdit: boolean;
-  onExecuteTranscript: (transcript: string) => void;
+  onExecuteTranscript: (transcript: string, speechLocale?: string) => void;
   onOpenVoiceSection: () => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
@@ -1261,6 +1363,7 @@ export const FloatingDiamondWidget: React.FC<FloatingDiamondWidgetProps> = ({
   const [listening, setListening] = useState(false);
   const [rot, setRot] = useState(0);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [voiceRecLang, setVoiceRecLang] = useSyncedVoiceLang();
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const stopAudioRef = useRef<(() => void) | null>(null);
   const startPtrRef = useRef<{ clientX: number; clientY: number; origX: number; origY: number } | null>(null);
@@ -1271,6 +1374,41 @@ export const FloatingDiamondWidget: React.FC<FloatingDiamondWidgetProps> = ({
   const holdingRef = useRef(false);
 
   if (!visible) return null;
+
+  const activeLocale = resolveSpeechRecognitionLang(voiceRecLang, lang);
+  const cycleVoiceLang = () => {
+    onHaptic();
+    const order: VoiceRecognitionLang[] = ['auto', 'es-ES', 'en-US', 'zh-CN', 'zh-HK'];
+    const idx = order.indexOf(voiceRecLang);
+    const next = order[(idx + 1) % order.length];
+    setVoiceRecLang(next);
+    const opt = VOICE_LANG_OPTIONS.find((o) => o.value === next);
+    if (opt) onNotify(`🎙 ${opt.label[lang]}`);
+  };
+  const currentShort = VOICE_LANG_OPTIONS.find((o) => o.value === voiceRecLang)?.shortLabel || 'AUTO';
+
+  const stopHolding = (allowOpenSection: boolean) => {
+    holdingRef.current = false;
+    const wasMoved = movedRef.current;
+    startPtrRef.current = null;
+    setRot(0);
+    setListening(false);
+    try {
+      recRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    recRef.current = null;
+    stopAudioRef.current?.();
+    stopAudioRef.current = null;
+
+    if (spokenRef.current && !spokenExecutedRef.current) {
+      spokenExecutedRef.current = true;
+      onExecuteTranscript(spokenRef.current, activeLocale);
+    } else if (allowOpenSection && !wasMoved && !spokenRef.current) {
+      onOpenVoiceSection();
+    }
+  };
 
   return (
     <div
@@ -1309,7 +1447,7 @@ export const FloatingDiamondWidget: React.FC<FloatingDiamondWidgetProps> = ({
           }
           stopAudioRef.current = cleanup;
 
-          const rec = createSpeechRecognition(lang);
+          const rec = createSpeechRecognition(lang, undefined, voiceRecLang);
           if (rec) {
             recRef.current = rec;
             rec.onresult = (ev) => {
@@ -1321,7 +1459,7 @@ export const FloatingDiamondWidget: React.FC<FloatingDiamondWidgetProps> = ({
               const t = spokenRef.current.trim();
               if (t && !spokenExecutedRef.current) {
                 spokenExecutedRef.current = true;
-                onExecuteTranscript(t);
+                onExecuteTranscript(t, activeLocale);
               }
             };
             rec.onerror = (ev) => {
@@ -1362,28 +1500,8 @@ export const FloatingDiamondWidget: React.FC<FloatingDiamondWidgetProps> = ({
           const nextY = Math.max(72, Math.min(window.innerHeight - 92, startPtrRef.current.origY + dy));
           setPos({ x: nextX, y: nextY });
         }}
-        onPointerUp={() => {
-          holdingRef.current = false;
-          const wasMoved = movedRef.current;
-          startPtrRef.current = null;
-          setRot(0);
-          setListening(false);
-          try {
-            recRef.current?.stop();
-          } catch {
-            // ignore
-          }
-          recRef.current = null;
-          stopAudioRef.current?.();
-          stopAudioRef.current = null;
-
-          if (spokenRef.current && !spokenExecutedRef.current) {
-            spokenExecutedRef.current = true;
-            onExecuteTranscript(spokenRef.current);
-          } else if (!wasMoved && !spokenRef.current) {
-            onOpenVoiceSection();
-          }
-        }}
+        onPointerUp={() => stopHolding(true)}
+        onPointerCancel={() => stopHolding(false)}
         aria-label="Floating Diamond Voice Walkie-Talkie"
         style={{
           transform: `rotate(${rot}deg) scale(${listening ? 1.12 : 1})`,
@@ -1398,17 +1516,32 @@ export const FloatingDiamondWidget: React.FC<FloatingDiamondWidgetProps> = ({
       <div className="flex flex-col gap-1">
         <button
           type="button"
+          onClick={cycleVoiceLang}
+          data-testid="floating-diamond-lang-btn"
+          aria-label="Switch voice language (ES / EN / Mandarin / Cantonese)"
+          title={VOICE_LANG_OPTIONS.find((o) => o.value === voiceRecLang)?.label[lang] || 'AUTO'}
+          className="px-1.5 h-6 rounded-full vico-glass-strong flex items-center justify-center text-[9px] font-bold tracking-tight cursor-pointer hover:opacity-80 whitespace-nowrap"
+        >
+          {currentShort}
+        </button>
+        <button
+          type="button"
           onClick={() => {
             onHaptic();
-            void launchDesktopVoicePiP(lang, onExecuteTranscript, () => {
-              onNotify(
-                lang === 'zh'
-                  ? '桌面画中画需要 Chrome/Edge'
-                  : lang === 'es'
-                  ? 'Document PiP disponible en Chrome/Edge de escritorio'
-                  : 'Desktop PiP is available on Chrome/Edge desktop'
-              );
-            });
+            void launchDesktopVoicePiP(
+              lang,
+              onExecuteTranscript,
+              () => {
+                onNotify(
+                  lang === 'zh'
+                    ? '桌面画中画需要 Chrome/Edge'
+                    : lang === 'es'
+                    ? 'Document PiP disponible en Chrome/Edge de escritorio'
+                    : 'Desktop PiP is available on Chrome/Edge desktop'
+                );
+              },
+              voiceRecLang
+            );
           }}
           aria-label="Open Diamond in OS Desktop PiP"
           title="Desktop PiP"

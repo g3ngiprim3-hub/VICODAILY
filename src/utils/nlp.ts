@@ -206,15 +206,106 @@ export const VOICE_COMMANDS_150: VoiceCommandDef[] = [
   })),
 ];
 
+export type VoiceRecognitionLang = 'auto' | 'es-ES' | 'en-US' | 'zh-CN' | 'zh-HK';
+
+export interface VoiceLangOption {
+  value: VoiceRecognitionLang;
+  shortLabel: string;
+  label: Record<LangCode, string>;
+}
+
+export const VOICE_LANG_OPTIONS: VoiceLangOption[] = [
+  {
+    value: 'auto',
+    shortLabel: 'AUTO',
+    label: { es: 'Auto (ES/EN/中文/粵)', en: 'Auto (ES/EN/中文/粵)', zh: '自动 (西/英/中/粤)' },
+  },
+  {
+    value: 'es-ES',
+    shortLabel: 'ES',
+    label: { es: 'Español', en: 'Spanish', zh: '西班牙语' },
+  },
+  {
+    value: 'en-US',
+    shortLabel: 'EN',
+    label: { es: 'English', en: 'English', zh: '英语' },
+  },
+  {
+    value: 'zh-CN',
+    shortLabel: '普通话',
+    label: { es: 'Chino (Mandarín)', en: 'Chinese (Mandarin)', zh: '中文（普通话）' },
+  },
+  {
+    value: 'zh-HK',
+    shortLabel: '粵語',
+    label: { es: 'Cantonés (粵語)', en: 'Cantonese (粵語)', zh: '粤语（广东话）' },
+  },
+];
+
+export function resolveSpeechRecognitionLang(
+  choice: VoiceRecognitionLang,
+  uiLang: LangCode
+): string {
+  if (choice && choice !== 'auto') return choice;
+  return uiLang === 'zh' ? 'zh-CN' : uiLang === 'en' ? 'en-US' : 'es-ES';
+}
+
 export interface ParsedVoiceCommand {
   raw: string;
   lang: LangCode;
+  speechLocale?: string; // e.g. 'zh-HK' when Cantonese detected or selected
   intent: VoiceIntent | 'unknown';
   matchedPhrase: string | null;
   title: string;
   dateTime?: string; // YYYY-MM-DDTHH:mm
   spokenConfirmation: string;
 }
+
+const YUE_HINT_RE =
+  /[唔嘅係喺啲嗰咁睇嚟聽佢畀冇佢哋我哋你哋]|聽日|聽朝|後日|晏晝|朝早|今晚|半個鐘|一個鐘|兩個鐘|三個鐘|提我|記低|整返|較個?|叫我起身|鬧鐘|筆記|備忘|唔該|飲水|食飯/;
+
+export function isCantoneseText(text: string): boolean {
+  return YUE_HINT_RE.test(text);
+}
+
+const YUE_COMMANDS: Array<[VoiceIntent, string, string]> = [
+  // Notes (Cantonese / Traditional Chinese)
+  ['note', '幫我記低', '幫我記低 買牛奶同麵包'],
+  ['note', '記低', '記低 覆客戶電話'],
+  ['note', '寫筆記', '寫筆記 下星期開會重點'],
+  ['note', '開個筆記', '開個筆記 裝修報價單'],
+  ['note', '整返個筆記', '整返個筆記 團隊建議'],
+  ['note', '加個筆記', '加個筆記 銀行戶口備註'],
+  ['note', '創建筆記', '創建筆記 季度預算'],
+  ['note', '新增筆記', '新增筆記 會議紀錄'],
+  ['note', '記住', '記住 帶鎖匙出門'],
+  ['note', '備忘錄', '備忘錄 繳費清單'],
+  ['note', '筆記', '筆記 整理文件'],
+  // Reminders (Cantonese / Traditional Chinese)
+  ['reminder', '唔好俾我唔記得', '唔好俾我唔記得 簽合約'],
+  ['reminder', '唔好畀我唔記得', '唔好畀我唔記得 寄包裹'],
+  ['reminder', '幫我提醒', '幫我提醒 15分鐘後 出門'],
+  ['reminder', '提一提我', '提一提我 聽朝9點開會'],
+  ['reminder', '提醒我', '提醒我 聽日下晝3點睇醫生'],
+  ['reminder', '提我', '提我 15分鐘後飲水'],
+  ['reminder', '較個提醒', '較個提醒 聽日10點交報告'],
+  ['reminder', '整返個提醒', '整返個提醒 今晚8點覆電郵'],
+  ['reminder', '加個提醒', '加個提醒 聽朝交租'],
+  ['reminder', '設置提醒', '設置提醒 18點 打畀媽咪'],
+  ['reminder', '提醒', '提醒 晚上8點 睇書'],
+  // Alarms (Cantonese / Traditional Chinese)
+  ['alarm', '叫我起身', '叫我起身 聽朝7點半'],
+  ['alarm', '整返個鬧鐘', '整返個鬧鐘 聽朝7點半 跑步'],
+  ['alarm', '較返個鬧鐘', '較返個鬧鐘 10分鐘後 煲水'],
+  ['alarm', '較個鬧鐘', '較個鬧鐘 聽日朝早7點'],
+  ['alarm', '較鬧鐘', '較鬧鐘 6:45 起身'],
+  ['alarm', '開個鬧鐘', '開個鬧鐘 半個鐘後 休息'],
+  ['alarm', '設置鬧鐘', '設置鬧鐘 聽日7點半'],
+  ['alarm', '定個鬧鐘', '定個鬧鐘 25分鐘後'],
+  ['alarm', '叫醒我', '叫醒我 聽朝6點半'],
+  ['alarm', '倒數計時', '倒數計時 5分鐘'],
+  ['alarm', '鬧鐘', '鬧鐘 18:00 做運動'],
+];
 
 export function detectLanguage(text: string, fallback: LangCode = 'es'): LangCode {
   if (/[\u4e00-\u9fff]/.test(text)) return 'zh';
@@ -251,6 +342,7 @@ const ZH_DIGIT_MAP: Record<string, number> = {
   '一': 1,
   '二': 2,
   '两': 2,
+  '兩': 2,
   '三': 3,
   '四': 4,
   '五': 5,
@@ -295,17 +387,24 @@ export function extractDateTimeFromText(
   target.setSeconds(0, 0);
   let found = false;
 
-  // Relative minutes: "en 15 minutos", "in 20 minutes", "15分钟后", "十五分钟后"
+  // Relative half-hour / hour in Cantonese: "半個鐘後" / "半小时后" / "一个半小时后"
+  if (!found && /半個?鐘(?:後|之後)?|半(?:个)?[小]?[时時](?:后|後|之后|之後)?/.test(working)) {
+    target.setMinutes(target.getMinutes() + 30);
+    working = working.replace(/半個?鐘(?:後|之後)?|半(?:个)?[小]?[时時](?:后|後|之后|之後)?/, ' ');
+    found = true;
+  }
+
+  // Relative minutes: "en 15 minutos", "in 20 minutes", "15分钟后", "十五分鐘後"
   const relMinNum = working.match(/\b(?:en|in|for)\s+(\d{1,3})\s*(?:min(?:ut[eo])?s?|m)\b/i);
-  const relMinZh = working.match(/([零〇一二两三四五六七八九十\d]{1,3})\s*分钟(?:后|之后|以后)?/);
-  if (relMinNum) {
+  const relMinZh = working.match(/([零〇一二两兩三四五六七八九十\d]{1,3})\s*分[钟鐘](?:后|後|之后|之後|以后|以後)?/);
+  if (!found && relMinNum) {
     const mins = parseInt(relMinNum[1], 10);
     if (!Number.isNaN(mins)) {
       target.setMinutes(target.getMinutes() + mins);
       working = working.replace(relMinNum[0], ' ');
       found = true;
     }
-  } else if (relMinZh) {
+  } else if (!found && relMinZh) {
     const mins = chineseNumToInt(relMinZh[1]);
     if (mins !== null && !Number.isNaN(mins)) {
       target.setMinutes(target.getMinutes() + mins);
@@ -314,9 +413,9 @@ export function extractDateTimeFromText(
     }
   }
 
-  // Relative hours: "en 2 horas", "in 2 hours", "2小时后", "两小时后"
+  // Relative hours: "en 2 horas", "in 2 hours", "2小时后", "两小时后", "兩個鐘後"
   const relHourNum = working.match(/\b(?:en|in|for)\s+(\d{1,2})\s*(?:hora?s?|hours?|hrs?|h)\b/i);
-  const relHourZh = working.match(/([零〇一二两三四五六七八九十\d]{1,2})\s*(?:个)?小时(?:后|之后|以后)?/);
+  const relHourZh = working.match(/([零〇一二两兩三四五六七八九十\d]{1,2})\s*(?:[个個])?(?:[小]?[时時]|鐘|鐘頭)(?:后|後|之后|之後|以后|以後)?/);
   if (!found && relHourNum) {
     const hrs = parseInt(relHourNum[1], 10);
     if (!Number.isNaN(hrs)) {
@@ -333,28 +432,32 @@ export function extractDateTimeFromText(
     }
   }
 
-  // Day shift keywords: mañana / tomorrow / 明天 / pasado mañana / 后天 / 大后天
-  if (/\bpasado\s+ma[ñn]ana\b/i.test(working) || /后天/.test(working)) {
+  // Day shift keywords: mañana / tomorrow / 明天 / 聽日 / pasado mañana / 后天 / 後日
+  if (/\bpasado\s+ma[ñn]ana\b/i.test(working) || /后天|後天|後日/.test(working)) {
     target.setDate(target.getDate() + 2);
-    working = working.replace(/\bpasado\s+ma[ñn]ana\b/gi, ' ').replace(/后天/g, ' ');
+    working = working.replace(/\bpasado\s+ma[ñn]ana\b/gi, ' ').replace(/后天|後天|後日/g, ' ');
     found = true;
-  } else if (/\bma[ñn]ana\b/i.test(working) || /\btomorrow\b/i.test(working) || /明天|明早/.test(working)) {
+  } else if (
+    /\bma[ñn]ana\b/i.test(working) ||
+    /\btomorrow\b/i.test(working) ||
+    /明天|明早|聽日|聽朝|聽晚/.test(working)
+  ) {
     target.setDate(target.getDate() + 1);
     working = working
       .replace(/\bma[ñn]ana\b/gi, ' ')
       .replace(/\btomorrow\b/gi, ' ')
-      .replace(/明天|明早/g, ' ');
+      .replace(/明天|明早|聽日|聽朝/g, ' ');
     found = true;
-  } else if (/\bhoy\b/i.test(working) || /\btoday\b/i.test(working) || /今天|今晚/.test(working)) {
+  } else if (/\bhoy\b/i.test(working) || /\btoday\b/i.test(working) || /今天|今日|今朝|今晚|聽晚/.test(working)) {
     working = working
       .replace(/\bhoy\b/gi, ' ')
       .replace(/\btoday\b/gi, ' ')
-      .replace(/今天/g, ' ');
+      .replace(/今天|今日|今朝/g, ' ');
   }
 
-  // Explicit Chinese time: 早上7点半 / 下午一点 / 下午1点 / 中午1点 / 晚上八点一刻 / 十三点二十分 / 1点钟
+  // Explicit Chinese / Cantonese time: 早上7点半 / 聽朝七點半 / 下午一点 / 晏晝2點 / 晚上八点一刻 / 十三点二十分 / 1点钟
   const zhTime = working.match(
-    /(凌晨|早上|早晨|早|上午|中午|下午|傍晚|晚上|今晚|夜里|半夜)?\s*([零〇一二两三四五六七八九十\d]{1,3})\s*[点时]钟?\s*(半|一刻|三刻|[零〇一二两三四五六七八九十\d]{1,3}分?)?/
+    /(凌晨|早上|早晨|朝早|早|上午|中午|下午|下晝|晏晝|傍晚|晚上|夜晚|聽晚|今晚|夜里|夜裡|半夜)?\s*([零〇一二两兩三四五六七八九十\d]{1,3})\s*[点點时時]鐘?\s*(半|一刻|三刻|[零〇一二两兩三四五六七八九十\d]{1,3}分?)?/
   );
   if (zhTime) {
     const period = zhTime[1] || '';
@@ -371,9 +474,20 @@ export function extractDateTimeFromText(
         if (parsedM !== null) m = parsedM;
       }
 
-      if (period === '下午' || period === '傍晚' || period === '晚上' || period === '今晚' || period === '夜里') {
+      if (
+        period === '下午' ||
+        period === '下晝' ||
+        period === '晏晝' ||
+        period === '傍晚' ||
+        period === '晚上' ||
+        period === '夜晚' ||
+        period === '聽晚' ||
+        period === '今晚' ||
+        period === '夜里' ||
+        period === '夜裡'
+      ) {
         if (h < 12) h += 12;
-        else if (h === 12 && (period === '晚上' || period === '夜里')) h = 0;
+        else if (h === 12 && (period === '晚上' || period === '夜晚' || period === '夜里' || period === '夜裡')) h = 0;
       } else if (period === '中午') {
         if (h >= 1 && h <= 10) h += 12;
       } else if (period === '半夜' || period === '凌晨') {
@@ -462,20 +576,33 @@ export function extractDateTimeFromText(
 }
 
 /**
- * Matches an utterance against all 150 natural commands (longest-phrase first)
- * and builds a structured task + localized TTS confirmation sentence.
+ * Matches an utterance against all 150 natural commands (plus Cantonese/Traditional aliases)
+ * longest-phrase first and builds a structured task + localized TTS confirmation sentence.
  */
 export function parseVoiceCommand(
   rawTranscript: string,
   fallbackLang: LangCode = 'es',
-  now = new Date()
+  now = new Date(),
+  preferredSpeechLocale?: string
 ): ParsedVoiceCommand {
   const raw = rawTranscript.trim();
   const lang = detectLanguage(raw, fallbackLang);
   const normRaw = normalizeStr(raw);
+  const isCantonese =
+    preferredSpeechLocale === 'zh-HK' || (lang === 'zh' && isCantoneseText(raw));
+
+  const yueDefs: VoiceCommandDef[] = YUE_COMMANDS.map(([intent, phrase, example], i) => ({
+    id: `yue_${i + 1}`,
+    lang: 'zh',
+    intent,
+    phrase,
+    example,
+  }));
 
   // Sort longest phrases first so "crea una nota" matches before "nota"
-  const sorted = [...VOICE_COMMANDS_150].sort((a, b) => b.phrase.length - a.phrase.length);
+  const sorted = [...VOICE_COMMANDS_150, ...yueDefs].sort(
+    (a, b) => b.phrase.length - a.phrase.length
+  );
 
   let matched: VoiceCommandDef | null = null;
   let remainder = raw;
@@ -487,7 +614,7 @@ export function parseVoiceCommand(
       if (idx !== -1 && (idx <= 8 || cmd.phrase.length >= 2)) {
         matched = cmd;
         remainder = (raw.slice(0, idx) + ' ' + raw.slice(idx + cmd.phrase.length))
-          .replace(/^[\s,:：;.!?的-]+/, '')
+          .replace(/^(?:唔該|請|请|麻煩|麻烦)?[\s,:：;.!?的嘅-]+/, '')
           .trim();
         break;
       }
@@ -510,7 +637,7 @@ export function parseVoiceCommand(
   if (intent === 'unknown' && raw.length > 0) {
     if (
       /\b(alarma|despertador|despi[eé]rtame|alarm|wake\s*me)\b/i.test(normRaw) ||
-      /闹钟|叫醒|起床/.test(raw)
+      /闹钟|鬧鐘|叫醒|起床|叫我起身/.test(raw)
     ) {
       intent = 'alarm';
     } else if (
@@ -518,7 +645,7 @@ export function parseVoiceCommand(
       /\b(recordar|recuerda|recordatorio|cita|reuni[oó]n|llamar|pagar|avisar|av[ií]same|remind|appointment|meeting|call|schedule|agenda|event|task|todo)\b/i.test(
         normRaw
       ) ||
-      /提醒|约会|开会|记得|日程|待办/.test(raw)
+      /提醒|提我|约会|約會|开会|開會|记得|記得|日程|待办|待辦/.test(raw)
     ) {
       intent = 'reminder';
     } else {
@@ -538,11 +665,14 @@ export function parseVoiceCommand(
   const fallbackTitles: Record<LangCode, Record<VoiceIntent | 'unknown', string>> = {
     es: { note: 'Nota por voz', reminder: 'Recordatorio por voz', alarm: 'Alarma por voz', unknown: raw || 'Nota rápida' },
     en: { note: 'Voice note', reminder: 'Voice reminder', alarm: 'Voice alarm', unknown: raw || 'Quick note' },
-    zh: { note: '语音笔记', reminder: '语音提醒', alarm: '语音闹钟', unknown: raw || '快速笔记' },
+    zh: isCantonese
+      ? { note: '語音筆記', reminder: '語音提醒', alarm: '語音鬧鐘', unknown: raw || '快速筆記' }
+      : { note: '语音笔记', reminder: '语音提醒', alarm: '语音闹钟', unknown: raw || '快速笔记' },
   };
 
   let title = cleanedText
     .replace(/^(que|de|para|to|about|on)\s+/i, '')
+    .replace(/^(?:唔該|幫我|帮我|俾我|畀我)\s*/, '')
     .trim();
   if (!title) {
     title = fallbackTitles[effectiveLang][intent];
@@ -551,6 +681,15 @@ export function parseVoiceCommand(
   }
 
   const timeLabel = finalDateTime ? finalDateTime.replace('T', ' ') : '';
+  const speechLocale =
+    effectiveLang === 'zh'
+      ? isCantonese
+        ? 'zh-HK'
+        : 'zh-CN'
+      : effectiveLang === 'en'
+      ? 'en-US'
+      : 'es-ES';
+
   let spokenConfirmation = '';
   if (effectiveLang === 'es') {
     if (intent === 'alarm') spokenConfirmation = `Alarma creada: ${title}, programada para ${timeLabel}.`;
@@ -560,6 +699,10 @@ export function parseVoiceCommand(
     if (intent === 'alarm') spokenConfirmation = `Alarm set: ${title}, scheduled for ${timeLabel}.`;
     else if (intent === 'reminder') spokenConfirmation = `Reminder created: ${title}, for ${timeLabel}.`;
     else spokenConfirmation = `Note saved: ${title}.`;
+  } else if (isCantonese) {
+    if (intent === 'alarm') spokenConfirmation = `已較好鬧鐘：${title}，時間 ${timeLabel}。`;
+    else if (intent === 'reminder') spokenConfirmation = `已建立提醒：${title}，時間 ${timeLabel}。`;
+    else spokenConfirmation = `已記低筆記：${title}。`;
   } else {
     if (intent === 'alarm') spokenConfirmation = `已设置闹钟：${title}，时间 ${timeLabel}。`;
     else if (intent === 'reminder') spokenConfirmation = `已创建提醒：${title}，时间 ${timeLabel}。`;
@@ -569,6 +712,7 @@ export function parseVoiceCommand(
   return {
     raw,
     lang: effectiveLang,
+    speechLocale,
     intent,
     matchedPhrase: matched ? matched.phrase : null,
     title,
@@ -577,12 +721,13 @@ export function parseVoiceCommand(
   };
 }
 
-export function speakConfirmation(text: string, lang: LangCode): void {
+export function speakConfirmation(text: string, lang: LangCode, speechLocale?: string): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = lang === 'zh' ? 'zh-CN' : lang === 'en' ? 'en-US' : 'es-ES';
+    utter.lang =
+      speechLocale || (lang === 'zh' ? 'zh-CN' : lang === 'en' ? 'en-US' : 'es-ES');
     utter.rate = 1.02;
     utter.pitch = 1.0;
     window.speechSynthesis.speak(utter);

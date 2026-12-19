@@ -14,6 +14,8 @@ import type { Translations } from '../data/i18n';
 import type { NewsArticleItem } from '../data/seedData';
 import { VicoLogo } from './VicoLogo';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { GlobalSearchBar } from './GlobalSearchBar';
+import type { GlobalSearchDataset, GlobalSearchResult } from '../utils/sortAndSearch';
 
 interface TopNavBarProps {
   t: Translations;
@@ -22,6 +24,8 @@ interface TopNavBarProps {
   airGap: boolean;
   blockedCount: number;
   news: NewsArticleItem[];
+  globalSearchData?: GlobalSearchDataset;
+  onSelectSearchResult?: (result: GlobalSearchResult) => void;
   isGoogleSignedIn?: boolean;
   isSyncing?: boolean;
   onSyncNow?: () => void;
@@ -41,6 +45,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   airGap,
   blockedCount,
   news,
+  globalSearchData,
+  onSelectSearchResult,
   isGoogleSignedIn = false,
   isSyncing = false,
   onSyncNow,
@@ -101,7 +107,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
       <header className="sticky top-0 z-40 safe-top w-full">
         {/* Main Bar */}
         <div
-          className="w-full border-b px-2 sm:px-5 h-14 flex items-center justify-between gap-1 sm:gap-4"
+          className="relative z-20 w-full border-b px-2 sm:px-5 h-14 flex items-center justify-between gap-1 sm:gap-4"
           style={{
             background: 'var(--vico-surface-strong)',
             backdropFilter: 'blur(20px)',
@@ -189,13 +195,23 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
           {/* Right Utility Controls */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {globalSearchData && onSelectSearchResult && (
+              <GlobalSearchBar
+                t={t}
+                lang={lang}
+                data={globalSearchData}
+                onSelectResult={onSelectSearchResult}
+                onHaptic={onHaptic}
+              />
+            )}
+
             {!isOnline && (
               <span
                 className="hidden lg:inline-flex items-center gap-1 text-xs font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap"
                 title="Offline"
               >
                 <WifiOff className="w-3.5 h-3.5" />
-                Offline
+                {lang === 'zh' ? '离线' : lang === 'en' ? 'Offline' : 'Sin red'}
               </span>
             )}
 
@@ -287,7 +303,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
         {/* Dynamic Top News Trend Ticker (English Tech, Science & Medicine) */}
         <div
-          className="w-full h-9 border-b flex items-center overflow-hidden"
+          className="relative z-10 w-full h-9 border-b flex items-center overflow-hidden"
           style={{
             background: 'var(--vico-surface)',
             backdropFilter: 'blur(16px)',

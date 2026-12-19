@@ -1,6 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpDown,
   Bell,
   BellOff,
   BellRing,
@@ -9,11 +10,13 @@ import {
   Clock,
   Cloud,
   CloudOff,
+  Filter,
   Loader2,
   Pencil,
   Play,
   Plus,
   RefreshCw,
+  Search,
   ShieldAlert,
   Smartphone,
   Sparkles,
@@ -44,6 +47,15 @@ import {
   getMobileLockScreenHint,
   parseLocalDateTimeMs,
 } from '../utils/notifications';
+import {
+  filterAndSortAlarms,
+  filterAndSortReminders,
+  formatByteSize,
+  getAlarmSizeBytes,
+  getReminderSizeBytes,
+  type AlarmsExtraFilter,
+  type ItemSortMode,
+} from '../utils/sortAndSearch';
 import { AttachmentsPanel } from './AttachmentsPanel';
 import { EmojiPickerButton } from './EmojiPickerButton';
 import { WheelPicker } from './WheelPicker';
@@ -75,6 +87,9 @@ interface AlarmsViewProps {
   onSyncAlarmAttachment?: (alarmId: string, attId: string) => void;
   onSyncReminderAttachment?: (remId: string, attId: string) => void;
   onRetryAttachmentSync?: () => void;
+  focusedAlarmId?: string | null;
+  focusedReminderId?: string | null;
+  onClearFocus?: () => void;
   onHaptic: () => void;
   onNotify: (msg: string) => void;
 }
@@ -121,10 +136,16 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   onSyncAlarmAttachment,
   onSyncReminderAttachment,
   onRetryAttachmentSync,
+  focusedAlarmId = null,
+  focusedReminderId = null,
+  onClearFocus,
   onHaptic,
   onNotify,
 }) => {
   const [tab, setTab] = useState<'alarms' | 'reminders'>('alarms');
+  const [listSearch, setListSearch] = useState('');
+  const [sortMode, setSortMode] = useState<ItemSortMode>('date_desc');
+  const [extraFilter, setExtraFilter] = useState<AlarmsExtraFilter>('all');
   const [editing, setEditing] = useState<EditingTarget>(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -143,6 +164,31 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
   );
   const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    const targetSelector = focusedAlarmId
+      ? `[data-testid="alarm-row-${focusedAlarmId}"]`
+      : focusedReminderId
+      ? `[data-testid="reminder-row-${focusedReminderId}"]`
+      : null;
+    if (!targetSelector) return;
+    const el = document.querySelector(targetSelector);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [focusedAlarmId, focusedReminderId]);
+
+  const filteredAlarms = useMemo(
+    () => filterAndSortAlarms(alarms, { search: listSearch, extraFilter, sortMode }),
+    [alarms, listSearch, extraFilter, sortMode]
+  );
+
+  const filteredReminders = useMemo(
+    () => filterAndSortReminders(reminders, { search: listSearch, extraFilter, sortMode }),
+    [reminders, listSearch, extraFilter, sortMode]
+  );
+
+  const hasActiveFilters = Boolean(listSearch.trim() || extraFilter !== 'all');
 
   const resetForm = () => {
     const d = new Date(Date.now() + 15 * 60 * 1000);
@@ -1014,12 +1060,96 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
 
         {/* Active Lists */}
         <div className="lg:col-span-7 space-y-5">
+          {/* Shared Search / Sort / Filter Toolbar (defaults newest first) */}
+          <div className="vico-glass rounded-2xl p-3 flex items-center justify-between gap-2.5 flex-wrap">
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50" />
+              <input
+                type="search"
+                value={listSearch}
+                onChange={(e) => setListSearch(e.target.value)}
+                placeholder={t.search}
+                aria-label={t.search}
+                data-testid="alarms-search-input"
+                className="w-full pl-9 pr-3 py-1.5 rounded-xl text-xs sm:text-sm border"
+                style={{
+                  background: 'var(--vico-surface-subtle)',
+                  borderColor: 'var(--vico-border)',
+                  color: 'var(--vico-text)',
+                }}
+              />
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium" style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}>
+                <ArrowUpDown className="w-3.5 h-3.5 opacity-65 shrink-0" />
+                <span className="sr-only">{t.sortAndFilter.sortLabel}</span>
+                <select
+                  value={sortMode}
+                  data-testid="alarms-sort-select"
+                  aria-label={t.sortAndFilter.sortLabel}
+                  onChange={(e) => {
+                    onHaptic();
+                    setSortMode(e.target.value as ItemSortMode);
+                  }}
+                  className="bg-transparent text-xs font-semibold cursor-pointer focus:outline-none"
+                  style={{ color: 'var(--vico-text)' }}
+                >
+                  <option value="date_desc">{t.sortAndFilter.dateDesc}</option>
+                  <option value="date_asc">{t.sortAndFilter.dateAsc}</option>
+                  <option value="scheduled_asc">{t.sortAndFilter.scheduledAsc}</option>
+                  <option value="modified_desc">{t.sortAndFilter.modifiedDesc}</option>
+                  <option value="size_desc">{t.sortAndFilter.sizeDesc}</option>
+                  <option value="title_asc">{t.sortAndFilter.titleAsc}</option>
+                </select>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium" style={{ background: 'var(--vico-surface-subtle)', borderColor: 'var(--vico-border)' }}>
+                <Filter className="w-3.5 h-3.5 opacity-65 shrink-0" />
+                <span className="sr-only">{t.sortAndFilter.filterLabel}</span>
+                <select
+                  value={extraFilter}
+                  data-testid="alarms-filter-select"
+                  aria-label={t.sortAndFilter.filterLabel}
+                  onChange={(e) => {
+                    onHaptic();
+                    setExtraFilter(e.target.value as AlarmsExtraFilter);
+                  }}
+                  className="bg-transparent text-xs font-semibold cursor-pointer focus:outline-none"
+                  style={{ color: 'var(--vico-text)' }}
+                >
+                  <option value="all">{t.sortAndFilter.all}</option>
+                  <option value="active">{t.sortAndFilter.activeOnly}</option>
+                  <option value="inactive">{t.sortAndFilter.inactiveOnly}</option>
+                  <option value="with_attachments">{t.sortAndFilter.withAttachments}</option>
+                </select>
+              </label>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onHaptic();
+                    setListSearch('');
+                    setExtraFilter('all');
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer hover:opacity-80"
+                  style={{ borderColor: 'var(--vico-border)' }}
+                >
+                  {t.sortAndFilter.resetFilters}
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Alarms List */}
           <section className="vico-glass rounded-2xl p-5 space-y-3">
             <h2 className="font-display font-bold text-lg flex items-center gap-2">
               <BellRing className="w-4 h-4 text-rose-500" />
               <span>{t.alarms.alarmsTab}</span>
-              <span className="font-mono-code text-xs opacity-60 tabular-nums">({alarms.length})</span>
+              <span className="font-mono-code text-xs opacity-60 tabular-nums">
+                ({filteredAlarms.length}{filteredAlarms.length !== alarms.length ? `/${alarms.length}` : ''})
+              </span>
             </h2>
 
             {isLoading ? (
@@ -1036,29 +1166,36 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                   />
                 ))}
               </div>
-            ) : alarms.length === 0 ? (
+            ) : filteredAlarms.length === 0 ? (
               <div className="py-8 text-center space-y-2" data-testid="alarms-empty-state">
                 <p className="text-sm" style={{ color: 'var(--vico-text-muted)' }}>
-                  {t.alarms.emptyAlarms}
+                  {hasActiveFilters ? t.sortAndFilter.noMatches : t.alarms.emptyAlarms}
                 </p>
               </div>
             ) : (
               <div className="divide-y" style={{ borderColor: 'var(--vico-border)' }}>
-                {alarms.map((alarm) => {
+                {filteredAlarms.map((alarm) => {
                   const toneObj = ALARM_TONES.find((x) => x.id === alarm.toneId) || ALARM_TONES[0];
-                  const [dk, tm] = alarm.dateTime.split('T');
+                  const [dk = '', tm = ''] = (alarm.dateTime || '').split('T');
                   const isSnoozed = Boolean(alarm.snoozedUntil && alarm.snoozedUntil > nowMs);
+                  const isFocused = focusedAlarmId === alarm.id;
+                  const sizeLabel = formatByteSize(getAlarmSizeBytes(alarm));
                   return (
                     <div
                       key={alarm.id}
                       data-testid={`alarm-row-${alarm.id}`}
-                      className={`py-3.5 space-y-2.5 ${alarm.enabled ? '' : 'opacity-55'}`}
+                      onClick={() => {
+                        if (isFocused) onClearFocus?.();
+                      }}
+                      className={`py-3.5 space-y-2.5 rounded-xl px-2 -mx-2 transition-all ${
+                        alarm.enabled ? '' : 'opacity-55'
+                      } ${isFocused ? 'ring-2 ring-sky-500 bg-sky-500/10' : ''}`}
                     >
                       <div className="flex items-center justify-between gap-4 flex-wrap">
                         <div className="min-w-0 flex-1">
                           <div className="flex items-baseline gap-2.5 flex-wrap">
                             <span className="font-mono-code text-2xl font-bold tabular-nums leading-none">
-                              {tm}
+                              {tm || '--:--'}
                             </span>
                             <span className="text-sm font-semibold truncate">
                               {alarm.emoji && (
@@ -1069,8 +1206,8 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                               {alarm.title}
                             </span>
                           </div>
-                          <p className="text-xs mt-1" style={{ color: 'var(--vico-text-muted)' }}>
-                            {dk} · {repeatLabel(alarm.repeat, alarm.customDays)} · {toneObj.name[lang]}
+                          <p className="text-xs mt-1 tabular-nums" style={{ color: 'var(--vico-text-muted)' }}>
+                            {dk} · {repeatLabel(alarm.repeat, alarm.customDays)} · {toneObj.name[lang]} · {sizeLabel}
                             {alarm.description ? ` · ${alarm.description}` : ''}
                             {isSnoozed && alarm.snoozedUntil ? (
                               <>
@@ -1125,6 +1262,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                                     ...alarm,
                                     enabled: !alarm.enabled,
                                     snoozedUntil: alarm.enabled ? undefined : alarm.snoozedUntil,
+                                    updatedAt: Date.now(),
                                   });
                                 }}
                                 className={`w-12 h-7 rounded-full transition-colors p-0.5 cursor-pointer flex items-center ${
@@ -1224,7 +1362,9 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
             <h2 className="font-display font-bold text-lg flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-indigo-500" />
               <span>{t.alarms.remindersTab}</span>
-              <span className="font-mono-code text-xs opacity-60 tabular-nums">({reminders.length})</span>
+              <span className="font-mono-code text-xs opacity-60 tabular-nums">
+                ({filteredReminders.length}{filteredReminders.length !== reminders.length ? `/${reminders.length}` : ''})
+              </span>
             </h2>
 
             {isLoading ? (
@@ -1237,20 +1377,27 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                   />
                 ))}
               </div>
-            ) : reminders.length === 0 ? (
+            ) : filteredReminders.length === 0 ? (
               <p className="text-sm py-8 text-center" style={{ color: 'var(--vico-text-muted)' }} data-testid="reminders-empty-state">
-                {t.alarms.emptyReminders}
+                {hasActiveFilters ? t.sortAndFilter.noMatches : t.alarms.emptyReminders}
               </p>
             ) : (
               <div className="divide-y" style={{ borderColor: 'var(--vico-border)' }}>
-                {reminders.map((rem) => {
+                {filteredReminders.map((rem) => {
                   const toneObj = ALARM_TONES.find((x) => x.id === rem.toneId) || ALARM_TONES[0];
                   const isSnoozed = Boolean(rem.snoozedUntil && rem.snoozedUntil > nowMs);
+                  const isFocused = focusedReminderId === rem.id;
+                  const sizeLabel = formatByteSize(getReminderSizeBytes(rem));
                   return (
                     <div
                       key={rem.id}
                       data-testid={`reminder-row-${rem.id}`}
-                      className={`py-3.5 space-y-2 ${rem.completed ? 'opacity-55' : ''}`}
+                      onClick={() => {
+                        if (isFocused) onClearFocus?.();
+                      }}
+                      className={`py-3.5 space-y-2 rounded-xl px-2 -mx-2 transition-all ${
+                        rem.completed ? 'opacity-55' : ''
+                      } ${isFocused ? 'ring-2 ring-sky-500 bg-sky-500/10' : ''}`}
                     >
                       <div className="flex items-center justify-between gap-3 flex-wrap">
                         <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -1263,6 +1410,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                                 ...rem,
                                 completed: !rem.completed,
                                 snoozedUntil: undefined,
+                                updatedAt: Date.now(),
                               });
                             }}
                             aria-label={`Complete ${rem.title}`}
@@ -1284,7 +1432,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
                               {rem.title}
                             </p>
                             <p className="text-xs mt-0.5 font-mono-code tabular-nums" style={{ color: 'var(--vico-text-muted)' }}>
-                              {rem.dateTime.replace('T', ' · ')} · {repeatLabel(rem.repeat, rem.customDays)} · {toneObj.name[lang]}
+                              {(rem.dateTime || '').replace('T', ' · ')} · {repeatLabel(rem.repeat, rem.customDays)} · {toneObj.name[lang]} · {sizeLabel}
                               {isSnoozed && rem.snoozedUntil ? (
                                 <>
                                   {' · '}
