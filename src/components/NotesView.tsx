@@ -299,14 +299,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
   }, [notes, selectedCat, search, extraFilter, sortMode]);
 
   const pinnedNotes = filtered.filter((n) => n.pinned);
-  const otherNotes = filtered.filter((n) => !n.pinned);
   const floatingCount = notes.filter((n) => n.floating).length;
 
-  const formatShortDate = (ts?: number) => {
+  const formatShortDate = (ts?: number, withTime = false) => {
     if (!ts) return '';
     try {
       const locale = lang === 'zh' ? 'zh-CN' : lang === 'en' ? 'en-US' : 'es-ES';
-      return new Date(ts).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
+      return new Date(ts).toLocaleDateString(locale, {
+        month: 'short',
+        day: 'numeric',
+        ...(withTime ? { hour: '2-digit', minute: '2-digit' } : {}),
+      });
     } catch {
       return '';
     }
@@ -316,7 +319,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const palette = NOTE_COLORS[note.color] || NOTE_COLORS.sky;
     const isFocused = focusedNoteId === note.id;
     const sizeLabel = formatByteSize(getNoteSizeBytes(note));
-    const displayDate = note.date || formatShortDate(sortMode === 'modified_desc' ? note.updatedAt : note.createdAt);
+    const displayDate =
+      sortMode === 'modified_desc'
+        ? `↻ ${formatShortDate(note.updatedAt || note.createdAt, true)}`
+        : note.date || formatShortDate(note.createdAt);
     return (
       <article
         key={note.id}
@@ -639,31 +645,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="space-y-6">
-          {pinnedNotes.length > 0 && (
-            <div className="space-y-3">
-              <h2 className="text-xs font-semibold" style={{ color: 'var(--vico-text-muted)' }}>
-                {t.notes.pinnedSection} · {pinnedNotes.length}
-                {selectedCat !== 'ALL' ? '/10' : ''}
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {pinnedNotes.map(renderCard)}
-              </div>
-            </div>
-          )}
-
-          {otherNotes.length > 0 && (
-            <div className="space-y-3">
-              {pinnedNotes.length > 0 && (
-                <h2 className="text-xs font-semibold" style={{ color: 'var(--vico-text-muted)' }}>
-                  {t.notes.otherSection} · {otherNotes.length}
-                </h2>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {otherNotes.map(renderCard)}
-              </div>
-            </div>
-          )}
+        <div className="space-y-3">
+          <h2 className="text-xs font-semibold flex items-center gap-2" style={{ color: 'var(--vico-text-muted)' }}>
+            <span>
+              {extraFilter === 'pinned'
+                ? `${t.notes.pinnedSection} · ${filtered.length}${selectedCat !== 'ALL' ? '/10' : ''}`
+                : `${filtered.length}${pinnedNotes.length > 0 ? ` · ${pinnedNotes.length} ${t.notes.pinnedSection.toLowerCase()}` : ''}`}
+            </span>
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filtered.map(renderCard)}
+          </div>
         </div>
       )}
 

@@ -229,4 +229,105 @@ test('Cantonese (zh-HK) voice recognition locale and NLP parsing work accurately
   assert.equal(note.intent, 'note');
   assert.equal(note.speechLocale, 'zh-HK');
   assert.match(note.title, /買牛奶/);
+
+  // HK Cantonese colloquial durations & default periods
+  const halfLap = parseVoiceCommand('設鬧鐘 半粒鐘後 休息', 'es', ref, 'zh-HK');
+  assert.equal(halfLap.intent, 'alarm');
+  assert.equal(halfLap.dateTime, '2026-12-19T10:30');
+
+  const twoZi = parseVoiceCommand('提我 兩個字後 熄火', 'es', ref, 'zh-HK');
+  assert.equal(twoZi.intent, 'reminder');
+  assert.equal(twoZi.dateTime, '2026-12-19T10:10');
+
+  const twoHoursLap = parseVoiceCommand('整鬧鐘 兩粒鐘後 落樓', 'es', ref, 'zh-HK');
+  assert.equal(twoHoursLap.intent, 'alarm');
+  assert.equal(twoHoursLap.dateTime, '2026-12-19T12:00');
+
+  const tomorrowEve = parseVoiceCommand('聽晚提醒我 飲茶', 'es', ref, 'zh-HK');
+  assert.equal(tomorrowEve.intent, 'reminder');
+  assert.equal(tomorrowEve.dateTime, '2026-12-20T20:00');
 });
+
+test('sortNotes date_desc and date_asc honor explicit note.date consistently regardless of pinned flag', () => {
+  const datedNotes: NoteItem[] = [
+    {
+      id: 'd_today_new',
+      title: 'Today Pinned',
+      content: 'x',
+      category: 'Trabajo',
+      tags: [],
+      color: 'sky',
+      pinned: true,
+      date: '2026-12-19',
+      attachments: [],
+      createdAt: 5000,
+      updatedAt: 5000,
+    },
+    {
+      id: 'd_future_unpinned',
+      title: 'Future Unpinned',
+      content: 'x',
+      category: 'Personal',
+      tags: [],
+      color: 'amber',
+      pinned: false,
+      date: '2026-12-21',
+      attachments: [],
+      createdAt: 1000,
+      updatedAt: 1000,
+    },
+    {
+      id: 'd_tomorrow_pinned',
+      title: 'Tomorrow Pinned',
+      content: 'x',
+      category: 'Trabajo',
+      tags: [],
+      color: 'emerald',
+      pinned: true,
+      date: '2026-12-20',
+      attachments: [],
+      createdAt: 2000,
+      updatedAt: 2000,
+    },
+  ];
+
+  assert.deepEqual(
+    sortNotes(datedNotes, 'date_desc').map((n) => n.id),
+    ['d_future_unpinned', 'd_tomorrow_pinned', 'd_today_new']
+  );
+  assert.deepEqual(
+    sortNotes(datedNotes, 'date_asc').map((n) => n.id),
+    ['d_today_new', 'd_tomorrow_pinned', 'd_future_unpinned']
+  );
+});
+
+test('pack integrity SHA-256 verification accepts intact packs and rejects corrupted or truncated bytes', async () => {
+  const { computeBytesDigestHex, verifyPackIntegrity } = await import('./packIntegrity');
+
+  const payload = JSON.stringify({
+    packId: 'lang_yue',
+    version: '1.1.0',
+    payload: { language: 'zh-HK', phrases: ['幫我較個鬧鐘', '半粒鐘後'] },
+  });
+  const bytes = new TextEncoder().encode(payload);
+  const sha = await computeBytesDigestHex(bytes);
+  assert.ok(sha.length >= 16);
+
+  const okBundle = await verifyPackIntegrity(bytes, sha, bytes.byteLength, 'lang_yue');
+  assert.equal(okBundle.packId, 'lang_yue');
+
+  // Truncated download
+  await assert.rejects(
+    () => verifyPackIntegrity(bytes.slice(0, bytes.byteLength - 2), sha, bytes.byteLength, 'lang_yue'),
+    /PACK_CORRUPT_SIZE/
+  );
+
+  // Tamper one byte to simulate a corrupted download
+  const corrupt = new Uint8Array(bytes);
+  corrupt[Math.floor(corrupt.length / 2)] ^= 0xff;
+  await assert.rejects(
+    () => verifyPackIntegrity(corrupt, sha, bytes.byteLength, 'lang_yue'),
+    /PACK_CORRUPT_HASH/
+  );
+});
+

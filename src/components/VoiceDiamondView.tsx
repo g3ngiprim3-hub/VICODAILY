@@ -35,6 +35,7 @@ import type { Translations } from '../data/i18n';
 import {
   VOICE_COMMANDS_150,
   VOICE_LANG_OPTIONS,
+  getSpeechVoiceAvailability,
   resolveSpeechRecognitionLang,
   speakConfirmation,
   type ParsedVoiceCommand,
@@ -216,6 +217,24 @@ export async function launchDesktopVoicePiP(
     title.textContent = lang === 'zh' ? 'VICO 语音钻石' : lang === 'es' ? 'Diamante Voz VICO' : 'VICO Voice Diamond';
     title.style.cssText = 'font-weight:700;font-size:12px;letter-spacing:0.02em;opacity:0.95;';
 
+    let activePrefLang: VoiceRecognitionLang = preferredLang;
+    const langBtn = pip.document.createElement('button');
+    langBtn.type = 'button';
+    const refreshLangBtn = () => {
+      const opt = VOICE_LANG_OPTIONS.find((o) => o.value === activePrefLang);
+      langBtn.textContent = opt ? opt.shortLabel : 'AUTO';
+    };
+    refreshLangBtn();
+    langBtn.style.cssText =
+      'padding:3px 7px;border-radius:7px;border:1px solid rgba(56,189,248,0.4);background:rgba(14,165,233,0.18);color:#e0f2fe;font-size:10px;font-weight:700;cursor:pointer;';
+    langBtn.onclick = () => {
+      const idx = VOICE_LANG_OPTIONS.findIndex((o) => o.value === activePrefLang);
+      const next = VOICE_LANG_OPTIONS[(idx + 1) % VOICE_LANG_OPTIONS.length].value;
+      activePrefLang = next;
+      writeStoredVoiceLang(next);
+      refreshLangBtn();
+    };
+
     const focusAppBtn = pip.document.createElement('button');
     focusAppBtn.type = 'button';
     focusAppBtn.textContent = lang === 'zh' ? '回到应用' : lang === 'es' ? 'Abrir App' : 'Open App';
@@ -223,8 +242,13 @@ export async function launchDesktopVoicePiP(
       'padding:3px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:rgba(255,255,255,0.08);color:#e0f2fe;font-size:10px;font-weight:600;cursor:pointer;';
     focusAppBtn.onclick = () => window.focus();
 
+    const rightBtns = pip.document.createElement('div');
+    rightBtns.style.cssText = 'display:flex;align-items:center;gap:4px;';
+    rightBtns.appendChild(langBtn);
+    rightBtns.appendChild(focusAppBtn);
+
     topBar.appendChild(title);
-    topBar.appendChild(focusAppBtn);
+    topBar.appendChild(rightBtns);
 
     const centerWrap = pip.document.createElement('div');
     centerWrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:10px;flex:1;justify-content:center;';
@@ -286,7 +310,7 @@ export async function launchDesktopVoicePiP(
       const clean = text.trim();
       if (!clean || executedCurrent) return;
       executedCurrent = true;
-      const activeLocale = resolveSpeechRecognitionLang(preferredLang, lang);
+      const activeLocale = resolveSpeechRecognitionLang(activePrefLang, lang);
       onExecuteTranscript(clean, activeLocale);
       status.textContent = `✓ ${clean}`;
       liveText = '';
@@ -1126,6 +1150,28 @@ export const VoiceDiamondView: React.FC<VoiceDiamondViewProps> = ({
                 );
               })}
             </div>
+            {voiceRecLang === 'zh-HK' && (() => {
+              const avail = getSpeechVoiceAvailability();
+              return (
+                <p
+                  data-testid="voice-hk-status"
+                  className="text-[11px] text-center opacity-75"
+                  style={{ color: 'var(--vico-text-muted)' }}
+                >
+                  {avail['zh-HK']
+                    ? lang === 'zh'
+                      ? '已检测到系统粤语 (zh-HK) 语音 · 可在设置下载扩展词典包'
+                      : lang === 'en'
+                      ? 'System Cantonese (zh-HK) voice ready · Extended pack available in Settings'
+                      : 'Voz cantonés (zh-HK) lista · Pack extendido verificable disponible en Ajustes'
+                    : lang === 'zh'
+                    ? '当前浏览器未内置 zh-HK 播报音色；离线粤语指令可用，请在设置下载「香港粤语语音扩展包」。'
+                    : lang === 'en'
+                    ? 'No local zh-HK TTS voice in browser; offline Cantonese NLP active. Install the HK Cantonese pack in Settings.'
+                    : 'Sin voz TTS zh-HK nativa en este navegador; NLP cantonés activo. Descarga el pack HK (粵語) en Ajustes.'}
+                </p>
+              );
+            })()}
 
             {/* Quick Multilingual Examples (ES / EN / Mandarin / Cantonese) */}
             <div className="flex items-center justify-center gap-2 flex-wrap text-xs">

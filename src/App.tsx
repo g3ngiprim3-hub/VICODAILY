@@ -71,7 +71,7 @@ import {
 } from './utils/collabSecurity';
 import { parseVoiceCommand, speakConfirmation, type ParsedVoiceCommand } from './utils/nlp';
 import type { GlobalSearchDataset, GlobalSearchResult } from './utils/sortAndSearch';
-import { installRealOfflinePack } from './utils/packs';
+import { hydrateInstalledVoicePacks, installRealOfflinePack } from './utils/packs';
 import {
   dispatchLockScreenNotification,
   syncAlarmsToServiceWorker,
@@ -2977,23 +2977,40 @@ function AppWorkspace() {
           });
         }
       }
-      const { bytes } = await installRealOfflinePack(packId);
-      const nextPacks = settings.downloadedPacks.includes(packId)
-        ? settings.downloadedPacks
-        : [...settings.downloadedPacks, packId];
-      const nextSizes = { ...(settings.packSizes || {}), [packId]: bytes };
-      updateSettings({ downloadedPacks: nextPacks, packSizes: nextSizes });
-      const kb = (bytes / 1024).toFixed(1);
-      notify(
-        settings.lang === 'zh'
-          ? `离线包已写入本地缓存 (${kb} KB)`
-          : settings.lang === 'en'
-          ? `${t.settings.packCached} (${kb} KB)`
-          : `${t.settings.packCached} (${kb} KB)`
-      );
+      try {
+        const { bytes, sha256 } = await installRealOfflinePack(packId);
+        const nextPacks = settings.downloadedPacks.includes(packId)
+          ? settings.downloadedPacks
+          : [...settings.downloadedPacks, packId];
+        const nextSizes = { ...(settings.packSizes || {}), [packId]: bytes };
+        updateSettings({ downloadedPacks: nextPacks, packSizes: nextSizes });
+        const kb = (bytes / 1024).toFixed(1);
+        const shortHash = sha256.slice(0, 8);
+        notify(
+          settings.lang === 'zh'
+            ? `已校验并自动安装 (${kb} KB · SHA-256 ${shortHash})`
+            : settings.lang === 'en'
+            ? `${t.settings.packCached} (${kb} KB · SHA-256 ${shortHash})`
+            : `${t.settings.packCached} (${kb} KB · SHA-256 ${shortHash})`
+        );
+      } catch {
+        notify(
+          settings.lang === 'zh'
+            ? '离线包校验失败或已损坏，未安装，请重试。'
+            : settings.lang === 'en'
+            ? 'Pack download failed integrity check (corrupted). Not installed.'
+            : 'Descarga corrupta o verificación SHA-256 fallida. No se instaló.'
+        );
+      }
     },
     [notify, saveNote, settings.downloadedPacks, settings.lang, settings.packSizes, t.settings.packCached, updateSettings]
   );
+
+  // Lazy non-blocking hydration of verified voice packs so initial app startup stays fast
+  useEffect(() => {
+    if (!ready || settings.downloadedPacks.length === 0) return;
+    void hydrateInstalledVoicePacks(settings.downloadedPacks);
+  }, [ready, settings.downloadedPacks]);
 
   // Pre-Sync Restore Points (Max 5 retained in IndexedDB)
   const handleCreateRestorePoint = useCallback(async () => {

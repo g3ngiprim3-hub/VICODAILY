@@ -262,7 +262,7 @@ export interface ParsedVoiceCommand {
 }
 
 const YUE_HINT_RE =
-  /[唔嘅係喺啲嗰咁睇嚟聽佢畀冇佢哋我哋你哋]|聽日|聽朝|後日|晏晝|朝早|今晚|半個鐘|一個鐘|兩個鐘|三個鐘|提我|記低|整返|較個?|叫我起身|鬧鐘|筆記|備忘|唔該|飲水|食飯/;
+  /[唔嘅係喺啲嗰咁睇嚟聽佢畀冇佢哋我哋你哋]|聽日|聽朝|聽晚|後日|晏晝|下晝|朝早|今晚|半個鐘|一個鐘|兩個鐘|三個鐘|半粒鐘|一粒鐘|兩粒鐘|三粒鐘|一陣間|陣間|晏啲|個字後|提我|記低|整返|較個?|叫我起身|鬧鐘|筆記|備忘|唔該|飲水|食飯|食晏|飲茶|覆機|買餸|返工|收工|放工|交租|過數|落樓|睇醫生/;
 
 export function isCantoneseText(text: string): boolean {
   return YUE_HINT_RE.test(text);
@@ -276,6 +276,7 @@ const YUE_COMMANDS: Array<[VoiceIntent, string, string]> = [
   ['note', '開個筆記', '開個筆記 裝修報價單'],
   ['note', '整返個筆記', '整返個筆記 團隊建議'],
   ['note', '加個筆記', '加個筆記 銀行戶口備註'],
+  ['note', '記低個筆記', '記低個筆記 買餸清單'],
   ['note', '創建筆記', '創建筆記 季度預算'],
   ['note', '新增筆記', '新增筆記 會議紀錄'],
   ['note', '記住', '記住 帶鎖匙出門'],
@@ -295,10 +296,14 @@ const YUE_COMMANDS: Array<[VoiceIntent, string, string]> = [
   ['reminder', '提醒', '提醒 晚上8點 睇書'],
   // Alarms (Cantonese / Traditional Chinese)
   ['alarm', '叫我起身', '叫我起身 聽朝7點半'],
+  ['alarm', '幫我較個鬧鐘', '幫我較個鬧鐘 聽朝7點半 返工'],
+  ['alarm', '幫我較鬧鐘', '幫我較鬧鐘 一粒鐘後 食飯'],
   ['alarm', '整返個鬧鐘', '整返個鬧鐘 聽朝7點半 跑步'],
+  ['alarm', '整鬧鐘', '整鬧鐘 兩粒鐘後 落樓'],
   ['alarm', '較返個鬧鐘', '較返個鬧鐘 10分鐘後 煲水'],
   ['alarm', '較個鬧鐘', '較個鬧鐘 聽日朝早7點'],
   ['alarm', '較鬧鐘', '較鬧鐘 6:45 起身'],
+  ['alarm', '設鬧鐘', '設鬧鐘 半粒鐘後 休息'],
   ['alarm', '開個鬧鐘', '開個鬧鐘 半個鐘後 休息'],
   ['alarm', '設置鬧鐘', '設置鬧鐘 聽日7點半'],
   ['alarm', '定個鬧鐘', '定個鬧鐘 25分鐘後'],
@@ -306,6 +311,26 @@ const YUE_COMMANDS: Array<[VoiceIntent, string, string]> = [
   ['alarm', '倒數計時', '倒數計時 5分鐘'],
   ['alarm', '鬧鐘', '鬧鐘 18:00 做運動'],
 ];
+
+const dynamicPackCommands: VoiceCommandDef[] = [];
+
+export function registerExtendedVoiceCommands(packId: string, cmds: VoiceCommandDef[]): void {
+  for (let i = dynamicPackCommands.length - 1; i >= 0; i--) {
+    if (dynamicPackCommands[i].id.startsWith(`${packId}:`)) {
+      dynamicPackCommands.splice(i, 1);
+    }
+  }
+  for (const cmd of cmds) {
+    dynamicPackCommands.push({
+      ...cmd,
+      id: cmd.id.startsWith(`${packId}:`) ? cmd.id : `${packId}:${cmd.id}`,
+    });
+  }
+}
+
+export function getRegisteredExtendedCommandCount(): number {
+  return dynamicPackCommands.length;
+}
 
 export function detectLanguage(text: string, fallback: LangCode = 'es'): LangCode {
   if (/[\u4e00-\u9fff]/.test(text)) return 'zh';
@@ -387,11 +412,30 @@ export function extractDateTimeFromText(
   target.setSeconds(0, 0);
   let found = false;
 
-  // Relative half-hour / hour in Cantonese: "半個鐘後" / "半小时后" / "一个半小时后"
-  if (!found && /半個?鐘(?:後|之後)?|半(?:个)?[小]?[时時](?:后|後|之后|之後)?/.test(working)) {
+  // Relative half-hour / colloquial HK Cantonese durations:
+  // "半個鐘後" / "半粒鐘後" / "半小时后" / "一陣間" (+15m) / "晏啲" (+2h) / "兩個字後" (1字 = 5 min)
+  if (!found && /半[個粒]?鐘(?:後|之後)?|半(?:个)?[小]?[时時](?:后|後|之后|之後)?/.test(working)) {
     target.setMinutes(target.getMinutes() + 30);
-    working = working.replace(/半個?鐘(?:後|之後)?|半(?:个)?[小]?[时時](?:后|後|之后|之後)?/, ' ');
+    working = working.replace(/半[個粒]?鐘(?:後|之後)?|半(?:个)?[小]?[时時](?:后|後|之后|之後)?/, ' ');
     found = true;
+  } else if (!found && /一陣間|陣間/.test(working)) {
+    target.setMinutes(target.getMinutes() + 15);
+    working = working.replace(/一陣間|陣間/, ' ');
+    found = true;
+  } else if (!found && /晏啲/.test(working)) {
+    target.setHours(target.getHours() + 2);
+    working = working.replace(/晏啲/, ' ');
+    found = true;
+  } else {
+    const yueZi = working.match(/([一二两兩三四五六七八九十\d]{1,2})\s*個字(?:後|之後)?/);
+    if (!found && yueZi) {
+      const units = chineseNumToInt(yueZi[1]);
+      if (units !== null && units > 0 && units <= 24) {
+        target.setMinutes(target.getMinutes() + units * 5);
+        working = working.replace(yueZi[0], ' ');
+        found = true;
+      }
+    }
   }
 
   // Relative minutes: "en 15 minutos", "in 20 minutes", "15分钟后", "十五分鐘後"
@@ -413,9 +457,9 @@ export function extractDateTimeFromText(
     }
   }
 
-  // Relative hours: "en 2 horas", "in 2 hours", "2小时后", "两小时后", "兩個鐘後"
+  // Relative hours: "en 2 horas", "in 2 hours", "2小时后", "两小时后", "兩個鐘後", "兩粒鐘後"
   const relHourNum = working.match(/\b(?:en|in|for)\s+(\d{1,2})\s*(?:hora?s?|hours?|hrs?|h)\b/i);
-  const relHourZh = working.match(/([零〇一二两兩三四五六七八九十\d]{1,2})\s*(?:[个個])?(?:[小]?[时時]|鐘|鐘頭)(?:后|後|之后|之後|以后|以後)?/);
+  const relHourZh = working.match(/([零〇一二两兩三四五六七八九十\d]{1,2})\s*(?:[个個粒])?(?:[小]?[时時]|鐘|鐘頭)(?:后|後|之后|之後|以后|以後)?/);
   if (!found && relHourNum) {
     const hrs = parseInt(relHourNum[1], 10);
     if (!Number.isNaN(hrs)) {
@@ -500,6 +544,18 @@ export function extractDateTimeFromText(
         found = true;
       }
     }
+  } else if (/聽晚|今晚/.test(working)) {
+    target.setHours(20, 0, 0, 0);
+    working = working.replace(/聽晚|今晚/g, ' ');
+    found = true;
+  } else if (/晏晝|下晝/.test(working)) {
+    target.setHours(14, 0, 0, 0);
+    working = working.replace(/晏晝|下晝/g, ' ');
+    found = true;
+  } else if (/朝早|今朝/.test(working)) {
+    target.setHours(8, 0, 0, 0);
+    working = working.replace(/朝早|今朝/g, ' ');
+    found = true;
   }
 
   // English special keywords: noon / midnight / half past X / quarter past X
@@ -600,7 +656,7 @@ export function parseVoiceCommand(
   }));
 
   // Sort longest phrases first so "crea una nota" matches before "nota"
-  const sorted = [...VOICE_COMMANDS_150, ...yueDefs].sort(
+  const sorted = [...VOICE_COMMANDS_150, ...yueDefs, ...dynamicPackCommands].sort(
     (a, b) => b.phrase.length - a.phrase.length
   );
 
@@ -721,13 +777,59 @@ export function parseVoiceCommand(
   };
 }
 
+export function pickBestSpeechVoice(
+  locale: string
+): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices?.() || [];
+  if (voices.length === 0) return null;
+  const target = locale.toLowerCase();
+  const isCantoneseTarget = target.startsWith('zh-hk') || target.startsWith('yue');
+
+  if (isCantoneseTarget) {
+    return (
+      voices.find((v) => /zh[-_]hk|yue[-_]hk|yue/i.test(v.lang)) ||
+      voices.find((v) => /sinji|tracy|danny|cantonese|粵語|粤语|hong\s*kong/i.test(v.name)) ||
+      voices.find((v) => /zh[-_]tw|zh[-_]hant/i.test(v.lang)) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith('zh')) ||
+      null
+    );
+  }
+
+  return (
+    voices.find((v) => v.lang.toLowerCase() === target) ||
+    voices.find((v) => v.lang.toLowerCase().startsWith(target.slice(0, 2))) ||
+    null
+  );
+}
+
+export function getSpeechVoiceAvailability(): Record<'es-ES' | 'en-US' | 'zh-CN' | 'zh-HK', boolean> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return { 'es-ES': false, 'en-US': false, 'zh-CN': false, 'zh-HK': false };
+  }
+  const voices = window.speechSynthesis.getVoices?.() || [];
+  return {
+    'es-ES': voices.some((v) => v.lang.toLowerCase().startsWith('es')),
+    'en-US': voices.some((v) => v.lang.toLowerCase().startsWith('en')),
+    'zh-CN': voices.some((v) => /zh[-_]cn|cmn|mandarin/i.test(v.lang)),
+    'zh-HK': voices.some(
+      (v) =>
+        /zh[-_]hk|yue[-_]hk|yue/i.test(v.lang) ||
+        /sinji|tracy|danny|cantonese|粵語|粤语|hong\s*kong/i.test(v.name)
+    ),
+  };
+}
+
 export function speakConfirmation(text: string, lang: LangCode, speechLocale?: string): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
-    utter.lang =
+    const resolvedLocale =
       speechLocale || (lang === 'zh' ? 'zh-CN' : lang === 'en' ? 'en-US' : 'es-ES');
+    utter.lang = resolvedLocale;
+    const voice = pickBestSpeechVoice(resolvedLocale);
+    if (voice) utter.voice = voice;
     utter.rate = 1.02;
     utter.pitch = 1.0;
     window.speechSynthesis.speak(utter);

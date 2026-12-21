@@ -792,6 +792,13 @@ export const OFFLINE_PACKS: OfflinePackDef[] = [
     desc: { es: 'Tokenizador CJK local, 50 comandos NLP y soporte horario chino.', en: 'Local CJK tokenizer, 50 NLP commands, and Chinese time parsing.', zh: '本地中文分词、50 条 NLP 指令与中文时间解析规则。' },
   },
   {
+    id: 'lang_yue',
+    kind: 'lang',
+    size: '12 KB',
+    title: { es: 'Pack Voz & Diccionario Cantonés HK (粵語)', en: 'Hong Kong Cantonese (粵語) Voice Pack', zh: '香港粤语（粵語）语音扩展包' },
+    desc: { es: 'Descarga bajo demanda con verificación SHA-256 e instalación automática: modismos de Hong Kong (粒鐘, 個字, 聽朝, 聽晚) y prioridad de voz zh-HK.', en: 'On-demand SHA-256 verified auto-install pack: HK Cantonese idioms (粒鐘, 個字, 聽朝, 聽晚) and zh-HK voice priority.', zh: '按需下载并通过 SHA-256 校验后自动安装：香港粤语口语（粒鐘、個字、聽朝、聽晚）与 zh-HK 语音优先匹配。' },
+  },
+  {
     id: 'res_templates',
     kind: 'resource',
     size: '3.2 MB',

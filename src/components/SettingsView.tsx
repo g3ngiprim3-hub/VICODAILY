@@ -35,7 +35,7 @@ import type { Translations } from '../data/i18n';
 import { OFFLINE_PACKS } from '../data/seedData';
 import { BUILTIN_HAPTICS, normalizeBase64Audio, playHapticClick } from '../utils/audio';
 import { generateId } from '../utils/core';
-import { exportRealPackFile } from '../utils/packs';
+import { exportRealPackFile, getPackIntegrityMeta } from '../utils/packs';
 import { dbExportSnapshot } from '../utils/db';
 import {
   decryptSnapshotZeroKnowledge,
@@ -610,6 +610,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {OFFLINE_PACKS.map((pack) => {
             const installed = settings.downloadedPacks.includes(pack.id);
             const verifiedBytes = settings.packSizes?.[pack.id];
+            const integrity = installed ? getPackIntegrityMeta(pack.id) : null;
             const sizeLabel = verifiedBytes
               ? `${(verifiedBytes / 1024).toFixed(1)} KB`
               : pack.size;
@@ -630,6 +631,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--vico-text-muted)' }}>
                     {pack.desc[settings.lang]}
                   </p>
+                  {integrity && (
+                    <p className="text-[10px] font-mono-code mt-1.5 text-emerald-700 dark:text-emerald-400">
+                      SHA-256 ✓ {integrity.sha256.slice(0, 12)}…
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">

@@ -75,7 +75,7 @@ function getNotePrimaryDateMs(note: NoteItem): number {
   if (note.date) {
     const t = note.time ? `${note.date}T${note.time}` : `${note.date}T12:00`;
     const parsed = parseLocalDateTimeMs(t);
-    if (parsed !== null) return Math.max(parsed, note.createdAt || 0);
+    if (parsed !== null) return parsed;
   }
   return note.createdAt || note.updatedAt || 0;
 }
@@ -96,14 +96,24 @@ export function sortNotes(list: NoteItem[], mode: ItemSortMode = 'date_desc'): N
   const copy = [...list];
   copy.sort((a, b) => {
     switch (mode) {
-      case 'date_asc':
-        return getNotePrimaryDateMs(a) - getNotePrimaryDateMs(b);
-      case 'modified_desc':
-        return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
-      case 'size_desc':
-        return getNoteSizeBytes(b) - getNoteSizeBytes(a);
-      case 'title_asc':
-        return compareText(a.title, b.title);
+      case 'date_asc': {
+        const diff = getNotePrimaryDateMs(a) - getNotePrimaryDateMs(b);
+        if (diff !== 0) return diff;
+        const cDiff = (a.createdAt || a.updatedAt || 0) - (b.createdAt || b.updatedAt || 0);
+        return cDiff !== 0 ? cDiff : compareText(a.title, b.title);
+      }
+      case 'modified_desc': {
+        const diff = (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+        return diff !== 0 ? diff : (b.createdAt || 0) - (a.createdAt || 0);
+      }
+      case 'size_desc': {
+        const diff = getNoteSizeBytes(b) - getNoteSizeBytes(a);
+        return diff !== 0 ? diff : (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+      }
+      case 'title_asc': {
+        const diff = compareText(a.title, b.title);
+        return diff !== 0 ? diff : getNotePrimaryDateMs(b) - getNotePrimaryDateMs(a);
+      }
       case 'scheduled_asc': {
         const aTime = a.date ? parseLocalDateTimeMs(`${a.date}T${a.time || '00:00'}`) ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
         const bTime = b.date ? parseLocalDateTimeMs(`${b.date}T${b.time || '00:00'}`) ?? Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER;
@@ -111,8 +121,10 @@ export function sortNotes(list: NoteItem[], mode: ItemSortMode = 'date_desc'): N
       }
       case 'date_desc':
       default: {
-        const diff = (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0);
-        return diff !== 0 ? diff : (b.updatedAt || 0) - (a.updatedAt || 0);
+        const diff = getNotePrimaryDateMs(b) - getNotePrimaryDateMs(a);
+        if (diff !== 0) return diff;
+        const cDiff = (b.createdAt || b.updatedAt || 0) - (a.createdAt || a.updatedAt || 0);
+        return cDiff !== 0 ? cDiff : (b.updatedAt || 0) - (a.updatedAt || 0);
       }
     }
   });
@@ -136,7 +148,7 @@ export function filterAndSortNotes(
     .filter((n) => {
       if (extra === 'pinned') return Boolean(n.pinned);
       if (extra === 'floating') return Boolean(n.floating);
-      if (extra === 'with_attachments') return Boolean(n.attachments && n.attachments.length > 0);
+      if (extra === 'with_attachments') return Array.isArray(n.attachments) && n.attachments.length > 0;
       return true;
     })
     .filter((n) => {
